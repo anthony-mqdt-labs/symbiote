@@ -19,7 +19,28 @@ pub struct Budget {
 pub const CHAT: Budget = Budget { max_tokens: 700, timeout: Duration::from_secs(15) };
 /// JIT track/slice compilation returns JSON with stub, test and solution files; 700 tokens
 /// truncated it. Deviation from ARCHITECTURE.md's flat 15s: no model writes that much in 15s.
-pub const COMPILE: Budget = Budget { max_tokens: 8000, timeout: Duration::from_secs(180) };
+const COMPILE_MAX_TOKENS: u32 = 8000;
+
+/// Conservative throughput assumption for the plan provider (40 tok/s was an optimistic
+/// measurement on this host). The deadline tracks the output cap instead of a fixed 180s,
+/// so a slower model cannot trip a deadline that the request itself makes impossible.
+const COMPILE_EXPECTED_TOKENS_PER_S: f64 = 15.0;
+const COMPILE_EXTRA_S: u64 = 60; // prompt processing + SSE tail
+
+/// Deadline for one compile request. `SYMBIOTE_COMPILE_TIMEOUT_S` overrides the derived
+/// default (e.g. after measuring a different provider on this machine). Values below the
+/// interactive 15s budget are ignored.
+pub fn compile_budget() -> Budget {
+    let timeout = std::env::var("SYMBIOTE_COMPILE_TIMEOUT_S")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|&s| s >= 15)
+        .unwrap_or_else(|| {
+            (COMPILE_MAX_TOKENS as f64 / COMPILE_EXPECTED_TOKENS_PER_S).ceil() as u64
+                + COMPILE_EXTRA_S
+        });
+    Budget { max_tokens: COMPILE_MAX_TOKENS, timeout: Duration::from_secs(timeout) }
+}
 
 #[derive(Clone, Debug)]
 pub struct LlmConfig {
@@ -187,7 +208,10 @@ mod tests {
         assert!(classify(ureq::Error::StatusCode(429)).transient, "plan usage exhausted → Tier 0, not an error loop");
         assert!(classify(ureq::Error::StatusCode(503)).transient);
         assert!(!classify(ureq::Error::StatusCode(400)).transient);
-        assert!(COMPILE.max_tokens > CHAT.max_tokens && COMPILE.timeout > CHAT.timeout);
+        let compile = compile_budget();
+        assert!(compile.max_tokens > CHAT.max_tokens && compile.timeout > CHAT.timeout);
+        // 8000 tokens at 15 tok/s + 60s headroom ≈ 10 minutes, not the old 180s.
+        assert!(compile.timeout.as_secs() >= 594);
     }
 
     #[test]

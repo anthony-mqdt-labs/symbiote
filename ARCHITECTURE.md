@@ -163,7 +163,7 @@ tier0_drill:
 
 ### `spark` Integration & Mid-Session Fallback Contract
 - Configured via `SYMBIOTE_LLM_URL` (defaulting to local `spark` OpenAI-compatible endpoint) and `SYMBIOTE_LLM_MODEL`.
-- **Boot & Mid-Session Resilience**: `GET /v1/models` (500ms timeout) on boot; per-request timeout `15s`. On timeout or ≥2 consecutive 5xx/transport errors mid-session, the daemon flips `state.json` `llm_mode` to `tier0_offline`, disables the chat input bar, aborts any in-flight JIT compilation without touching the workspace, displays `[offline: drill mode]`, and probes `/v1/models` every `60s` for automatic recovery.
+- **Boot & Mid-Session Resilience**: `GET /v1/models` (500ms timeout) on boot; per-request timeout `15s`. JIT compilation is a separate budget: 8000 output tokens at a conservative 15 tok/s plus 60s headroom (`~594s`), overridable with `SYMBIOTE_COMPILE_TIMEOUT_S`. On timeout or ≥2 consecutive 5xx/transport errors mid-session, the daemon flips `state.json` `llm_mode` to `tier0_offline`, disables the chat input bar, aborts any in-flight JIT compilation without touching the workspace, displays `[offline: drill mode]`, and probes `/v1/models` every `60s` for automatic recovery.
 
 ---
 
