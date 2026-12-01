@@ -289,6 +289,11 @@ fn fake_llm(up: Arc<AtomicBool>) -> String {
             } else if text.contains("concept diagram on this topic: queues") {
                 let g = r#"{"nodes":[{"id":"p","label":"producer"},{"id":"q","label":"bounded queue"},{"id":"w","label":"worker"}],"edges":[{"from":"p","to":"q","kind":"sends"},{"from":"q","to":"w","kind":"feeds"}]}"#;
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":g}}],"usage":{"completion_tokens":30}}).to_string())
+            } else if text.contains("You are now the Hiring Interviewer") {
+                // Slow on purpose: the persona is saved before this reply lands, and a test that
+                // answers on the persona alone races it (the 2026-12-01 flake).
+                std::thread::sleep(Duration::from_millis(1500));
+                ("200 OK", serde_json::json!({"choices":[{"message":{"content":"INTERVIEW-Q: what fails when a new variant is added?"}}],"usage":{"completion_tokens":12}}).to_string())
             } else if text.contains("Candidate answer") {
                 let grade = r#"{"grade":"solid","misconception_shape":"","feedback":"Correct: the never-typed default fails to compile.","trigger_words":["exhaustiveness check"],"avoid":"it catches stuff","say":"the compiler proves every variant is handled","story":"Events grew a variant. assertNever made the missing branch a compile error."}"#;
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":grade}}],"usage":{"completion_tokens":40}}).to_string())
@@ -380,6 +385,9 @@ fn tier1_lsp_diag_and_auto_interviewer() {
         assert!(t.elapsed() < Duration::from_secs(10), "fluent green should switch to the interviewer, got {}", state["persona"]);
         std::thread::sleep(Duration::from_millis(100));
     }
+    // Answer only once the question is on screen: the persona is saved before the question
+    // reply lands, and input before that is an ordinary question, not an answer.
+    ui.until(20, "interview question shown", |v| v["type"] == "set_focus" && v["busy"] == false && v["text"].as_str().unwrap_or("").contains("INTERVIEW-Q"));
     // The next free-form input is graded as the answer.
     ui.send(r#"{"type":"input","text":"Exhaustive switch with assertNever catches new variants at compile time."}"#);
     ui.until(20, "graded feedback", |v| v["type"] == "set_focus" && v["text"].as_str().unwrap_or("").contains("never-typed"));
