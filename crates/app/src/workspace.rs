@@ -147,6 +147,8 @@ impl WorkspaceView {
                     q.result = Some((correct, correct_index, explanation));
                 }
             }
+            // Contract landed; rendering is Agent C's (aid cards, flag gating).
+            UiMsg::ConfigChanged { .. } | UiMsg::ControlResult { .. } | UiMsg::PushAid { .. } => {}
         }
         cx.notify();
     }

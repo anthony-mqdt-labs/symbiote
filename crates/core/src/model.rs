@@ -177,7 +177,7 @@ pub struct Drill {
     pub quiz: Quiz,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Quiz {
     pub question: String,
     pub options: Vec<String>,
@@ -230,6 +230,129 @@ pub enum ClientMsg {
     Advance,
     /// Layer 2: pushed by the Neovim plugin shim when a buffer's LSP error count changes.
     LspDiag { path: String, errors: u32 },
+    /// Validated config change (ARCHITECTURE-NEXT §2). The reply goes to this connection only.
+    Control { req_id: String, source: ControlSource, op: ControlOp },
+}
+
+// ── config + control (ARCHITECTURE-NEXT §1–2) ──────────────────────────────
+
+/// Operator config file schema. Holds **no secret values by construction**: an endpoint names
+/// the env var that carries its key, so a `Config` is always safe to log, dump or broadcast.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub version: u32,
+    pub flags: Flags,
+    pub llm: LlmSettings,
+    pub ui: UiSettings,
+    /// `debug | info | warn | error`
+    pub log_level: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { version: 1, flags: Flags::default(), llm: LlmSettings::default(), ui: UiSettings::default(), log_level: "info".into() }
+    }
+}
+
+/// Default off. Only the operator flips these (ROADMAP principle 11).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Flags {
+    pub generative_aids: bool,
+    pub architecture_map: bool,
+    pub education: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct LlmSettings {
+    /// Operator allowlist. Control may select among these; it can never add one.
+    pub endpoints: Vec<Endpoint>,
+    /// `Endpoint::id` in use; `None` keeps the legacy env/default endpoint.
+    pub selected: Option<String>,
+    /// Overrides the derived JIT compile deadline; values < 15 are rejected.
+    pub compile_timeout_s: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Endpoint {
+    pub id: String,
+    pub url: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Name of the env var holding the API key — never the key itself.
+    #[serde(default)]
+    pub key_env: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiSettings {
+    pub font: Option<String>,
+}
+
+/// Who asked. All sources pass the same validator; only `Operator` may persist to the file.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlSource {
+    Operator,
+    Assistant,
+    Agent,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ControlOp {
+    /// Effective config.
+    Get,
+    /// Dotted key into `Config` (e.g. `flags.education`), applied to the in-memory overlay.
+    Set { key: String, value: serde_json::Value },
+    /// Drop the runtime overlay and re-read the file.
+    Reload,
+    /// Dev builds only: push an ephemeral aid as if the assistant had produced it.
+    InjectAid { aid: Aid },
+}
+
+// ── ephemeral aids (ARCHITECTURE-NEXT §3–4) — never persisted ──────────────
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Aid {
+    pub id: String,
+    pub title: String,
+    #[serde(flatten)]
+    pub body: AidBody,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
+pub enum AidBody {
+    Steps(Vec<String>),
+    /// Practice only: answering never writes slice evidence or SRS.
+    Drill(Quiz),
+    Diagram(Graph),
+}
+
+/// Transient view of source files. Not learner state; never stored.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Graph {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GraphNode {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GraphEdge {
+    pub from: String,
+    pub to: String,
+    /// `imports | calls`
+    pub kind: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -245,6 +368,12 @@ pub enum UiMsg {
     /// Socket lifecycle. The daemon can be unavailable without sending any UI object.
     ConnectionStatus { connected: bool, error: Option<String> },
     TrackPicker { tracks: Vec<TrackInfo>, allow_custom: bool, message: Option<String> },
+    /// Effective config after any change; also sent on UI hello.
+    ConfigChanged { config: Config },
+    /// Reply to one `ClientMsg::Control`, sent to the requester only.
+    ControlResult { req_id: String, ok: bool, error: Option<String>, config: Option<Config> },
+    /// Pin an ephemeral aid. Only sent while `flags.generative_aids` is on.
+    PushAid { aid: Aid },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

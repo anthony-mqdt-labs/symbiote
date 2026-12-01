@@ -1,6 +1,8 @@
 //! The single control plane. One actor thread owns all state and all `.symbiote/` writes;
 //! sockets, the file watcher, probes, gates, and LLM calls feed it `Msg`s.
 
+use crate::config;
+use crate::control::{self, Live, Outcome};
 use crate::llm::{self, LlmConfig, LlmError};
 use crate::model::*;
 use crate::srs;
@@ -18,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const STALL_CHURN_SEC: u64 = 180;
 const STALL_SAME_ERR: u32 = 2;
@@ -167,6 +169,10 @@ pub struct Daemon {
     cancel: llm::Cancel,
     /// Deadline for the one cold-return warmup drill (WORKFLOW.md §7).
     warmup_until: Option<Instant>,
+    /// Operator config file + runtime overlay (ARCHITECTURE-NEXT §1–2). Never under `.symbiote/`.
+    live: Live,
+    config_path: PathBuf,
+    config_mtime: Option<SystemTime>,
 }
 
 // ── process entry ──────────────────────────────────────────────────────────
@@ -223,6 +229,7 @@ pub fn run(root: PathBuf) -> io::Result<()> {
     log("info", "llm_config", cfg.describe());
     let health = llm::health(&cfg);
     let mut d = Daemon::new(root, store, tx, cfg);
+    d.load_config(config::path());
     d.apply_health(health, "boot");
     d.boot();
     for msg in rx {
@@ -360,7 +367,27 @@ impl Daemon {
             self_writes: HashMap::new(),
             cancel: llm::new_cancel(),
             warmup_until: None,
+            live: Live::new(Config::default()),
+            config_path: config::path(),
+            config_mtime: None,
         }
+    }
+
+    /// Boot-time config. A bad file is logged and the built-in defaults run instead.
+    pub fn load_config(&mut self, path: PathBuf) {
+        self.config_mtime = config::mtime(&path);
+        match config::load(&path) {
+            Ok(c) => {
+                log("info", "config_loaded", json!({"path": path, "flags": c.flags}));
+                self.live = Live::new(c);
+            }
+            Err(e) => log("warn", "config_rejected", json!({"path": path, "error": e})),
+        }
+        self.config_path = path;
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.live.effective
     }
 
     fn tier1(&self) -> bool {
@@ -469,6 +496,63 @@ impl Daemon {
                     self.push_tasks();
                 }
             }
+            ClientMsg::Control { req_id, source, op } => self.on_control(id, req_id, source, op),
+        }
+    }
+
+    // ── config / control ──
+
+    fn on_control(&mut self, id: u64, req_id: String, source: ControlSource, op: ControlOp) {
+        let req_id: String = req_id.chars().take(64).collect();
+        let op_name = serde_json::to_value(&op).ok().and_then(|v| v["op"].as_str().map(str::to_string));
+        let before = self.live.effective.clone();
+        let reply = match control::apply(&mut self.live, source, op, cfg!(debug_assertions)) {
+            Ok(Outcome::Config(c)) => UiMsg::ControlResult { req_id, ok: true, error: None, config: Some(c) },
+            Ok(Outcome::Aid(aid)) => match self.push_aid(aid) {
+                Ok(()) => UiMsg::ControlResult { req_id, ok: true, error: None, config: None },
+                Err(e) => UiMsg::ControlResult { req_id, ok: false, error: Some(e), config: None },
+            },
+            Err(e) => UiMsg::ControlResult { req_id, ok: false, error: Some(e), config: None },
+        };
+        // Audit trail: who, what, outcome. Values are omitted; Config holds no secrets anyway.
+        log("info", "control_applied", json!({"conn": id, "source": source, "op": op_name, "ok": matches!(reply, UiMsg::ControlResult { ok: true, .. })}));
+        self.send_to(id, &reply);
+        if self.live.effective != before {
+            self.push_config();
+        }
+    }
+
+    fn push_config(&mut self) {
+        let config = self.live.effective.clone();
+        self.send_ui(&UiMsg::ConfigChanged { config });
+    }
+
+    /// Ephemeral: aids go to the UI only — no `.symbiote/` write, no evidence, no SRS.
+    fn push_aid(&mut self, aid: Aid) -> Result<(), String> {
+        if !self.live.effective.flags.generative_aids {
+            return Err("generative_aids is off".into());
+        }
+        self.send_ui(&UiMsg::PushAid { aid });
+        Ok(())
+    }
+
+    /// Poll the config file on tick. A bad edit keeps the previous good config live.
+    fn reload_config_if_changed(&mut self) {
+        let m = config::mtime(&self.config_path);
+        if m == self.config_mtime {
+            return;
+        }
+        self.config_mtime = m;
+        match config::load(&self.config_path) {
+            Ok(c) => {
+                let before = self.live.effective.clone();
+                self.live.reload_file(c);
+                log("info", "config_reloaded", json!({"path": self.config_path, "flags": self.live.effective.flags}));
+                if self.live.effective != before {
+                    self.push_config();
+                }
+            }
+            Err(e) => log("warn", "config_rejected", json!({"path": self.config_path, "error": e})),
         }
     }
 
@@ -498,6 +582,17 @@ impl Daemon {
         for id in dead {
             self.ui.remove(&id);
             self.clients.remove(&id);
+        }
+    }
+
+    /// Reply to one connection (control results), not a UI broadcast.
+    fn send_to(&mut self, id: u64, m: &UiMsg) {
+        let Ok(line) = serde_json::to_string(m) else { return };
+        if let Some(w) = self.clients.get_mut(&id) {
+            if w.write_all(format!("{line}\n").as_bytes()).is_err() {
+                self.clients.remove(&id);
+                self.ui.remove(&id);
+            }
         }
     }
 
@@ -553,6 +648,7 @@ impl Daemon {
     }
 
     fn push_all(&mut self) {
+        self.push_config();
         self.push_mode();
         self.push_tasks();
         self.push_glossary();
@@ -663,6 +759,7 @@ impl Daemon {
     }
 
     fn on_tick(&mut self) -> bool {
+        self.reload_config_if_changed();
         if !self.tier1() && self.last_health.elapsed() >= RECOVERY_PROBE {
             self.last_health = Instant::now();
             let cfg = self.cfg.clone();

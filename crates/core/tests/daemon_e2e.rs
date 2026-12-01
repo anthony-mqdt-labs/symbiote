@@ -42,7 +42,8 @@ fn spawn(root: &Path, llm_url: &str) -> Daemon {
 
 fn spawn_with(root: &Path, llm_url: &str, extra: &[(&str, String)]) -> Daemon {
     let mut cmd = Command::new(BIN);
-    cmd.args(["daemon", "--root"]).arg(root).env("SYMBIOTE_LLM_URL", llm_url).env("SYMBIOTE_LOG_DIR", root.join("logs"));
+    // Never read the operator's real ~/.config/symbiote/config.yaml from a test.
+    cmd.args(["daemon", "--root"]).arg(root).env("SYMBIOTE_LLM_URL", llm_url).env("SYMBIOTE_LOG_DIR", root.join("logs")).env("SYMBIOTE_CONFIG", root.join("config.yaml"));
     for (k, v) in extra {
         cmd.env(k, v);
     }
@@ -372,4 +373,39 @@ fn tier1_lsp_diag_and_auto_interviewer() {
     ui.until(20, "graded feedback", |v| v["type"] == "set_focus" && v["text"].as_str().unwrap_or("").contains("never-typed"));
     let events = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap();
     assert!(events.contains(r#""event":"mock_grade""#) && events.contains(r#""grade":"solid""#));
+}
+
+#[test]
+fn control_reply_goes_to_requester_and_aid_needs_flag() {
+    let root = workspace("ctl");
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    let cfg = ui.until(5, "config_changed on hello", |v| v["type"] == "config_changed");
+    assert_eq!(cfg["config"]["flags"]["generative_aids"], false);
+
+    // A control client that never says hello still gets its own reply.
+    let s = UnixStream::connect(sock_path(&root)).unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    let mut agent = Ui { r: BufReader::new(s.try_clone().unwrap()), w: s };
+    agent.send(r#"{"type":"control","req_id":"r1","source":"agent","op":{"op":"get"}}"#);
+    let res = agent.until(5, "control_result", |v| v["type"] == "control_result");
+    assert_eq!(res["req_id"], "r1");
+    assert_eq!(res["ok"], true);
+    assert_eq!(res["config"]["version"], 1);
+
+    // Flags default off: an injected aid is refused and never reaches the UI.
+    agent.send(r#"{"type":"control","req_id":"r2","source":"agent","op":{"op":"inject_aid","aid":{"id":"a1","title":"t","kind":"steps","payload":["x"]}}}"#);
+    let res = agent.until(5, "control_result r2", |v| v["type"] == "control_result" && v["req_id"] == "r2");
+    assert_eq!(res["ok"], false);
+    let t = Instant::now();
+    let mut line = String::new();
+    while t.elapsed() < Duration::from_millis(600) {
+        line.clear();
+        if ui.r.read_line(&mut line).is_ok_and(|n| n > 0) {
+            let v: Value = serde_json::from_str(&line).unwrap();
+            assert_ne!(v["type"], "push_aid", "aid leaked with flag off");
+            assert_ne!(v["type"], "control_result", "control reply was broadcast to the UI");
+        }
+    }
+    assert!(!root.join(".symbiote").read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("aid")));
 }

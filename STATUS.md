@@ -4,7 +4,7 @@ Phase 1 is **feature-complete against the spec** and heavily tested. It is a wor
 preview, **not yet a consumer product**: the hard technical core exists, but distribution,
 onboarding, settings, content depth, and support surface are still missing.
 
-All work listed here is in the working tree and **uncommitted**.
+All work listed here is committed on local main (aaac335, 2026-11-29).
 
 ## Verification evidence
 
