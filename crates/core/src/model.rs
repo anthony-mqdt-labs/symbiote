@@ -231,7 +231,9 @@ pub enum ClientMsg {
     /// Layer 2: pushed by the Neovim plugin shim when a buffer's LSP error count changes.
     LspDiag { path: String, errors: u32 },
     /// Validated config change (ARCHITECTURE-NEXT §2). The reply goes to this connection only.
-    Control { req_id: String, source: ControlSource, op: ControlOp },
+    /// There is deliberately no `source` field: any same-user process can reach the socket, so a
+    /// self-declared role would be spoofable. The daemon treats every socket request as `Agent`.
+    Control { req_id: String, op: ControlOp },
 }
 
 // ── config + control (ARCHITECTURE-NEXT §1–2) ──────────────────────────────

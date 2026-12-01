@@ -102,10 +102,12 @@ log_level: info
 All sources hit one validator (`control::apply`). Writable keys: `flags.*` (**operator source
 only**), `llm.selected` (must name an allowlisted endpoint), `llm.compile_timeout_s`, `ui.font`,
 `log_level`. `llm.endpoints` and `version` are never writable at runtime — that is the
-"no new destination" guarantee. The source label is self-declared over the socket, so the real
-boundary is: the socket is 0600 (same-user only, who could edit the file anyway), and the in-app
-assistant path is constructed **inside the daemon** with `source = assistant`, so model output can
-never claim `operator`. Dev-tier ops (`inject_aid`) require a debug build. Overlay changes are
+"no new destination" guarantee. **The role is never taken from the request**: the wire message has
+no `source` field, and the daemon treats every socket request as `agent` (any same-user process can
+reach the 0600 socket, so a self-declared role would be spoofable — flagged by security review
+2026-11-30). The assistant path is constructed inside the daemon as `assistant`. Nothing reachable
+over the socket is `operator`; the operator flips flags by editing the config file (and later via
+the settings surface, which writes that file). Dev-tier ops (`inject_aid`) require a debug build. Overlay changes are
 in-memory; persisting them to the file is deferred until an operator-approval UX exists.
 
 ### Aid emission (Chunk 1)

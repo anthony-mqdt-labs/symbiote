@@ -25,3 +25,21 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - RED (reply dropped): `panicked at crates/core/tests/daemon_e2e.rs:94:9: timed out waiting for control_result` — `test result: FAILED. 0 passed; 1 failed`
 - GREEN: workspace `12 + 19 + 6 passed, 0 failed`; clippy clean.
 - Build: `cargo build --workspace` ok. Smoke: `SMOKE OK: app pid … alive 4s after daemon socket came up (flags off)`; no stray processes.
+
+## T-bundle — bundle-relative tracks/logs (orchestrator)
+- Test `util::tests::bundle_resources_only_inside_an_app_bundle`. RED: `left: None right: Some("/Applications/Symbiote.app/Contents/Resources")`. GREEN: core lib 20 passed.
+- Proof in a real bundle: a copy of `dist/Symbiote.app` with only `tracks/go` lists only `go` (bundle path wins over the compile-time repo path).
+
+## E — release pipeline + bundle script (opencode, reviewed by orchestrator)
+- N/A red/green: CI YAML, shell, docs. Verified: action SHAs match tags (`git ls-remote`), `sh -n` ok, `scripts/bundle-macos.sh debug` builds an ad-hoc signed `Symbiote.app` (`Signature=adhoc`, `Identifier=com.example.symbiote`), smoke OK on the bundled binary. actionlint not installed (not added).
+
+## A — config loader (Agent A) — merged fc41f60
+- RED 2 passed / 13 failed against stub; GREEN `config_test 15 passed`. Workspace green, smoke OK.
+
+## B — typed control + `symbiote control` CLI (Agent B) — merged 592f071
+- RED 2 passed / 8 failed against stub; GREEN `control_test 10 passed` (incl. CLI e2e). Workspace green, smoke OK.
+
+## B-fix — spoofable operator role (orchestrator, from automated security review)
+- Finding: `--operator` / wire `source` let any same-user process claim operator and flip flags.
+- Fix: `ClientMsg::Control` has no `source`; the daemon treats every socket request as `agent`; `--operator` removed. Operator flips flags via the config file only. `config::validate` reasons now pass through (value-safe by contract).
+- RED (pre-fix code): `socket request claimed operator and was believed: {... "education":true ... "ok":true}`. GREEN: `control_reply_goes_to_requester_and_aid_needs_flag ... ok`.

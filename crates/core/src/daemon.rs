@@ -496,7 +496,7 @@ impl Daemon {
                     self.push_tasks();
                 }
             }
-            ClientMsg::Control { req_id, source, op } => self.on_control(id, req_id, source, op),
+            ClientMsg::Control { req_id, op } => self.on_control(id, req_id, ControlSource::Agent, op),
         }
     }
 

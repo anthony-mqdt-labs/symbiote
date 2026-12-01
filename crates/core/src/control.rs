@@ -90,7 +90,8 @@ fn with_key(base: &Config, key: &str, value: Value) -> Result<Config, String> {
             return Err(format!("{key}: no such endpoint"));
         }
     }
-    crate::config::validate(&c).map_err(|_| format!("{key}: invalid value"))?;
+    // config::validate messages are value-safe by contract (no URLs, no key_env values).
+    crate::config::validate(&c)?;
     Ok(c)
 }
 

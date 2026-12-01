@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use symbiote_core::daemon::{self, resolve_root, send_once};
-use symbiote_core::model::{ClientMsg, ControlOp, ControlSource, UiMsg};
+use symbiote_core::model::{ClientMsg, ControlOp, UiMsg};
 use symbiote_core::util::{init_log, log, now_ms};
 use symbiote_core::{track, verify};
 
@@ -15,9 +15,9 @@ const USAGE: &str = "usage:
   symbiote run -- CMD...            run through a pipe, report output to the daemon
   symbiote tracks                   list bundled tracks
   symbiote verify-track <id|all> [--git] [--keep]
-  symbiote control get|reload [--root DIR] [--operator]
-  symbiote control set <key> <json-value> [--root DIR] [--operator]
-  symbiote control inject-aid <json-file> [--root DIR] [--operator]   (debug builds only)";
+  symbiote control get|reload [--root DIR]
+  symbiote control set <key> <json-value> [--root DIR]
+  symbiote control inject-aid <json-file> [--root DIR]   (debug builds only)";
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
@@ -94,7 +94,6 @@ fn control(args: &[String]) -> u8 {
             "--root" => {
                 it.next();
             }
-            "--operator" => {}
             _ => pos.push(a),
         }
     }
@@ -120,11 +119,10 @@ fn control(args: &[String]) -> u8 {
             return 2;
         }
     };
-    let source = if args.iter().any(|a| a == "--operator") { ControlSource::Operator } else { ControlSource::Agent };
     let req_id = format!("cli-{}-{}", std::process::id(), now_ms());
     let root = resolve_root(flag(args, "--root").map(PathBuf::from));
     let sock = std::env::var_os("SYMBIOTE_SOCK").map(PathBuf::from).unwrap_or_else(|| daemon::sock_path(&root));
-    match control_roundtrip(&sock, ClientMsg::Control { req_id: req_id.clone(), source, op }, &req_id) {
+    match control_roundtrip(&sock, ClientMsg::Control { req_id: req_id.clone(), op }, &req_id) {
         Ok(reply) => {
             println!("{}", serde_json::to_string_pretty(&reply).unwrap_or_default());
             u8::from(!matches!(reply, UiMsg::ControlResult { ok: true, .. }))

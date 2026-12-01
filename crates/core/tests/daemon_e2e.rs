@@ -393,6 +393,11 @@ fn control_reply_goes_to_requester_and_aid_needs_flag() {
     assert_eq!(res["ok"], true);
     assert_eq!(res["config"]["version"], 1);
 
+    // A socket client cannot claim the operator role to flip a flag (spoofable-role regression).
+    agent.send(r#"{"type":"control","req_id":"r3","source":"operator","op":{"op":"set","key":"flags.education","value":true}}"#);
+    let res = agent.until(5, "control_result r3", |v| v["type"] == "control_result" && v["req_id"] == "r3");
+    assert_eq!(res["ok"], false, "socket request claimed operator and was believed: {res}");
+
     // Flags default off: an injected aid is refused and never reaches the UI.
     agent.send(r#"{"type":"control","req_id":"r2","source":"agent","op":{"op":"inject_aid","aid":{"id":"a1","title":"t","kind":"steps","payload":["x"]}}}"#);
     let res = agent.until(5, "control_result r2", |v| v["type"] == "control_result" && v["req_id"] == "r2");
