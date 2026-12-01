@@ -6,7 +6,7 @@ Symbiote pairs a complete embedded terminal (running `zsh`, Neovim/any editor, a
 
 ---
 
-> **Status:** Phase 1 is feature-complete and tested, but this is a developer preview, not a packaged consumer app. See [STATUS.md](STATUS.md) for verification evidence, productization gaps, and the open decisions for the next development discussion.
+> **Status:** Phase 1 is feature-complete and tested, but this is a developer preview, not a packaged consumer app. See [STATUS.md](STATUS.md) for verification evidence, productization gaps, and the open decisions for the next development discussion. Next-phase work (config, control, flagged aids/map/drills) is in progress; see ROADMAP.md.
 
 ---
 
@@ -82,6 +82,44 @@ cargo build --workspace
 | `symbiote tracks` | Lists bundled tracks |
 
 Environment: `SYMBIOTE_LLM_URL` (default `http://127.0.0.1:8095/v1`, spark), `SYMBIOTE_LLM_MODEL` (default: first `/v1/models` entry), `SYMBIOTE_LLM_KEY` (optional; logged as set/unset only), `SYMBIOTE_FONT`, `SYMBIOTE_TRACKS`, `SYMBIOTE_LOG_DIR` (default `logs/<component>/<date>.jsonl`, 7-day retention).
+
+## Configuration
+
+The daemon reads YAML from `$SYMBIOTE_CONFIG`, else `$XDG_CONFIG_HOME/symbiote/config.yaml`, else
+`~/.config/symbiote/config.yaml`. A missing file means built-in defaults. The daemon re-reads the
+file within ~5s of a save; an invalid edit is rejected (`config_rejected` in the log) and the
+previous config stays live.
+
+Operator-edited example (the default `log_level` is `debug`):
+
+```yaml
+version: 1
+flags: { generative_aids: false, architecture_map: false, education: false }
+llm:
+  endpoints:
+    - { id: spark, url: "http://127.0.0.1:8102/v1" }
+    - { id: openrouter, url: "https://openrouter.ai/api/v1", model: "…", key_env: OPENROUTER_API_KEY }
+  selected: spark
+ui: { font: "JetBrains Mono" }
+log_level: debug
+```
+
+Secrets never go in the file: `key_env` names an environment variable holding the key, and logs
+only report a key as set/unset. The flags `generative_aids`, `architecture_map`, and `education`
+are default off, experimental, and only the operator turns them on by editing this file.
+
+`symbiote control` is a thin CLI over the daemon socket (`[--root DIR]` is accepted by each form):
+
+| Command | Purpose |
+| :--- | :--- |
+| `symbiote control get` | Show the live config |
+| `symbiote control set <key> <json>` | Set one value, e.g. `symbiote control set ui.font '"Menlo"'` |
+| `symbiote control reload` | Re-read the config file |
+
+Runtime-writable keys: `llm.selected` (must be an id already in `llm.endpoints`),
+`llm.compile_timeout_s`, `ui.font`, `log_level`. Flags and endpoints are **not** settable over
+control — agents can never add a destination or flip a flag. Changes are in-memory until restart
+or reload. Legacy env vars (`SYMBIOTE_LLM_*`) still work when `llm.selected` is unset.
 
 Tests: `cargo test --workspace` (unit + `crates/core/tests/daemon_e2e.rs`, which drives the real binary: hook event → daemon → UI objects, plus Tier 1 → Tier 0 fallback against a fake OpenAI server). Content check: `symbiote verify-track all --git`.
 
