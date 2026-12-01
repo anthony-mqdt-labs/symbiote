@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 BIN=${BIN:-target/debug}
 tmp=$(cd "$(mktemp -d /tmp/sym-smoke.XXXXXX)" && pwd -P)
 trap 'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true; pkill -f "symbiote daemon --root $tmp" 2>/dev/null || true; rm -rf "$tmp"' EXIT
-SYMBIOTE_CONFIG="$tmp/config.yaml" SYMBIOTE_LOG_DIR="$tmp/logs" SYMBIOTE_LLM_URL=http://127.0.0.1:9/v1 \
+SYMBIOTE_CONFIG="$tmp/config.toml" SYMBIOTE_LOG_DIR="$tmp/logs" SYMBIOTE_LLM_URL=http://127.0.0.1:9/v1 \
   "$BIN/symbiote-app" "$tmp" >"$tmp/app.out" 2>&1 &
 pid=$!
 i=0

@@ -96,3 +96,9 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - T-finder: `daemon::finder_fallback` — RED `left: "/" right: "/Users/u/Symbiote"`; GREEN. Wired into the app. Real check: app launched from cwd `/` with a throwaway HOME stays alive and creates `~/Symbiote/.symbiote/{artifacts,shell,slices,state.json}`.
 - **Process gap found and fixed:** `cargo test` never rebuilds `symbiote-app`, so orchestrator merge-gate smokes after app-side merges (G, S) may have exercised a stale app binary. `scripts/smoke.sh` now builds first. Re-run on the current tree (all merges included): `SMOKE OK … (flags off)`; workspace tests all green.
 - T-installed: release bundle copied to a fresh location, launched Finder-style (cwd `/`, throwaway HOME, no SYMBIOTE_* env): track picker `[go, rust, ts]` from bundled Resources, `start_track go` → slice `00-anchor` red with `queue/{job,validate,validate_test}.go` in `~/Symbiote`, logs in `~/Library/Logs/Symbiote/{symbiote-app,symbiote-daemon}`, no stray processes. Chunk 4 exit ("install, configure and run without building") holds for an ad-hoc bundle on this machine; other machines still face Gatekeeper (decision 3).
+
+## Operator decisions 2026-11-30 → implemented
+- Config format **TOML** (operator): Agent T — RED config_test 7/19, GREEN 26/26; new crates `toml 1.2.3` (+ toml_parser, toml_datetime, serde_spanned, winnow), all `build = false`, no build scripts, `=`-pinned, default features off. Tracks stay YAML. Legacy `config.yaml` now logs `config_legacy_yaml_ignored`. Gate green, smoke OK, verify-track go 6/6.
+- V (Agent V) static node-link diagram view — RED 1/7, GREEN diagram 8; screenshot reviewed (map + 6-node producer/consumer, calls blue / imports amber, no overlaps).
+- Tier 1: any OpenAI-compatible endpoint + presets (operator) — presets in the TOML template; guided setup is the next task.
+- Distribution: local ad-hoc signing for now (operator).

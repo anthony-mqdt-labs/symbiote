@@ -390,6 +390,9 @@ impl Daemon {
 
     /// Boot-time config. A bad file is logged and the built-in defaults run instead.
     pub fn load_config(&mut self, path: PathBuf) {
+        if let Some(old) = config::legacy_yaml_hint(&path) {
+            log("warn", "config_legacy_yaml_ignored", json!({"found": old, "expected": path, "hint": "config moved to TOML; convert the file"}));
+        }
         self.config_mtime = config::mtime(&path);
         match config::load(&path) {
             Ok(c) => {
