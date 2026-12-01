@@ -44,3 +44,10 @@ decisions: see [STATUS.md](../STATUS.md#open-decisions).
 A binary inside `X.app/Contents/MacOS/` reads tracks from `Contents/Resources/tracks` and logs to
 `~/Library/Logs/Symbiote` (`crates/core/src/util.rs` → `bundle_resources`). `SYMBIOTE_TRACKS` and
 `SYMBIOTE_LOG_DIR` still override; dev builds keep the repo paths.
+
+## CI test coverage note
+
+The release runner has no Go/Bun, so the nine e2e tests that materialize a track skip there
+(`toolchain()` in `crates/core/tests/daemon_e2e.rs`; cargo hides the SKIPPED line for passing
+tests). Run `cargo test --workspace` and `symbiote verify-track all --git` locally before tagging a
+release — those cover the learner toolchains.
