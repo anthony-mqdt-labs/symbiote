@@ -1175,8 +1175,7 @@ impl Daemon {
             return self.fail_notice("slice_write_failed", &e);
         }
         self.jit_retried = false;
-        let yaml = self.track.as_ref().map(|t| t.slice_yaml(&id)).unwrap_or_default();
-        let _ = self.store.save_slice_yaml(&id, &yaml);
+        let _ = self.store.save_slice(&slice);
         self.st.slice_id = Some(id.clone());
         self.st.ring = slice.ring;
         self.st.probe_cmd = Some(slice.probe_cmd.clone());
@@ -1732,7 +1731,7 @@ pub fn write_jit_track(symbiote_dir: &Path, text: &str) -> Result<PathBuf, Strin
         Some(r) => r.slices.push(slice.id.clone()),
         None => return Err(format!("slice ring {} not in rings", slice.ring)),
     }
-    fs::write(dir.join("track.yaml"), serde_yaml::to_string(&def).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    fs::write(dir.join("track.toml"), track::to_toml(&def)?).map_err(|e| e.to_string())?;
     track::load(&dir)?;
     Ok(dir)
 }
@@ -1760,13 +1759,14 @@ fn review_key(results: &[CheckStatus]) -> String {
 fn append_jit_slice(dir: &Path, ring: u32, text: &str) -> Result<Slice, String> {
     let v = llm::extract_json(text).ok_or("reply contained no JSON object")?;
     let slice = write_jit_slice_files(dir, &v)?;
-    let path = dir.join("track.yaml");
-    let mut def: TrackDef = serde_yaml::from_str(&fs::read_to_string(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let mut def: TrackDef = track::read_def(dir, "track")?;
     let r = def.rings.iter_mut().find(|r| r.ring == slice.ring.max(ring)).ok_or("slice ring not in track")?;
     if !r.slices.contains(&slice.id) {
         r.slices.push(slice.id.clone());
     }
-    fs::write(&path, serde_yaml::to_string(&def).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    fs::write(dir.join("track.toml"), track::to_toml(&def)?).map_err(|e| e.to_string())?;
+    // A legacy JIT track.yaml is now superseded; drop it so the dir has one source of truth.
+    let _ = fs::remove_file(dir.join("track.yaml"));
     Ok(slice)
 }
 
@@ -1781,7 +1781,7 @@ fn write_jit_slice_files(dir: &Path, v: &Value) -> Result<Slice, String> {
     let sdir = dir.join("slices").join(&slice.id);
     write_files(&sdir.join("files"), &sv["files"])?;
     write_files(&sdir.join("solution"), &sv["solution"])?;
-    fs::write(sdir.join("slice.yaml"), serde_yaml::to_string(&slice).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    fs::write(sdir.join("slice.toml"), track::to_toml(&slice)?).map_err(|e| e.to_string())?;
     Ok(slice)
 }
 

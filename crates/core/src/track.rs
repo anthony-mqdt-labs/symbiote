@@ -1,12 +1,15 @@
 //! Pre-bundled tracks (`tracks/<id>/`) and JIT tracks (`.symbiote/jit/<id>/`) share one layout:
 //!
 //! ```text
-//! track.yaml
+//! track.toml
 //! scaffold/                 project skeleton written once at track start
-//! slices/NN-slug/slice.yaml
+//! slices/NN-slug/slice.toml
 //! slices/NN-slug/files/     red stub + failing test, written into the workspace
 //! slices/NN-slug/solution/  reference overlay, applied only inside the isolated verify copy
 //! ```
+//!
+//! Legacy `track.yaml` / `slice.yaml` (pre-TOML tracks and JIT tracks in older learner
+//! projects) are still read when no `.toml` sits beside them. Nothing writes YAML.
 
 use crate::model::{Slice, TrackDef, TrackInfo};
 use std::fs;
@@ -15,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 pub struct Track {
     pub def: TrackDef,
     pub dir: PathBuf,
-    /// Ring order, then the order listed in track.yaml.
+    /// Ring order, then the order listed in track.toml.
     pub slices: Vec<Slice>,
 }
 
@@ -50,17 +53,32 @@ pub fn find_bundled(id: &str) -> Option<PathBuf> {
         return None;
     }
     let dir = tracks_dir().join(id);
-    dir.join("track.yaml").is_file().then_some(dir)
+    (dir.join("track.toml").is_file() || dir.join("track.yaml").is_file()).then_some(dir)
+}
+
+/// Parse `dir/<stem>.toml`, else the legacy `dir/<stem>.yaml`.
+pub fn read_def<T: serde::de::DeserializeOwned>(dir: &Path, stem: &str) -> Result<T, String> {
+    let toml_path = dir.join(format!("{stem}.toml"));
+    if toml_path.is_file() {
+        let text = fs::read_to_string(&toml_path).map_err(|e| format!("{}: {e}", toml_path.display()))?;
+        return toml::from_str(&text).map_err(|e| format!("{}: {e}", toml_path.display()));
+    }
+    let yaml_path = dir.join(format!("{stem}.yaml"));
+    let text = fs::read_to_string(&yaml_path).map_err(|e| format!("{}: {e}", toml_path.display()))?;
+    serde_yaml::from_str(&text).map_err(|e| format!("{}: {e}", yaml_path.display()))
+}
+
+/// The only serializer for track files: always TOML.
+pub fn to_toml<T: serde::Serialize>(v: &T) -> Result<String, String> {
+    toml::to_string_pretty(v).map_err(|e| e.to_string())
 }
 
 pub fn load(dir: &Path) -> Result<Track, String> {
-    let read = |p: PathBuf| fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()));
-    let def: TrackDef = serde_yaml::from_str(&read(dir.join("track.yaml"))?).map_err(|e| format!("track.yaml: {e}"))?;
+    let def: TrackDef = read_def(dir, "track")?;
     let mut slices = vec![];
     for ring in &def.rings {
         for id in &ring.slices {
-            let s: Slice = serde_yaml::from_str(&read(dir.join("slices").join(id).join("slice.yaml"))?)
-                .map_err(|e| format!("{id}/slice.yaml: {e}"))?;
+            let s: Slice = read_def(&dir.join("slices").join(id), "slice")?;
             validate_slice(&s)?;
             slices.push(s);
         }
@@ -122,10 +140,6 @@ impl Track {
 
     pub fn ring_slug(&self, ring: u32) -> String {
         self.def.rings.iter().find(|r| r.ring == ring).map(|r| r.slug.clone()).unwrap_or_default()
-    }
-
-    pub fn slice_yaml(&self, id: &str) -> String {
-        fs::read_to_string(self.slice_dir(id).join("slice.yaml")).unwrap_or_default()
     }
 }
 

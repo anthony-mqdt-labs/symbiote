@@ -178,7 +178,7 @@ fn tier0_terminal_event_to_ui_objects() {
     let t = ui.until(TOOLCHAIN_WAIT_S, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
     assert!(t["lesson"].as_str().unwrap().contains("integer cents"), "Tier 0 shows the structured lesson");
     assert!(root.join("src/money.ts").exists() && root.join("src/money.test.ts").exists());
-    assert!(root.join(".symbiote/slices/00-anchor.yaml").exists());
+    assert!(root.join(".symbiote/slices/00-anchor.toml").exists());
 
     // Same failure twice → stall → mentor hint + stderr pointer pinned to the Task List.
     emit(&root, "bun test src/money.test.ts", 1);
