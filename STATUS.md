@@ -73,9 +73,34 @@ premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-
   the three accepted generative-UI features are built behind default-off flags. Operator-only
   surfacing after chunk audit is settled; which view earns surfacing first, and on what evidence,
   is not.
+- **Tier 0 practice (open, from audit H1)**: every authored quiz is graded somewhere, so offline
+  Practice currently explains that drills need Tier 1. Options: keep that, or author separate
+  practice-only items per slice (content work).
+- **Agent-writable `llm.selected` (open, from audit)**: agents may switch between endpoints *you*
+  listed. If any listed endpoint is remote, that routes learner context there. Keep, or make it
+  file-only like flags and `log_level`?
+- **Fence stripping with flags off (open, minor)**: a `symbiote-aid` block in a Tier 1 reply is
+  always stripped from Focus, even with the flag off. Accept, or strip only while the flag is on?
 - **Runtime-control validation schema (open)**: built-app and dev-app tiers are set in
   [ARCHITECTURE-NEXT.md](ARCHITECTURE-NEXT.md); what remains is the exact config schema and which
   keys are writable at runtime.
+
+## Next-phase progress (2026-11-30)
+
+Everything below is merged on local `main` and **hidden behind default-off flags** — nothing is
+surfaced until the operator flips a flag in the config file. Evidence (RED/GREEN per task, merge
+gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs/evidence/chunk-0.md).
+
+| Chunk | State | Landed | Not yet |
+| :--- | :--- | :--- | :--- |
+| 0 Foundation | exit criteria met | YAML config + hot reload (bad edit keeps previous), typed control + `symbiote control`, runtime endpoint/timeout/font, release CI (deliberate-only) + `scripts/bundle-macos.sh`, `scripts/smoke.sh` | CI has never run (no remote) |
+| 1 Generative aids | core landed | aid cards (steps/drill/diagram), assistant `symbiote-aid` emission, flag-gated | restart behaviour only reasoned (in-memory), not e2e-tested |
+| 2 Architecture map | core landed | deterministic Go file graph, Map button (works in Tier 0), Tier 1 seams note | other languages (add only once Go proves useful), visual diagram (text today) |
+| 3 Education | core landed | `/drill` + Practice (Tier 1, local-only answers), stall offer once per slice | education diagrams beyond assistant diagram aids; Tier 0 practice (decision below) |
+| 4 Productize | not started | — | blocked on distribution + Tier 1 decisions |
+
+Verification at fc7c36f: `cargo test --workspace` 110 passed / 0 failed; `verify-track all --git`
+18/18; clippy clean; launch smoke OK with flags off.
 
 ## Next-phase planning documents
 
