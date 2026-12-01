@@ -148,6 +148,8 @@ fn toolchain(track: &str) -> bool {
     true
 }
 
+const OFFLINE_LABEL: &str = "No assistant connected — drills and probes still work. Connect one in Settings ⚙";
+
 fn tasks(v: &Value) -> bool {
     v["type"] == "set_tasks"
 }
@@ -163,7 +165,7 @@ fn tier0_terminal_event_to_ui_objects() {
 
     let mode = ui.until(5, "mode", |v| v["type"] == "mode");
     assert_eq!(mode["offline"], true);
-    assert_eq!(mode["label"], "[offline: drill mode]");
+    assert_eq!(mode["label"], OFFLINE_LABEL);
     let picker = ui.until(5, "track picker", |v| v["type"] == "track_picker");
     let ids: Vec<&str> = picker["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["go", "rust", "ts"], "recommended track first");
@@ -381,7 +383,7 @@ fn tier1_focus_then_mid_session_fallback() {
     ui.until(20, "first failure surfaced", |v| v["type"] == "set_focus" && v["text"].as_str().unwrap_or("").contains("failed"));
     ui.send(r#"{"type":"input","text":"still red?"}"#);
     let off = ui.until(20, "fallback", |v| v["type"] == "mode" && v["offline"] == true);
-    assert_eq!(off["label"], "[offline: drill mode]");
+    assert_eq!(off["label"], OFFLINE_LABEL);
     let state: Value = serde_json::from_str(&std::fs::read_to_string(root.join(".symbiote/state.json")).unwrap()).unwrap();
     assert_eq!(state["llm_mode"], "tier0_offline");
 }
@@ -682,7 +684,76 @@ fn offline_mode_carries_the_health_reason() {
     let mut ui = Ui::connect(&root);
     let m = ui.until(5, "mode", |v| v["type"] == "mode");
     assert_eq!(m["offline"], true);
-    assert!(m["reason"].as_str().is_some_and(|r| !r.is_empty()), "Tier 0 must say why: {m}");
+    assert_eq!(m["label"], OFFLINE_LABEL);
+    assert_eq!(m["reason"], "Nothing is listening at 127.0.0.1:9", "Tier 0 must say why, in plain words: {m}");
+    // The precise transport error stays in the log for diagnosis.
+    assert!(daemon_logs(&root).contains(r#""detail":"io: "#), "technical reason logged");
+}
+
+fn daemon_logs(root: &Path) -> String {
+    std::fs::read_dir(root.join("logs/symbiote-daemon")).unwrap().flatten().map(|f| std::fs::read_to_string(f.path()).unwrap_or_default()).collect()
+}
+
+fn drill_step(t: &Value) -> Option<bool> {
+    t["steps"].as_array().unwrap().iter().find(|s| s["text"].as_str().unwrap().starts_with("Drill:")).map(|s| s["done"] == true)
+}
+
+/// A red probe started from the UI button shows the failure on the card (Tier 0 has no other
+/// view of it); the drill step appears only once green and ticks when the quiz is answered; the
+/// next slice's card says the previous one is done.
+#[test]
+fn ui_probe_red_shows_failure_and_drill_step_follows_green() {
+    if !toolchain("ts") {
+        return;
+    }
+    let root = workspace("redcard");
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    ui.send(r#"{"type":"start_track","track":"ts"}"#);
+    let t = ui.until(TOOLCHAIN_WAIT_S, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
+    assert_eq!(drill_step(&t), None, "no drill step while red: {t}");
+
+    ui.send(r#"{"type":"run_probe"}"#);
+    let red = ui.until(TOOLCHAIN_WAIT_S, "red probe on card", |v| tasks(v) && v["steps"][0]["done"] == true && v["probe_status"] == "red");
+    assert!(red["stderr_pointer"].as_str().is_some_and(|p| !p.trim().is_empty()), "the red is visible on the card: {red}");
+    assert!(red["hint"].is_null(), "one red run is not a stall");
+    assert_eq!(drill_step(&red), None, "no drill step while red: {red}");
+
+    solve(&root, "00-anchor", "src/money.ts");
+    ui.send(r#"{"type":"run_probe"}"#);
+    let green = ui.until(TOOLCHAIN_WAIT_S, "green", |v| tasks(v) && v["probe_status"] == "green");
+    assert!(green["stderr_pointer"].is_null(), "cleared on green: {green}");
+    let quiz = ui.until(TOOLCHAIN_WAIT_S, "drill unlocked", |v| v["type"] == "push_quiz" && v["quiz"]["kind"] == "drill");
+    let id = quiz["quiz"]["id"].as_str().unwrap().to_string();
+    ui.send(&format!(r#"{{"type":"quiz_answer","quiz_id":"{id}","choice":1}}"#));
+    ui.until(10, "drill step ticked", |v| tasks(v) && drill_step(v) == Some(true));
+
+    ui.send(r#"{"type":"advance"}"#);
+    let next = ui.until(TOOLCHAIN_WAIT_S, "slice 01", |v| tasks(v) && v["slice_id"] == "01-discriminated-union" && v["probe_status"] == "red" && v["notice"].is_string());
+    let n = next["notice"].as_str().unwrap();
+    assert!(n.starts_with("Slice 00-anchor done ✓ — next: ") && n.contains(next["goal"].as_str().unwrap()), "advance is announced: {n}");
+    ui.send(r#"{"type":"run_probe"}"#);
+    ui.until(TOOLCHAIN_WAIT_S, "notice cleared on next probe", |v| tasks(v) && v["slice_id"] == "01-discriminated-union" && v["steps"][0]["done"] == true && v["notice"].is_null());
+}
+
+/// Practice with no slice pushes nothing (no numbered apology) and logs why.
+#[test]
+fn practice_without_a_track_pushes_no_aid() {
+    let root = workspace("pracnone");
+    std::fs::write(root.join("config.toml"), "flags = { education = true }\n").unwrap();
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "track picker", |v| v["type"] == "track_picker");
+    ui.send(r#"{"type":"practice","topic":null}"#);
+    let t = Instant::now();
+    let mut line = String::new();
+    while t.elapsed() < Duration::from_millis(1500) {
+        line.clear();
+        if ui.r.read_line(&mut line).is_ok_and(|n| n > 0) {
+            assert!(!line.contains(r#""type":"push_aid""#), "no aid without a slice: {line}");
+        }
+    }
+    assert!(daemon_logs(&root).contains("no_slice"), "practice_ignored logged with its reason");
 }
 
 #[test]

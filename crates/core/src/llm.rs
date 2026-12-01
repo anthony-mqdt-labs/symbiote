@@ -174,8 +174,31 @@ pub fn health(cfg: &LlmConfig) -> Result<String, LlmError> {
     let out = res.and_then(|body| pick_model(cfg.model.as_deref(), &body).map_err(|message| LlmError { timeout: false, transient: false, message }));
     // Log the final verdict and why: a reachable endpoint serving the wrong model is a failure the
     // operator must be able to see (recovery probes otherwise fail silently while offline).
-    log("info", "health_check", json!({"component_checked": "llm", "pass": out.is_ok(), "reason": out.as_ref().err().map(|e| e.message.clone()), "latency_ms": start.elapsed().as_millis() as u64}));
+    // `detail` keeps the precise transport error; the learner sees `reason` in plain words.
+    let detail = out.as_ref().err().map(|e| e.message.clone());
+    let out = out.map_err(|e| LlmError { message: plain_reason(&cfg.url, &e.message), ..e });
+    log("info", "health_check", json!({"component_checked": "llm", "pass": out.is_ok(), "reason": out.as_ref().err().map(|e| e.message.clone()), "detail": detail, "latency_ms": start.elapsed().as_millis() as u64}));
     out
+}
+
+/// A health failure as a sentence naming `host:port`. Unrecognized errors pass through unchanged
+/// (including pick_model's "model X is not served" message).
+pub fn plain_reason(url: &str, technical: &str) -> String {
+    let at = url.split("://").last().unwrap_or(url).split('/').next().unwrap_or(url);
+    let t = technical.to_lowercase();
+    if t.contains("refused") || t == "connection failed" {
+        format!("Nothing is listening at {at}")
+    } else if t.contains("host not found") || t.contains("dns") || t.contains("resolve") {
+        format!("Can't find the server {at} (check the address)")
+    } else if t.contains("timeout") || t.contains("timed out") {
+        format!("The server at {at} didn't answer in time")
+    } else if t == "http 401" || t == "http 403" {
+        format!("The server at {at} rejected the API key")
+    } else if t == "http 404" {
+        format!("The server at {at} has no OpenAI-compatible /v1/models")
+    } else {
+        technical.to_string()
+    }
 }
 
 /// The configured model must actually be served, or every chat request 404s while the UI claims
@@ -309,6 +332,18 @@ pub fn extract_json(text: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plain_reason_names_the_endpoint() {
+        let u = "http://127.0.0.1:8095/v1";
+        assert_eq!(super::plain_reason(u, "io: Connection refused (os error 61)"), "Nothing is listening at 127.0.0.1:8095");
+        assert_eq!(super::plain_reason(u, "timeout"), "The server at 127.0.0.1:8095 didn't answer in time");
+        assert_eq!(super::plain_reason(u, "http 401"), "The server at 127.0.0.1:8095 rejected the API key");
+        assert_eq!(super::plain_reason(u, "http 404"), "The server at 127.0.0.1:8095 has no OpenAI-compatible /v1/models");
+        assert_eq!(super::plain_reason("https://api.example.com/v1", "host not found"), "Can't find the server api.example.com (check the address)");
+        let served = "model \"x\" is not served by this endpoint (served: y)";
+        assert_eq!(super::plain_reason(u, served), served);
+    }
+
     #[test]
     fn configured_model_must_be_served() {
         let body = serde_json::json!({"data":[{"id":"qwen3.5:0.8b-mlx"},{"id":"llama3"}]});
