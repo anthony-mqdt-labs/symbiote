@@ -71,6 +71,84 @@ built-in defaults  →  config file  →  env override (legacy, migration only) 
 - Education diagrams are aid payloads generated for the weak spot; static first, animation later.
 - No new "mental model" store. Start from the topic of the current slice.
 
+## Build-out (orchestrator, 2026-11-30)
+
+Concrete mechanics for the parts the proposal left open. Task-level detail only; none of these
+change an operator decision. Wire types landed in the Chunk 0 shared contract (`model.rs`).
+
+### Config file (provisional — operator to confirm)
+
+YAML at `$SYMBIOTE_CONFIG` → `$XDG_CONFIG_HOME/symbiote/config.yaml` → `~/.config/symbiote/config.yaml`.
+Reason: `serde_yaml` is already pinned (zero new deps) and the file is operator-edited, so it needs
+comments. The daemon polls the file's mtime on its 5 s tick; a bad edit is logged
+(`config_rejected`) and the previous good config stays live. **Secrets never enter `Config`**:
+an endpoint names the env var holding its key (`key_env`), so config can be broadcast, dumped and
+logged safely.
+
+```yaml
+version: 1
+flags: { generative_aids: false, architecture_map: false, education: false }
+llm:
+  endpoints:
+    - { id: spark, url: "http://127.0.0.1:8102/v1" }
+    - { id: openrouter, url: "https://openrouter.ai/api/v1", model: "…", key_env: OPENROUTER_API_KEY }
+  selected: spark
+ui: { font: "JetBrains Mono" }
+log_level: info
+```
+
+### Control trust model
+
+All sources hit one validator (`control::apply`). Writable keys: `flags.*` (**operator source
+only**), `llm.selected` (must name an allowlisted endpoint), `llm.compile_timeout_s`, `ui.font`,
+`log_level`. `llm.endpoints` and `version` are never writable at runtime — that is the
+"no new destination" guarantee. The source label is self-declared over the socket, so the real
+boundary is: the socket is 0600 (same-user only, who could edit the file anyway), and the in-app
+assistant path is constructed **inside the daemon** with `source = assistant`, so model output can
+never claim `operator`. Dev-tier ops (`inject_aid`) require a debug build. Overlay changes are
+in-memory; persisting them to the file is deferred until an operator-approval UX exists.
+
+### Aid emission (Chunk 1)
+
+- A Tier 1 reply may contain at most one fenced block tagged `symbiote-aid` holding one `Aid`
+  JSON object. The daemon strips the block from the Focus text **always**, parses it, runs the
+  same size validator as `inject_aid`, and pushes it with `source = assistant` only while
+  `generative_aids` is on. Malformed or oversize → dropped, `aid_rejected` logged (no payload).
+- The prompt addendum describing the block is appended **only while the flag is on**, so Tier 1
+  behaviour with flags off is byte-identical to today.
+- Tier 0 has no assistant, so it emits no generative aids; nothing becomes half-finished.
+
+### Practice drills use the aid path, not the slice Quiz widget (refinement)
+
+The proposal said "Quiz view with a `topic` kind". The existing Quiz widget answers with
+`ClientMsg::QuizAnswer`, which flows into the SRS/evidence writer — a bypass there would be a guard
+that can regress. Instead, practice drills are `AidBody::Drill` cards answered **locally in the
+app**; the aid card has no client handle, so practice structurally cannot reach the evidence
+writer. Same visuals (shared shuffle helpers), stronger guarantee. Flag: `education` for topic
+drills, `generative_aids` for assistant-emitted ones.
+
+### Map trigger (Chunk 2)
+
+- A "Map" button on the Task card (visible only while `architecture_map` is on) sends
+  `ClientMsg::ShowMap` (added by the orchestrator as a serial contract change). It must not depend
+  on the input bar, which is disabled in Tier 0 — the map must work without AI.
+- The daemon runs `graph::build(root)` off the actor thread and pushes a `Diagram` aid with id
+  `map`, gated on `architecture_map` (not `generative_aids`). The current slice's `target_files`
+  are listed first so the focused file anchors the view.
+- Tier 1 annotation (later task): a ≤6-line seams/contracts note for the target files, attached as
+  a separate `Steps` aid. The diagram stays deterministic; the note is commentary, never a verdict.
+
+### Education triggers (Chunk 3)
+
+- Asked: `/drill [topic]` (Tier 1) → the model returns one `Quiz` JSON for the topic (default:
+  the current slice's first concept) → pushed as a practice `Drill` aid. Tier 0: the button offers
+  the slice's authored `tier0_drill` as a practice aid.
+- Noticed: when the existing stall detector fires and `education` is on, the daemon pushes one
+  small offer card ("Practice drill on <concept>? `/drill`") — offered, never forced, at most once
+  per slice, and never during a cold return (the `unprimed` rule).
+- Education diagrams: a model-authored `Graph` (concept flow such as producer → queue → worker)
+  as a `Diagram` aid. Static only.
+
 ## Data flow
 
 ```

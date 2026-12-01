@@ -63,8 +63,10 @@ premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-
   change. Detail affects Chunk 0 CI and Chunk 4.
 - **Tier 1 story (open)**: require users to run `spark`, ship a bundled provider config, or make
   any OpenAI-compatible endpoint a first-class setup step?
-- **Config file format and location (open)**: replace env vars as soon as possible; exact format and
-  path not chosen.
+- **Config file format and location (provisional, operator to confirm)**: YAML at
+  `~/.config/symbiote/config.yaml` (`$XDG_CONFIG_HOME`, `$SYMBIOTE_CONFIG` override) — zero new
+  deps, allows comments. Reversible: only `config::path()`/`config::load()` know the format. See
+  [ARCHITECTURE-NEXT.md](ARCHITECTURE-NEXT.md#build-out-orchestrator-2026-11-30).
 - **Content depth (open)**: deepen existing tracks (Ring 4 slices, more rings) vs. add
   tracks/languages.
 - **Which diagram views to surface, and when (open)**: diff review cards are **out of scope**, and
