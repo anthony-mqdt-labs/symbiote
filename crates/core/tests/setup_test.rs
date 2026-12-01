@@ -7,6 +7,10 @@ use symbiote_core::llm;
 
 /// Minimal OpenAI-compatible server: `GET /v1/models` only (trimmed from daemon_e2e's fake_llm).
 fn fake_models_server() -> String {
+    fake_server(r#"{"object":"list","data":[{"id":"qwen3:8b"},{"id":"llama3.2"}]}"#.to_string())
+}
+
+fn fake_server(models: String) -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", l.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -15,7 +19,7 @@ fn fake_models_server() -> String {
             let n = s.read(&mut buf).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]);
             let (status, body) = if req.starts_with("GET /v1/models ") {
-                ("200 OK", r#"{"object":"list","data":[{"id":"qwen3:8b"},{"id":"llama3.2"}]}"#)
+                ("200 OK", models.as_str())
             } else {
                 ("404 Not Found", "{}")
             };
@@ -51,4 +55,20 @@ fn presets_are_the_three_local_servers() {
     assert_eq!(url("spark"), "http://127.0.0.1:8095/v1");
     assert_eq!(url("ollama"), "http://127.0.0.1:11434/v1");
     assert_eq!(url("lmstudio"), "http://127.0.0.1:1234/v1");
+}
+
+#[test]
+fn probe_caps_model_id_length() {
+    let long = "é".repeat(500);
+    let url = fake_server(format!(r#"{{"data":[{{"id":"{long}"}}]}}"#));
+    let ids = llm::probe(&url).unwrap();
+    assert_eq!(ids[0].chars().count(), 64);
+}
+
+#[test]
+fn pick_model_error_caps_ids() {
+    let body = serde_json::json!({"data":[{"id": "m".repeat(500)}]});
+    let e = llm::pick_model(Some(&"c".repeat(500)), &body).unwrap_err();
+    assert!(!e.contains(&"m".repeat(65)) && !e.contains(&"c".repeat(65)), "{e}");
+    assert!(e.contains(&"m".repeat(64)), "{e}");
 }

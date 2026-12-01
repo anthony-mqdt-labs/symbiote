@@ -325,8 +325,9 @@ fn use_endpoint_updates_existing_id_not_duplicate() {
     let c = config::load(&p).unwrap();
     assert_eq!(c.llm.endpoints.len(), 2);
     assert_eq!(c.llm.selected.as_deref(), Some("ollama"));
-    // model = None means auto-pick: the pinned model is dropped, the url updated.
-    assert_eq!(c.llm.endpoints[1], ep("ollama", "http://localhost:11434/v1"));
+    // model = None leaves an existing entry's pinned model alone; the url is updated.
+    assert_eq!(c.llm.endpoints[1].url, "http://localhost:11434/v1");
+    assert_eq!(c.llm.endpoints[1].model.as_deref(), Some("qwen3.5"));
     assert_eq!(c.llm.endpoints[0].key_env.as_deref(), Some("CLOUD_API_KEY"));
     let out = std::fs::read_to_string(&p).unwrap();
     assert_eq!(out.matches("id = \"ollama\"").count(), 1, "{out}");
@@ -378,4 +379,90 @@ fn use_endpoint_invalid_is_err_and_file_unchanged() {
     assert!(!q.exists());
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
     let _ = std::fs::remove_dir_all(q.parent().unwrap());
+}
+
+#[test]
+fn unknown_field_passthrough_needs_prefix() {
+    match load_str("version = \"unknown field sk-SECRET\"\n") {
+        Ok(c) => panic!("expected reject, got {c:?}"),
+        Err(e) => assert!(!e.contains("sk-SECRET"), "{e}"),
+    }
+    rejects("bogus_key = 1\n", "unknown field");
+}
+
+#[test]
+fn errors_never_echo_multiline_string_contents() {
+    for toml in [
+        // Syntax error inside a multi-line string: the error line looks like `key = ...`.
+        "[llm]\nselected = \"\"\"\nsk-SECRET = \\q\n\"\"\"\n",
+        // Type error whose line starts inside a multi-line string.
+        "[ui]\nfont = [\"\"\"\nsk-SECRET = 1\"\"\", 5]\n",
+        // A `[header]` inside a multi-line string must not be taken as the table name.
+        "[ui]\nfont = \"\"\"\n[sk-SECRET]\n\"\"\"\n[llm]\ncompile_timeout_s = \"x\"\n",
+        "x = '''\n[sk-SECRET]\n'''\nversion = \"y\"\n",
+    ] {
+        match load_str(toml) {
+            Ok(c) => panic!("expected reject, got {c:?}"),
+            Err(e) => assert!(!e.contains("sk-SECRET") && e.contains("line"), "{toml:?} -> {e}"),
+        }
+    }
+}
+
+#[test]
+fn use_endpoint_none_keeps_pinned_model_and_some_replaces_it() {
+    let p = tmp_file(Some("version = 1\n[llm]\n[[llm.endpoints]]\nid = \"ollama\"\nurl = \"http://127.0.0.1:11434/v1\"\nmodel = \"qwen3:8b\"  # pinned\n"));
+    config::use_endpoint(&p, &ep("ollama", "http://127.0.0.1:11434/v1")).unwrap();
+    let out = std::fs::read_to_string(&p).unwrap();
+    assert!(out.contains("model = \"qwen3:8b\"  # pinned"), "{out}");
+    let mut e = ep("ollama", "http://127.0.0.1:11434/v1");
+    e.model = Some("x".into());
+    config::use_endpoint(&p, &e).unwrap();
+    let out = std::fs::read_to_string(&p).unwrap();
+    assert!(out.contains("model = \"x\"  # pinned"), "{out}");
+    // A new entry with None gets no model line.
+    config::use_endpoint(&p, &ep("spark", "http://127.0.0.1:8095/v1")).unwrap();
+    assert_eq!(config::load(&p).unwrap().llm.endpoints[1].model, None);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn use_endpoint_writes_through_symlink() {
+    let real = tmp_file(Some(OPERATOR_FILE));
+    let link = tmp_file(None);
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    config::use_endpoint(&link, &ep("lmstudio", "http://127.0.0.1:1234/v1")).unwrap();
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "symlink replaced by a file");
+    assert_eq!(config::load(&real).unwrap().llm.selected.as_deref(), Some("lmstudio"));
+    for dir in [real.parent().unwrap(), link.parent().unwrap()] {
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1, "stray file in {dir:?}");
+    }
+    let _ = std::fs::remove_dir_all(real.parent().unwrap());
+    let _ = std::fs::remove_dir_all(link.parent().unwrap());
+}
+
+#[test]
+fn write_aborts_when_file_changed_since_read() {
+    let p = tmp_file(Some(OPERATOR_FILE));
+    let stamp = config::stamp(&p);
+    std::fs::write(&p, "# edited by hand meanwhile\nversion = 1\n").unwrap();
+    let e = config::write_if_unchanged(&p, "version = 1\n", stamp).unwrap_err();
+    assert!(e.contains("config changed on disk; try again"), "{e}");
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "# edited by hand meanwhile\nversion = 1\n");
+    assert_eq!(std::fs::read_dir(p.parent().unwrap()).unwrap().count(), 1, "temp file removed");
+    // Unchanged -> written.
+    config::write_if_unchanged(&p, "version = 1\n", config::stamp(&p)).unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "version = 1\n");
+    // Missing at read, created meanwhile -> abort too.
+    let q = tmp_file(None);
+    let none = config::stamp(&q);
+    std::fs::write(&q, "version = 1\n").unwrap();
+    assert!(config::write_if_unchanged(&q, "x", none).is_err());
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    let _ = std::fs::remove_dir_all(q.parent().unwrap());
+}
+
+#[test]
+fn apply_edit_is_pure() {
+    let out = config::apply_edit(OPERATOR_FILE, &ep("lmstudio", "http://127.0.0.1:1234/v1")).unwrap();
+    assert!(out.contains("selected = \"lmstudio\""), "{out}");
 }

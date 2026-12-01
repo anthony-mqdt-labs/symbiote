@@ -54,10 +54,11 @@ fn parse(path: &Path, text: &str) -> Result<Config, String> {
 
 /// toml's `Display` prints the offending source line, and its messages can quote the value
 /// ("invalid type: string \"sk-…\""); any socket client can read load errors via `Reload`.
-/// Keep field + position, drop the value. Unknown-field errors name keys only, so they pass
-/// through (they are the useful typo hint).
+/// Keep field + position, drop the value. Unknown-field errors ("unknown field `k`, expected
+/// …") name keys only, so they pass through (they are the useful typo hint); `starts_with`,
+/// because a value can contain the phrase too.
 fn toml_reason(e: &toml::de::Error, text: &str) -> String {
-    if e.message().contains("unknown field") {
+    if e.message().starts_with("unknown field") {
         return e.message().to_string();
     }
     let Some(start) = e.span().map(|s| s.start.min(text.len())).filter(|&s| text.is_char_boundary(s)) else {
@@ -71,19 +72,73 @@ fn toml_reason(e: &toml::de::Error, text: &str) -> String {
 }
 
 /// `table.key` for the bare `key = …` on the line at `line_start`, else `config`. Only bare
-/// keys are echoed: anything else might be the operator's value.
+/// keys are echoed: anything else might be the operator's value. Lines inside a multi-line
+/// string are string contents (a pasted key can look like `sk-x = y` or `[sk-x]`), so they
+/// are never read as a key or a table header.
 fn field_at(text: &str, line_start: usize) -> String {
     let bare = |k: &str| {
         !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
     };
+    let (mut ml, mut table) = (None, None);
+    for l in text[..line_start].lines() {
+        if ml.is_none() && l.trim_start().starts_with('[') {
+            table = Some(l.trim());
+        }
+        ml = open_multiline(l, ml);
+    }
+    if ml.is_some() {
+        return "config".into();
+    }
     let line = text[line_start..].lines().next().unwrap_or("");
     let Some(key) = line.split_once('=').map(|(k, _)| k.trim()).filter(|k| bare(k)) else {
         return "config".into();
     };
-    let table = text[..line_start].lines().rev().map(str::trim).find(|l| l.starts_with('['));
     match table.map(|t| t.trim_matches(['[', ']'])).filter(|t| bare(t)) {
         Some(t) => format!("{t}.{key}"),
         None => key.to_string(),
+    }
+}
+
+/// The multi-line string delimiter (`"""` or `'''`) still open at the end of `line`, given the
+/// one open at its start. A minimal TOML string/comment lexer, just enough for `field_at`.
+fn open_multiline(line: &str, mut open: Option<&'static str>) -> Option<&'static str> {
+    // Index of `d` in `s`; inside basic (`"`) strings a backslash escapes the next byte.
+    fn close(s: &str, d: &str) -> Option<usize> {
+        let b = s.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if d.starts_with('"') && b[i] == b'\\' {
+                i += 2;
+            } else if b[i..].starts_with(d.as_bytes()) {
+                return Some(i);
+            } else {
+                i += 1;
+            }
+        }
+        None
+    }
+    let mut rest = line;
+    loop {
+        if let Some(d) = open {
+            let Some(i) = close(rest, d) else { return open };
+            // `""""` closes with a quote as content: skip the extra delimiter chars.
+            rest = rest[i + 3..].trim_start_matches(&d[..1]);
+            open = None;
+            continue;
+        }
+        let i = rest.find(['#', '"', '\''])?;
+        let r = &rest[i..];
+        if r.starts_with('#') {
+            return None;
+        }
+        if let Some(d) = ["\"\"\"", "'''"].into_iter().find(|d| r.starts_with(d)) {
+            open = Some(d);
+            rest = &r[3..];
+        } else {
+            // A single-line string; unterminated means invalid TOML, nothing left open.
+            let j = close(&r[1..], &r[..1])?;
+            rest = &r[1 + j + 1..];
+        }
     }
 }
 
@@ -245,17 +300,32 @@ pub fn write_template(path: &Path) -> std::io::Result<()> {
 
 /// Selects `ep` in the operator's file: the Settings card's "Use" button, i.e. the operator's
 /// own click (never reachable from the socket or the assistant). Missing file → `TEMPLATE`.
-/// An entry with the same id gets its url/model updated (model `None` = auto-pick, so a
-/// pinned model is removed; its `key_env` is left alone), else a new one is appended; then
-/// `llm.selected = id`. Comments and unrelated formatting are kept. The result must pass
-/// `load` before it replaces the file (atomic rename, 0600), so a bad endpoint changes nothing.
-/// Writes only ids, urls, model names and env var names: `Endpoint` cannot hold a key.
+/// The result must pass `load` before it replaces the file (atomic rename, 0600), so a bad
+/// endpoint changes nothing. A symlinked config is written through to its target, so the
+/// link survives. If the file changes between read and write (the operator saving it in an
+/// editor), nothing is written and the caller gets "config changed on disk; try again".
 pub fn use_endpoint(path: &Path, ep: &crate::model::Endpoint) -> Result<(), String> {
-    use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
     let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let text = read_text(path)?.unwrap_or_else(|| TEMPLATE.to_string());
+    let real = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).map_err(|e| at(&e))?,
+        _ => path.to_path_buf(),
+    };
+    let before = stamp(&real);
+    let text = read_text(&real)?.unwrap_or_else(|| TEMPLATE.to_string());
+    let out = apply_edit(&text, ep).map_err(|e| at(&e))?;
+    parse(path, &out)?;
+    write_if_unchanged(&real, &out, before)
+}
+
+/// The text edit behind `use_endpoint`, no IO. An entry with the same id gets its url updated,
+/// and its model when `ep.model` is `Some` (`None` leaves a pinned model as is; its `key_env` is
+/// left alone too), else a new entry is appended; then `llm.selected = id`. Comments and
+/// unrelated formatting are kept. Writes only ids, urls, model names and env var names:
+/// `Endpoint` cannot hold a key. The result is not validated; `use_endpoint` does that.
+pub fn apply_edit(text: &str, ep: &crate::model::Endpoint) -> Result<String, String> {
+    use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
     // toml_edit's error text quotes the offending line; don't surface it (see toml_reason).
-    let mut doc: DocumentMut = text.parse().map_err(|_| at(&"not valid TOML; fix it by hand first"))?;
+    let mut doc: DocumentMut = text.parse().map_err(|_| "not valid TOML; fix it by hand first".to_string())?;
 
     // Replace a value but keep its decor (e.g. a trailing `# comment`).
     fn set(t: &mut dyn TableLike, k: &str, v: &str) {
@@ -273,9 +343,8 @@ pub fn use_endpoint(path: &Path, ep: &crate::model::Endpoint) -> Result<(), Stri
     fn fill(t: &mut dyn TableLike, ep: &crate::model::Endpoint) {
         set(t, "id", &ep.id);
         set(t, "url", &ep.url);
-        match &ep.model {
-            Some(m) => set(t, "model", m),
-            None => drop(t.remove("model")),
+        if let Some(m) = &ep.model {
+            set(t, "model", m);
         }
         if let Some(k) = &ep.key_env {
             set(t, "key_env", k);
@@ -300,7 +369,7 @@ pub fn use_endpoint(path: &Path, ep: &crate::model::Endpoint) -> Result<(), Stri
         t
     };
 
-    let llm = doc.as_table_mut().entry("llm").or_insert_with(toml_edit::table).as_table_like_mut().ok_or_else(|| at(&"llm is not a table"))?;
+    let llm = doc.as_table_mut().entry("llm").or_insert_with(toml_edit::table).as_table_like_mut().ok_or("llm is not a table")?;
     match llm.get_mut("endpoints") {
         None => {
             let mut aot = ArrayOfTables::new();
@@ -328,26 +397,39 @@ pub fn use_endpoint(path: &Path, ep: &crate::model::Endpoint) -> Result<(), Stri
                 }
             }
         }
-        Some(_) => return Err(at(&"llm.endpoints is not an array")),
+        Some(_) => return Err("llm.endpoints is not an array".into()),
     }
     set(llm, "selected", &ep.id);
     if used_tail {
         doc.set_trailing("");
     }
 
-    let out = doc.to_string();
-    parse(path, &out)?;
-    write_atomic(path, &out).map_err(|e| at(&e))
+    Ok(doc.to_string())
 }
 
-/// Temp file beside `path` (same filesystem), 0600, fsync, rename. The daemon's mtime poll
-/// therefore never sees a half-written file.
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+/// mtime + length of `path` (`None` when absent): what `use_endpoint` read, for `write_if_unchanged`.
+pub type Stamp = Option<(SystemTime, u64)>;
+
+pub fn stamp(path: &Path) -> Stamp {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// `write_atomic`, unless `path`'s stamp no longer equals `before` (edited since it was read):
+/// then Err("config changed on disk; try again") and nothing is written.
+/// ponytail: check-then-rename, so an edit landing in the microseconds between the two still
+/// loses; a lock would need the editor's cooperation, which no editor gives.
+pub fn write_if_unchanged(path: &Path, text: &str, before: Stamp) -> Result<(), String> {
+    write_atomic(path, text, || stamp(path) == before).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Temp file beside `path` (same filesystem), 0600, fsync, `still_ok()`, rename, fsync the
+/// directory. The daemon's mtime poll therefore never sees a half-written file.
+fn write_atomic(path: &Path, text: &str, still_ok: impl Fn() -> bool) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
@@ -357,9 +439,12 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         .mode(0o600)
         .open(&tmp)
         .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|_| f.sync_all()))
+        .and_then(|_| if still_ok() { Ok(()) } else { Err(std::io::Error::other("config changed on disk; try again")) })
         .and_then(|_| std::fs::rename(&tmp, path));
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    res
+    res?;
+    // Make the rename itself durable, not just the file's bytes.
+    std::fs::File::open(dir)?.sync_all()
 }
