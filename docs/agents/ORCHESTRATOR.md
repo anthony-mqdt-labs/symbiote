@@ -53,3 +53,23 @@ Workflow:
 
 If blocked, or if a requested change would violate an invariant, stop and ask.
 ```
+
+## Co-located herdr agents (operator rule, 2026-12-01)
+
+Trivial, mechanical tasks (docs edits, comment fixes, CI pins) may go to an agent running in
+another pane of the same herdr workspace (e.g. `opencode` in `w4H:p2`). Every dispatch:
+
+1. `herdr agent get <pane>` — only dispatch when the agent is `idle`/`done`.
+2. **Clear its context first**, then give the new task. For opencode: `herdr agent prompt <pane> "/new"`
+   and confirm the fresh-session screen with `herdr agent read <pane>`. (Other agents: their own
+   new-session command, e.g. `/clear` for Claude Code.) A carried-over context leaks earlier tasks'
+   assumptions into the new one.
+3. `herdr agent prompt <pane> "<task>"` — name the exact files it may touch, say "do not commit",
+   and ask for a one-line DONE reply.
+4. `herdr agent wait <pane> --until idle --until done`, then review the diff yourself before
+   committing. The co-located agent works in the main checkout, so give it files no worktree agent owns.
+
+## Subagent worktrees
+
+Agent-tool worktrees have started on a stale base: every task prompt begins with
+`git merge --ff-only main` and a check of `git log --oneline -1`.
