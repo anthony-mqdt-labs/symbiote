@@ -64,17 +64,12 @@ answer_index = 1
 explanation = '"Job-1" is stored as "job-1" but looked up as "Job-1", so the second Admit misses and returns true.'
 
 [practice]
-question = '''Admit is:
-key := strings.ToLower(j.ID)
-if d.seen[j.ID] { return false }
-d.seen[key] = true
-return true
-Which one-line change restores "reads and writes use the same normalized key"?'''
+question = "seen is a map[string]bool and \"job-9\" was never stored. What does `v, ok := seen[\"job-9\"]` give?"
 options = [
-    "if d.seen[key] { return false }",
-    "d.seen[j.ID] = true",
-    "Guard d.seen with a sync.Mutex",
-    "Initialize d.seen with make(map[string]bool) inside Admit",
+    "v = false, ok = false",
+    "v = false, ok = true",
+    "It panics: missing key",
+    "v = nil, ok = false",
 ]
 answer_index = 0
-explanation = 'Looking up the normalized key makes read and write agree. Storing j.ID instead also makes them agree but drops normalization, so "Job-1" and "job-1" would both be admitted.'
+explanation = "A missing key reads as the value type's zero value (false for bool) and ok reports whether the key was present. That is why seen[k] alone cannot tell \"stored false\" from \"never stored\" — use comma-ok when it matters."

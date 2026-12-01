@@ -48,6 +48,37 @@ func TestDrainDeadline(t *testing.T) {
 	d.End() // the straggler finishing late must not panic
 }
 
+func TestDrainDeadlineRacesEnd(t *testing.T) {
+	d := NewDrainer()
+	d.Begin()
+	d.Begin()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	ended := make(chan struct{})
+	go func() { // one job finishes just as the deadline fires
+		<-ctx.Done()
+		d.End()
+		close(ended)
+	}()
+	n, err := d.Drain(ctx)
+	<-ended
+	if (n != 1 && n != 2) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Drain = %d, %v; want 1 or 2 abandoned and context.DeadlineExceeded", n, err)
+	}
+}
+
+func TestDrainAfterEarlyFinish(t *testing.T) {
+	d := NewDrainer()
+	d.Begin()
+	d.End() // finished before any drain: must not count as "drained"
+	d.Begin()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if n, err := d.Drain(ctx); n != 1 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Drain = %d, %v; want 1 abandoned and context.DeadlineExceeded (the second job is still running)", n, err)
+	}
+}
+
 func TestDrainRejectsNewWork(t *testing.T) {
 	d := NewDrainer()
 	called := false

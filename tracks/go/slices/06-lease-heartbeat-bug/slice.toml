@@ -13,10 +13,10 @@ static_checks = [
 hint = "l.held maps to lease values, not pointers. Extend changes ls.deadline — on which copy? Where does that change go when Extend returns?"
 lesson = """
 A map of structs hands you a copy on read:
-  ls, ok := l.held[id]  // ls is a copy of the stored value
-  ls.deadline = later   // changes only the copy
-  l.held[id] = ls       // write it back, or the map never sees it
-(l.held[id].deadline = later does not even compile — Go stops you there.)
+  u := users["ada"]     // u is a copy of the stored User
+  u.Visits++            // changes only the copy; users["ada"] is unchanged
+(users["ada"].Visits++ does not even compile — Go stops you there.)
+So after mutating a copy, ask: does the map ever see the change?
 Read & Defend: follow the deadline from Extend to Expire, name the
 invariant, fix the one line that breaks it.
 """

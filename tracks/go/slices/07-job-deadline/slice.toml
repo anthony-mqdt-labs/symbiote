@@ -10,7 +10,7 @@ static_checks = [
     "go vet ./...",
     'test -z "$(gofmt -l . | tee /dev/stderr)"',
 ]
-hint = "Reject timeout <= 0 before calling h. Derive jctx with context.WithTimeoutCause(ctx, timeout, ErrJobTimeout) and defer cancel(). After h returns an error, context.Cause(jctx) is ErrJobTimeout only if your timer fired; then wrap with fmt.Errorf(\"%w: %w\", ErrJobTimeout, err)."
+hint = "When h returns an error, how can RunJob tell whether its own timer fired rather than the caller giving up?"
 lesson = """
 jctx, cancel := context.WithTimeoutCause(ctx, d, ErrJobTimeout)
 defer cancel()            // always: releases the timer
@@ -26,7 +26,7 @@ trigger_words = [
     "sentinel errors",
     "table-driven test",
 ]
-story_template = "One stuck job could hold a worker forever, and when jobs did time out the logs couldn't tell our timeout from the caller giving up. I gave every job its own deadline with context.WithTimeoutCause and a sentinel ErrJobTimeout, and a table test pins all five outcomes — success, handler error, job timeout, caller cancel, caller deadline — with errors.Is."
+story_template = "One stuck job could hold a worker forever, and when jobs did time out the logs couldn't tell our timeout from the caller giving up. I gave every job its own deadline with context.WithTimeoutCause and a sentinel ErrJobTimeout, and a table test pins every outcome — success, handler error, job timeout, caller cancel, caller deadline, bad timeout — with errors.Is."
 concepts = [
     "deadlines",
     "precise-errors",

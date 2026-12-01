@@ -13,6 +13,8 @@ static_checks = [
 hint = "Only Replay changes. A short header or short body (io.ErrUnexpectedEOF) is a torn tail: return what you have, nil. Reject n > MaxJobBytes before allocating. On a checksum mismatch, br.Peek(1) == io.EOF means it was the last record (torn); anything after it means ErrCorrupt."
 lesson = """
 Write-ahead: Append writes the record, then f.Sync(); ack the producer only after.
+(When the log file is first created, fsync its directory too, or the
+first acked records can vanish with the file's directory entry.)
 A crash can cut the *last* record anywhere. Replay's job is to tell:
   short header / short body          -> torn tail: drop it, return nil
   bad CRC and nothing after it        -> torn tail: drop it
