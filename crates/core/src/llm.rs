@@ -40,10 +40,16 @@ const COMPILE_EXTRA_S: u64 = 60; // prompt processing + SSE tail
 /// default (e.g. after measuring a different provider on this machine). Values below the
 /// interactive 15s budget are ignored.
 pub fn compile_budget() -> Budget {
-    let timeout = std::env::var("SYMBIOTE_COMPILE_TIMEOUT_S")
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
+    compile_budget_with(None)
+}
+
+/// `compile_budget()` with a config override (`llm.compile_timeout_s`), which beats the env
+/// override and the derived default. Values below 15s are ignored at every layer.
+pub fn compile_budget_with(override_s: Option<u64>) -> Budget {
+    let env = || std::env::var("SYMBIOTE_COMPILE_TIMEOUT_S").ok().and_then(|s| s.trim().parse::<u64>().ok());
+    let timeout = override_s
         .filter(|&s| s >= 15)
+        .or_else(|| env().filter(|&s| s >= 15))
         .unwrap_or_else(|| {
             (COMPILE_MAX_TOKENS as f64 / COMPILE_EXPECTED_TOKENS_PER_S).ceil() as u64
                 + COMPILE_EXTRA_S
@@ -51,11 +57,25 @@ pub fn compile_budget() -> Budget {
     Budget { max_tokens: COMPILE_MAX_TOKENS, timeout: Duration::from_secs(timeout) }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct LlmConfig {
     pub url: String,
     pub model: Option<String>,
     key: Option<String>,
+    /// Selected `Endpoint::id`, or `None` for the legacy env/default endpoint.
+    endpoint: Option<String>,
+}
+
+/// Hand-written so `{:?}` can never print the key (a derive would).
+impl std::fmt::Debug for LlmConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LlmConfig")
+            .field("url", &self.url)
+            .field("model", &self.model)
+            .field("key", &if self.key.is_some() { "set" } else { "unset" })
+            .field("endpoint", &self.endpoint)
+            .finish()
+    }
 }
 
 pub fn config() -> LlmConfig {
@@ -64,13 +84,33 @@ pub fn config() -> LlmConfig {
         url: url.trim_end_matches('/').to_string(),
         model: std::env::var("SYMBIOTE_LLM_MODEL").ok().filter(|s| !s.is_empty()),
         key: std::env::var("SYMBIOTE_LLM_KEY").ok().filter(|s| !s.is_empty()),
+        endpoint: None,
+    }
+}
+
+/// Runtime client settings from the effective config. A selected allowlist endpoint wins; its key
+/// comes from the env var it names (read now, never stored in `Config`). No selection, or an id not
+/// in the list, keeps the legacy env behaviour of `config()`.
+pub fn config_from(settings: &crate::model::LlmSettings) -> LlmConfig {
+    let Some(ep) = settings.selected.as_ref().and_then(|id| settings.endpoints.iter().find(|e| &e.id == id)) else {
+        return config();
+    };
+    LlmConfig {
+        url: ep.url.trim_end_matches('/').to_string(),
+        model: ep.model.clone(),
+        key: ep.key_env.as_deref().and_then(|v| std::env::var(v).ok()).filter(|s| !s.is_empty()),
+        endpoint: Some(ep.id.clone()),
     }
 }
 
 impl LlmConfig {
     /// Loggable view: presence of the key, never its value.
     pub fn describe(&self) -> Value {
-        json!({"url": self.url, "model": self.model, "api_key": if self.key.is_some() { "set" } else { "unset" }})
+        json!({
+            "endpoint": self.endpoint.as_deref().unwrap_or("legacy-env"),
+            "url": self.url, "model": self.model,
+            "api_key": if self.key.is_some() { "set" } else { "unset" },
+        })
     }
 }
 
@@ -268,7 +308,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(500)); // tail arrives after the caller cancels
             let _ = s.write_all(&full[full.len() / 2..]);
         });
-        let cfg = LlmConfig { url, model: Some("m".into()), key: None };
+        let cfg = LlmConfig { url, model: Some("m".into()), key: None, endpoint: None };
         let cancel = new_cancel();
         let flag = cancel.clone();
         std::thread::spawn(move || {

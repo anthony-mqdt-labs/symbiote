@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -194,6 +195,31 @@ pub fn init_log(component: &'static str) {
     }));
 }
 
+/// Minimum level `log()` writes, as a `level_rank`. Default 0 (debug) = everything, as before
+/// `set_log_level` existed.
+static MIN_LEVEL: AtomicU8 = AtomicU8::new(0);
+
+/// debug < info < warn < error; `None` for anything else (including `critical`).
+fn level_rank(level: &str) -> Option<u8> {
+    ["debug", "info", "warn", "error"].iter().position(|&l| l == level).map(|i| i as u8)
+}
+
+/// Runtime floor for `log()`: `debug | info | warn | error`. Unknown values are ignored.
+pub fn set_log_level(level: &str) {
+    if let Some(r) = level_rank(level) {
+        MIN_LEVEL.store(r, Ordering::Relaxed);
+    }
+}
+
+/// Whether an event at `level` passes a `min` floor. `error`/`critical` and unknown event levels
+/// always pass (error is the highest floor, so it can never be dropped); an unknown `min` drops nothing.
+pub fn level_enabled(min: &str, level: &str) -> bool {
+    match (level_rank(min), level_rank(level)) {
+        (Some(m), Some(l)) => l >= m,
+        _ => true,
+    }
+}
+
 pub fn session_id() -> String {
     LOGGER.get().map(|l| l.session_id.clone()).unwrap_or_default()
 }
@@ -201,6 +227,9 @@ pub fn session_id() -> String {
 /// Emit one structured log line. `error`/`critical` carry the preceding lines as `context_window`.
 pub fn log(level: &str, event: &str, fields: Value) {
     let Some(lg) = LOGGER.get() else { return };
+    if level_rank(level).is_some_and(|l| l < MIN_LEVEL.load(Ordering::Relaxed)) {
+        return;
+    }
     let mut obj = json!({
         "ts": now_iso(), "level": level, "component": lg.component, "event": event,
         "session_id": lg.session_id, "pid": std::process::id(),
