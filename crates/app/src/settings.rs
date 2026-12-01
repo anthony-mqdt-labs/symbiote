@@ -21,9 +21,9 @@ pub fn summary(cfg: &Config) -> Vec<(String, String)> {
     vec![
         ("terminal font".into(), cfg.ui.font.clone().unwrap_or_else(|| "default".into())),
         ("log level".into(), cfg.log_level.clone()),
-        ("generative_aids".into(), on(cfg.flags.generative_aids)),
-        ("architecture_map".into(), on(cfg.flags.architecture_map)),
-        ("education".into(), on(cfg.flags.education)),
+        ("Generative aids".into(), on(cfg.flags.generative_aids)),
+        ("Architecture map".into(), on(cfg.flags.architecture_map)),
+        ("Education".into(), on(cfg.flags.education)),
     ]
 }
 
@@ -50,16 +50,19 @@ pub struct EndpointRow {
     pub use_ep: Option<Endpoint>,
 }
 
+pub const DEFAULT_ROW: &str = "Default (from environment)";
+
 /// Every endpoint in the effective config, the selected one marked with the live status.
-/// With no `selected`, a leading "legacy env / default" row is the one in use. Gets a key
-/// *presence* predicate, never a value, so no key can reach the UI.
-pub fn endpoint_rows(cfg: &Config, live: &LiveStatus, key_present: impl Fn(&str) -> bool) -> Vec<EndpointRow> {
+/// With no `selected`, a leading "Default (from environment)" row at `default_url` (the
+/// `SYMBIOTE_LLM_URL` fallback, `llm::config().url`) is the one in use. Gets a key *presence*
+/// predicate, never a value, so no key can reach the UI.
+pub fn endpoint_rows(cfg: &Config, live: &LiveStatus, default_url: &str, key_present: impl Fn(&str) -> bool) -> Vec<EndpointRow> {
     let tier = llm_status(live.offline, live.label, live.reason);
     let in_use = format!("{} · {tier}", if live.offline { "selected" } else { "in use" });
     let sel = cfg.llm.selected.as_deref();
     let mut rows = vec![];
     if sel.is_none() {
-        rows.push(EndpointRow { id: "legacy env / default".into(), url: String::new(), model: String::new(), key: String::new(), status: in_use.clone(), selected: true, use_ep: None });
+        rows.push(EndpointRow { id: DEFAULT_ROW.into(), url: default_url.into(), model: String::new(), key: String::new(), status: in_use.clone(), selected: true, use_ep: None });
     }
     for e in &cfg.llm.endpoints {
         let selected = sel == Some(e.id.as_str());
@@ -195,7 +198,7 @@ mod tests {
         let rows = summary(&Config::default());
         assert_eq!(get(&rows, "terminal font"), "default");
         assert_eq!(get(&rows, "log level"), "debug");
-        for f in ["generative_aids", "architecture_map", "education"] {
+        for f in ["Generative aids", "Architecture map", "Education"] {
             assert_eq!(get(&rows, f), "off");
         }
     }
@@ -207,12 +210,13 @@ mod tests {
         c.ui.font = Some("JetBrains Mono".into());
         c.log_level = "info".into();
         let rows = summary(&c);
-        assert_eq!(get(&rows, "education"), "on");
-        assert_eq!(get(&rows, "generative_aids"), "off");
+        assert_eq!(get(&rows, "Education"), "on");
+        assert_eq!(get(&rows, "Generative aids"), "off");
         assert_eq!(get(&rows, "terminal font"), "JetBrains Mono");
         assert_eq!(get(&rows, "log level"), "info");
     }
 
+    const DURL: &str = "http://127.0.0.1:8095/v1";
     const ONLINE: LiveStatus = LiveStatus { offline: false, label: "tier1 · qwen3:8b", reason: None };
 
     fn two_endpoints(selected: Option<&str>) -> Config {
@@ -229,7 +233,7 @@ mod tests {
 
     #[test]
     fn selected_online_is_in_use_with_model() {
-        let rows = endpoint_rows(&two_endpoints(Some("spark")), &ONLINE, |_| false);
+        let rows = endpoint_rows(&two_endpoints(Some("spark")), &ONLINE, DURL, |_| false);
         assert_eq!(rows.len(), 2, "one row per endpoint, no legacy row: {rows:?}");
         let s = row(&rows, "spark");
         assert!(s.selected && s.use_ep.is_none());
@@ -246,31 +250,31 @@ mod tests {
     #[test]
     fn selected_offline_shows_reason() {
         let live = LiveStatus { offline: true, label: "offline", reason: Some("spark: connection refused") };
-        let rows = endpoint_rows(&two_endpoints(Some("spark")), &live, |_| false);
+        let rows = endpoint_rows(&two_endpoints(Some("spark")), &live, DURL, |_| false);
         assert_eq!(row(&rows, "spark").status, "selected · Tier 0 — spark: connection refused");
         assert_eq!(row(&rows, "cloud").status, "configured");
     }
 
     #[test]
     fn legacy_in_use_when_nothing_selected() {
-        let rows = endpoint_rows(&two_endpoints(None), &ONLINE, |_| false);
+        let rows = endpoint_rows(&two_endpoints(None), &ONLINE, DURL, |_| false);
         assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].id, "legacy env / default");
+        assert_eq!((rows[0].id.as_str(), rows[0].url.as_str()), ("Default (from environment)", DURL));
         assert!(rows[0].selected && rows[0].use_ep.is_none());
         assert_eq!(rows[0].status, "in use · Tier 1 · qwen3:8b");
         assert!(rows[1..].iter().all(|r| !r.selected && r.use_ep.is_some() && r.status == "configured"));
-        let none = endpoint_rows(&Config::default(), &ONLINE, |_| panic!("no key_env to look up"));
+        let none = endpoint_rows(&Config::default(), &ONLINE, DURL, |_| panic!("no key_env to look up"));
         assert_eq!(none.len(), 1);
     }
 
     #[test]
     fn key_shows_name_and_presence_only() {
         let c = two_endpoints(Some("cloud"));
-        assert_eq!(row(&endpoint_rows(&c, &ONLINE, |n| n == "SYM_SETTINGS_TEST_KEY"), "cloud").key, "SYM_SETTINGS_TEST_KEY (set)");
-        assert_eq!(row(&endpoint_rows(&c, &ONLINE, |_| false), "cloud").key, "SYM_SETTINGS_TEST_KEY (unset)");
+        assert_eq!(row(&endpoint_rows(&c, &ONLINE, DURL, |n| n == "SYM_SETTINGS_TEST_KEY"), "cloud").key, "SYM_SETTINGS_TEST_KEY (set)");
+        assert_eq!(row(&endpoint_rows(&c, &ONLINE, DURL, |_| false), "cloud").key, "SYM_SETTINGS_TEST_KEY (unset)");
         // A real env var holding a secret-looking value: only name + presence reach the rows.
         std::env::set_var("SYM_SETTINGS_TEST_KEY", "sk-live-SECRET-123");
-        let rows = endpoint_rows(&c, &ONLINE, |n| std::env::var_os(n).is_some());
+        let rows = endpoint_rows(&c, &ONLINE, DURL, |n| std::env::var_os(n).is_some());
         std::env::remove_var("SYM_SETTINGS_TEST_KEY");
         assert_eq!(row(&rows, "cloud").key, "SYM_SETTINGS_TEST_KEY (set)");
         assert!(!format!("{rows:?}").contains("SECRET"), "{rows:?}");

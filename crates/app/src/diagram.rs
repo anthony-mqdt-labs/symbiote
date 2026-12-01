@@ -148,9 +148,9 @@ pub fn layout(g: &Graph, max_w: f32) -> Layout {
     }
 
     // Straight segments between facing sides: down/up between rows, sideways within a row.
-    let segs = edges
+    let live: Vec<(usize, usize, &str)> = edges.iter().copied().filter(|(f, t, _)| f != t).collect();
+    let mut segs: Vec<EdgeSeg> = live
         .iter()
-        .filter(|(f, t, _)| f != t)
         .map(|&(f, t, kind)| {
             let (a, b) = (&boxes[f], &boxes[t]);
             let (from, to) = if b.y > a.y {
@@ -165,8 +165,33 @@ pub fn layout(g: &Graph, max_w: f32) -> Layout {
             EdgeSeg { from, to, kind: kind.to_string() }
         })
         .collect();
+    // Edges arriving on the same side (top/bottom) of one box would share one arrowhead point;
+    // spread them along that side instead, ordered by source x so they don't cross. Ties by edge
+    // order, so the layout stays deterministic. Sideways (same-row) edges keep their midpoint.
+    let mut groups: std::collections::BTreeMap<(usize, bool), Vec<usize>> = Default::default();
+    for (i, &(_, t, _)) in live.iter().enumerate() {
+        if segs[i].from.1 != segs[i].to.1 {
+            groups.entry((t, segs[i].to.1 == boxes[t].y)).or_default().push(i);
+        }
+    }
+    for ((t, _), mut group) in groups {
+        if group.len() < 2 {
+            continue;
+        }
+        group.sort_by(|&a, &b| segs[a].from.0.total_cmp(&segs[b].from.0).then(a.cmp(&b)));
+        let (b, k) = (&boxes[t], group.len() as f32);
+        for (j, &i) in group.iter().enumerate() {
+            segs[i].to.0 = b.x + b.w * (j as f32 + 1.0) / (k + 1.0);
+        }
+    }
     let width = boxes.iter().map(|b| b.x + b.w).fold(0.0, f32::max);
     Layout { nodes: boxes, edges: segs, width, height: (y - GAP_Y).max(0.0), too_big: false, layers: layer }
+}
+
+/// Edge kinds present in the layout, sorted: the legend shows only these.
+pub fn legend_kinds(l: &Layout) -> Vec<&str> {
+    let kinds: std::collections::BTreeSet<&str> = l.edges.iter().map(|e| e.kind.as_str()).collect();
+    kinds.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -252,6 +277,32 @@ mod tests {
             }
         }
         assert!(l.height >= l.nodes.iter().map(|n| n.y + n.h).fold(0.0, f32::max));
+    }
+
+    #[test]
+    fn many_edges_into_one_box_spread_along_its_top() {
+        let g = graph(&["a", "b", "c", "d", "t"], &[("a", "t"), ("b", "t"), ("c", "t"), ("d", "t")]);
+        let l = layout(&g, 400.0);
+        assert_eq!(l, layout(&g, 400.0));
+        let t = node(&l, "t");
+        assert!(l.edges.iter().all(|e| e.to.1 == t.y && e.to.0 > t.x && e.to.0 < t.x + t.w), "{:?}", l.edges);
+        // Ordered by source x (no crossings) and therefore all distinct.
+        let mut e = l.edges.clone();
+        e.sort_by(|a, b| a.from.0.total_cmp(&b.from.0));
+        assert!(e.windows(2).all(|w| w[0].to.0 < w[1].to.0), "{e:?}");
+        // A single incoming edge keeps the center.
+        let one = layout(&graph(&["a", "t"], &[("a", "t")]), 400.0);
+        let t = node(&one, "t");
+        assert_eq!(one.edges[0].to.0, t.x + t.w / 2.0);
+    }
+
+    #[test]
+    fn legend_lists_only_present_kinds() {
+        assert_eq!(legend_kinds(&layout(&graph(&["a", "b"], &[("a", "b")]), 400.0)), ["calls"]);
+        assert!(legend_kinds(&layout(&graph(&["a"], &[]), 400.0)).is_empty());
+        let mut g = graph(&["a", "b", "c"], &[("a", "b"), ("b", "c")]);
+        g.edges[1].kind = "imports".into();
+        assert_eq!(legend_kinds(&layout(&g, 400.0)), ["calls", "imports"]);
     }
 
     #[test]

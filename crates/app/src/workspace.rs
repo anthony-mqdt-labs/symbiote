@@ -146,24 +146,79 @@ fn diagram_view(l: &Layout) -> Div {
     let boxes = l.nodes.iter().map(|n| {
         div().absolute().left(px(n.x)).top(px(n.y)).w(px(n.w)).h(px(n.h)).flex().items_center().justify_center().border_1().border_color(rgb(BORDER)).rounded_md().bg(rgb(CARD)).font_family(MONO).text_xs().child(n.label.clone())
     });
-    let legend = div().flex().gap_3().text_xs().children(["calls", "imports"].map(|k| div().text_color(rgb(edge_color(k))).child(format!("── {k}"))));
+    let legend = div().flex().gap_3().text_xs().children(diagram::legend_kinds(l).into_iter().map(|k| div().text_color(rgb(edge_color(k))).child(format!("── {k}"))));
     div().flex().flex_col().gap_2().p_2().bg(rgb(0x171a20)).rounded_md().child(div().relative().w(px(l.width)).h(px(l.height)).child(lines).children(boxes)).child(legend)
 }
 
+/// The one action style: every card action is one of these, with a verb label.
 fn button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, color: u32) -> Stateful<Div> {
-    div().id(id.into()).px_2().py_1().rounded_md().bg(rgb(0x2b3140)).text_color(rgb(color)).text_xs().cursor_pointer().hover(|s| s.bg(rgb(0x343b4d))).child(label.into())
+    div().id(id.into()).flex_shrink_0().px_2().py_1().rounded_md().bg(rgb(0x2b3140)).text_color(rgb(color)).text_xs().cursor_pointer().hover(|s| s.bg(rgb(0x343b4d))).child(label.into())
+}
+
+fn copy_button(id: impl Into<gpui::ElementId>, text: String, cx: &mut Context<WorkspaceView>) -> Stateful<Div> {
+    button(id, "Copy", ACCENT).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))))
 }
 
 /// Task-card trigger buttons, one per flag that is on. All off → none (UI identical to flags-off).
-pub fn task_buttons(flags: &Flags) -> Vec<(&'static str, ClientMsg)> {
+/// Practice needs an active slice: with no track there is nothing to practice.
+pub fn task_buttons(flags: &Flags, has_slice: bool) -> Vec<(&'static str, ClientMsg)> {
     let mut v = vec![];
     if flags.architecture_map {
-        v.push(("Map", ClientMsg::ShowMap));
+        v.push(("Show map", ClientMsg::ShowMap));
     }
-    if flags.education {
+    if flags.education && has_slice {
         v.push(("Practice", ClientMsg::Practice { topic: None }));
     }
     v
+}
+
+/// Dock order under the header and Focus. Pinned aids (newest first) sit right under the task
+/// they help with, then the quiz, then the glossary, which grows at every green. Settings opens
+/// below the Task card so it never pushes the task off-screen. `Tasks` covers the track picker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Section {
+    Tasks,
+    Settings,
+    Aids,
+    Quiz,
+    Glossary,
+}
+pub const DOCK: [Section; 5] = [Section::Tasks, Section::Settings, Section::Aids, Section::Quiz, Section::Glossary];
+
+/// Task-card pointer to the quiz once the slice is green (it may be below the fold).
+/// `quiz`: `None` = no quiz, `Some(answered)`.
+pub fn quiz_pointer(probe_status: &str, quiz: Option<bool>) -> Option<&'static str> {
+    match (probe_status, quiz) {
+        ("green", Some(false)) => Some("Quiz ready ↓"),
+        ("green", Some(true)) => Some("Quiz answered · Continue ↓"),
+        _ => None,
+    }
+}
+
+/// "2 reviews due · 1 misconception to revisit"; each part hidden at zero, `None` when both are.
+pub fn review_line(due: usize, open: usize) -> Option<String> {
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let parts: Vec<String> = [(due > 0).then(|| format!("{due} review{} due", s(due))), (open > 0).then(|| format!("{open} misconception{} to revisit", s(open)))].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Friendly name for a static-check command; unknown commands show as-is. The raw command
+/// stays on the row's Copy button.
+pub fn check_label(cmd: &str) -> &str {
+    let c = cmd.trim_start();
+    if c.contains("gofmt") {
+        "gofmt clean"
+    } else if c.starts_with("go vet") {
+        "go vet"
+    } else if c.starts_with("cargo clippy") {
+        "clippy"
+    } else if c.starts_with("cargo fmt") {
+        "rustfmt"
+    } else if c.starts_with("tsc") {
+        "type check"
+    } else {
+        cmd
+    }
 }
 
 impl WorkspaceView {
@@ -302,7 +357,7 @@ impl WorkspaceView {
             .items_center()
             .justify_between()
             .child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote"))
-            // The disabled input bar already reads "[offline: drill mode]"; don't say it twice.
+            // Offline, the Focus region shows the daemon's own label; the pill stays short.
             .child(div().flex().items_center().gap_2().child(pill(if self.offline { "Tier 0".to_string() } else { self.mode_label.clone() }, color)).child(gear))
     }
 
@@ -317,7 +372,7 @@ impl WorkspaceView {
         for (label, value) in crate::settings::summary(&self.config) {
             c = c.child(row(div().text_color(rgb(DIM)).child(label), value));
         }
-        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Flags are read-only here: edit the file to change. Saves apply within a few seconds."));
+        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Generative aids, Architecture map and Education are experimental. They are read-only here: edit the file to change them; saves apply within a few seconds."));
         let action = if exists {
             button("config-open", "Open config file", ACCENT).on_click(cx.listener(|_, _, _, _| crate::settings::open_in_editor(&symbiote_core::config::path())))
         } else {
@@ -343,29 +398,26 @@ impl WorkspaceView {
     fn connect_llm(&self, cx: &mut Context<Self>) -> Div {
         let live = crate::settings::LiveStatus { offline: self.offline, label: &self.mode_label, reason: self.mode_reason.as_deref() };
         let mut s = div().flex().flex_col().gap_2().pt_2().border_t_1().border_color(rgb(BORDER)).child(card_title("LLMs"));
-        for (i, r) in crate::settings::endpoint_rows(&self.config, &live, |name| std::env::var_os(name).is_some()).into_iter().enumerate() {
+        let default_url = symbiote_core::llm::config().url;
+        for (i, r) in crate::settings::endpoint_rows(&self.config, &live, &default_url, |name| std::env::var_os(name).is_some()).into_iter().enumerate() {
             let status_color = match (r.selected, self.offline) {
                 (false, _) => DIM,
                 (true, true) => AMBER,
                 (true, false) => GREEN,
             };
             let detail = [r.url, r.model, r.key].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
-            let mut line = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .child(div().w(px(12.0)).flex_shrink_0().text_color(rgb(status_color)).child(if r.selected { "●" } else { "" }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_color(rgb(TEXT)).child(r.id.clone()))
-                        .child(div().font_family(MONO).text_color(rgb(DIM)).child(detail))
-                        .child(div().text_color(rgb(status_color)).child(r.status)),
-                );
+            // The ● sits inline with the name on the first line; details and status below.
+            let name = div().flex().items_center().gap_1().child(div().text_color(rgb(status_color)).child(if r.selected { "●" } else { "○" })).child(div().text_color(rgb(TEXT)).child(r.id.clone()));
+            let mut line = div().flex().items_center().gap_2().text_xs().child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(name)
+                    .child(div().font_family(MONO).text_color(rgb(DIM)).child(detail))
+                    .child(div().text_color(rgb(status_color)).child(r.status)),
+            );
             if let Some(ep) = r.use_ep {
                 line = line.child(button(SharedString::from(format!("llm-use-ep-{i}")), "Use", ACCENT).on_click(cx.listener(move |this, _, _, cx| {
                     let res = symbiote_core::config::use_endpoint(&symbiote_core::config::path(), &ep);
@@ -426,9 +478,9 @@ impl WorkspaceView {
                 .border_1()
                 .border_color(rgb(BORDER))
                 .text_color(rgb(DIM))
-                .font_family(MONO)
                 .text_xs()
-                .child("[offline: drill mode]")
+                // The daemon's offline `Mode.label` says what still works and where to connect.
+                .child(self.mode_label.clone())
                 .into_any_element();
         }
         let focused = self.input_focus.is_focused(window);
@@ -479,7 +531,7 @@ impl WorkspaceView {
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0x2b3140)))
                     .on_click(cx.listener(move |this, _, _, _| this.send(ClientMsg::StartTrack { track: id.clone() })))
-                    .child(div().font_weight(FontWeight::BOLD).child(format!("{}{}", if t.recommended { "➡️ " } else { "" }, t.title)))
+                    .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child(t.title.clone())).children(t.recommended.then(|| pill("Recommended", ACCENT))))
                     .child(div().text_xs().text_color(rgb(DIM)).child(t.capstone_goal.clone())),
             );
         }
@@ -526,13 +578,10 @@ impl WorkspaceView {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w_0().font_family(MONO).text_xs().text_color(rgb(TEXT)).child(probe.clone()))
-                    .child(button("run-term", "▶ terminal", ACCENT).on_click(cx.listener(move |_, _, window, cx| {
+                    .child(button("run-term", "Run in terminal", ACCENT).on_click(cx.listener(move |_, _, window, cx| {
                         let _ = term.update(cx, |t, cx| t.type_command(&probe, window, cx));
                     })))
-                    .child(button("copy", "copy", DIM).on_click(cx.listener({
-                        let p = t.probe_cmd.clone();
-                        move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(p.clone()))
-                    }))),
+                    .child(copy_button("copy", t.probe_cmd.clone(), cx)),
             );
             let next = t.steps.iter().position(|s| !s.done);
             for (i, s) in t.steps.iter().enumerate() {
@@ -541,14 +590,23 @@ impl WorkspaceView {
             }
             if !t.static_checks.is_empty() {
                 let mut checks = div().flex().flex_col().gap_1();
-                for ch in &t.static_checks {
+                for (i, ch) in t.static_checks.iter().enumerate() {
                     let col = match ch.status.as_str() {
                         "pass" => GREEN,
                         "fail" => RED,
                         "running" => ACCENT,
                         _ => DIM,
                     };
-                    checks = checks.child(div().flex().gap_2().text_xs().font_family(MONO).child(div().text_color(rgb(col)).child(ch.status.clone())).child(div().text_color(rgb(DIM)).child(ch.cmd.clone())));
+                    checks = checks.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .child(div().font_family(MONO).text_color(rgb(col)).child(ch.status.clone()))
+                            .child(div().flex_1().min_w_0().text_color(rgb(DIM)).child(check_label(&ch.cmd).to_string()))
+                            .child(copy_button(("copy-check", i), ch.cmd.clone(), cx)),
+                    );
                     if !ch.output_head.is_empty() {
                         checks = checks.child(mono_block(&ch.output_head.lines().take(6).collect::<Vec<_>>().join("\n")));
                     }
@@ -571,15 +629,33 @@ impl WorkspaceView {
         if let Some(n) = &t.notice {
             c = c.child(div().text_color(rgb(AMBER)).child(n.clone()));
         }
-        c = c.child(div().flex().gap_3().text_xs().text_color(rgb(DIM)).child(format!("due {}", t.due_items)).child(format!("open {}", t.open_misconceptions)).child(div().id("run-probe").cursor_pointer().text_color(rgb(ACCENT)).child("re-run probe").on_click(cx.listener(|this, _, _, _| this.send(ClientMsg::RunProbe))))
-            // Not tied to the input bar, so these work in Tier 0. Empty while both flags are off.
-            .children(task_buttons(&self.flags).into_iter().map(|(label, msg)| button(label, label, ACCENT).on_click(cx.listener(move |this, _, _, _| this.send(msg.clone()))))));
+        if let Some(p) = quiz_pointer(&t.probe_status, self.quiz.as_ref().map(|q| q.result.is_some())) {
+            c = c.child(div().p_1().rounded_md().border_1().border_color(rgb(ACCENT)).text_color(rgb(ACCENT)).font_weight(FontWeight::BOLD).child(p));
+        }
+        if let Some(r) = review_line(t.due_items, t.open_misconceptions) {
+            c = c.child(div().text_xs().text_color(rgb(DIM)).child(r));
+        }
+        c = c.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(button("run-probe", "Run probe", ACCENT).on_click(cx.listener(|this, _, _, _| this.send(ClientMsg::RunProbe))))
+                // Not tied to the input bar, so these work in Tier 0. Empty while both flags are off.
+                .children(task_buttons(&self.flags, !t.slice_id.is_empty()).into_iter().map(|(label, msg)| button(label, label, ACCENT).on_click(cx.listener(move |this, _, _, _| this.send(msg.clone()))))),
+        );
         Some(c.into_any_element())
     }
 
     fn glossary_card(&self) -> AnyElement {
         let g = &self.glossary;
         let mut c = card("Glossary & Speech");
+        let section = |t: &str| div().text_xs().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(t.to_uppercase());
+        // "This slice": vocabulary shown from slice start. "Earned": terms + story, added at green.
+        c = c.child(section("This slice"));
+        if g.trigger_words.is_empty() && g.say_this_not_that.is_empty() {
+            c = c.child(div().text_color(rgb(DIM)).child("Words to use appear here when a slice starts."));
+        }
         if !g.trigger_words.is_empty() {
             c = c.child(div().flex().flex_wrap().gap_1().children(g.trigger_words.iter().map(|w| pill(w.clone(), ACCENT))));
         }
@@ -593,8 +669,12 @@ impl WorkspaceView {
                     .child(row(div().text_color(rgb(GREEN)).child("Say:"), format!("“{}”", s.say))),
             );
         }
+        c = c.child(section("Earned"));
+        if g.terms.is_empty() && g.story.is_none() {
+            c = c.child(div().text_color(rgb(DIM)).child("Terms are earned: they appear here when a slice goes green."));
+        }
         if let Some(story) = &g.story {
-            c = c.child(div().flex().flex_col().gap_1().child(div().text_xs().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child("LATEST STORY")).child(div().italic().child(story.clone())));
+            c = c.child(div().flex().flex_col().gap_1().child(div().text_xs().text_color(rgb(DIM)).child("Latest story")).child(div().italic().child(story.clone())));
         }
         for e in &g.terms {
             let mut row = div().flex().flex_col().child(div().child(div().font_weight(FontWeight::BOLD).child(format!("{}: ", e.term))).child(div().text_color(rgb(TEXT)).child(e.definition.clone())));
@@ -602,9 +682,6 @@ impl WorkspaceView {
                 row = row.child(div().text_xs().text_color(rgb(DIM)).child(format!("avoid: {}", e.avoid.join(", "))));
             }
             c = c.child(row);
-        }
-        if g.terms.is_empty() && g.trigger_words.is_empty() {
-            c = c.child(div().text_color(rgb(DIM)).child("Terms are earned: they appear here when a slice goes green."));
         }
         c.into_any_element()
     }
@@ -657,7 +734,8 @@ impl WorkspaceView {
     /// Pinned ephemeral aids. Drill answers stay local (`Aids::answer`); nothing is sent to the daemon.
     fn aid_cards(&self, diagram_w: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
-        for (i, p) in self.aids.pinned().iter().enumerate() {
+        // Newest first: the aid just asked for is the one under the Task card.
+        for (i, p) in self.aids.pinned().iter().rev().enumerate() {
             let id = p.aid.id.clone();
             let is_drill = matches!(p.aid.body, AidBody::Drill(_));
             let mut right = div().flex().items_center().gap_2();
@@ -720,42 +798,78 @@ impl WorkspaceView {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.focus_region(window, cx);
-        let picker = self.picker_card(cx);
-        let tasks = self.task_card(cx);
-        let quiz = self.quiz_card(cx);
-        let glossary = self.glossary_card();
         // The workspace is 40% of the window (main.rs); minus root, card and diagram padding.
         let diagram_w = (f32::from(window.viewport_size().width) * 0.4 - 80.0).max(160.0);
-        let aids = self.aid_cards(diagram_w, cx);
-        let settings = self.settings_card(cx);
+        let mut dock: Vec<AnyElement> = vec![];
+        for s in DOCK {
+            match s {
+                Section::Tasks => dock.extend(self.picker_card(cx).into_iter().chain(self.task_card(cx))),
+                Section::Settings => dock.extend(self.settings_card(cx).map(IntoElement::into_any_element)),
+                // Empty while `generative_aids` is off.
+                Section::Aids => dock.extend(self.aid_cards(diagram_w, cx)),
+                Section::Quiz => dock.extend(self.quiz_card(cx)),
+                Section::Glossary => dock.push(self.glossary_card()),
+            }
+        }
         let mut root = div().id("workspace").flex().flex_col().size_full().gap_3().p_3().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_sm().overflow_y_scroll().child(self.header(cx)).child(focus);
         if !self.connected {
             let message = self.conn_error.clone().unwrap_or_else(|| "Starting the symbiote daemon…".into());
             root = root.child(div().text_color(rgb(AMBER)).child(message));
         }
-        // Spec order for the Phase 1 dock: Task List, Glossary & Speech, Quiz/Drill.
-        // Pinned aids sit below the Phase 1 objects; empty while `generative_aids` is off.
-        // Settings sits above the Phase 1 dock, only while the gear is toggled on.
-        root.children(settings).children(picker).children(tasks).child(glossary).children(quiz).children(aids)
+        root.children(dock)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{shuffled, task_buttons};
+    use super::{check_label, quiz_pointer, review_line, shuffled, task_buttons, Section, DOCK};
     use symbiote_core::model::{ClientMsg, Flags};
 
     #[test]
     fn task_buttons_follow_flags() {
-        assert!(task_buttons(&Flags::default()).is_empty());
+        assert!(task_buttons(&Flags::default(), true).is_empty());
         let only_aids = Flags { generative_aids: true, ..Default::default() };
-        assert!(task_buttons(&only_aids).is_empty());
+        assert!(task_buttons(&only_aids, true).is_empty());
         let map = Flags { architecture_map: true, ..Default::default() };
-        assert_eq!(task_buttons(&map), vec![("Map", ClientMsg::ShowMap)]);
+        assert_eq!(task_buttons(&map, true), vec![("Show map", ClientMsg::ShowMap)]);
         let edu = Flags { education: true, ..Default::default() };
-        assert_eq!(task_buttons(&edu), vec![("Practice", ClientMsg::Practice { topic: None })]);
+        assert_eq!(task_buttons(&edu, true), vec![("Practice", ClientMsg::Practice { topic: None })]);
         let both = Flags { architecture_map: true, education: true, ..Default::default() };
-        assert_eq!(task_buttons(&both), vec![("Map", ClientMsg::ShowMap), ("Practice", ClientMsg::Practice { topic: None })]);
+        assert_eq!(task_buttons(&both, true), vec![("Show map", ClientMsg::ShowMap), ("Practice", ClientMsg::Practice { topic: None })]);
+        // No active slice: nothing to practice.
+        assert_eq!(task_buttons(&both, false), vec![("Show map", ClientMsg::ShowMap)]);
+    }
+
+    #[test]
+    fn dock_keeps_task_first_then_aids_quiz_glossary() {
+        assert_eq!(DOCK, [Section::Tasks, Section::Settings, Section::Aids, Section::Quiz, Section::Glossary]);
+    }
+
+    #[test]
+    fn quiz_pointer_only_at_green_with_a_quiz() {
+        assert_eq!(quiz_pointer("green", Some(false)), Some("Quiz ready ↓"));
+        assert_eq!(quiz_pointer("green", Some(true)), Some("Quiz answered · Continue ↓"));
+        assert_eq!(quiz_pointer("green", None), None);
+        assert_eq!(quiz_pointer("red", Some(false)), None);
+    }
+
+    #[test]
+    fn review_line_hides_zeros_and_pluralises() {
+        assert_eq!(review_line(0, 0), None);
+        assert_eq!(review_line(0, 1).as_deref(), Some("1 misconception to revisit"));
+        assert_eq!(review_line(2, 0).as_deref(), Some("2 reviews due"));
+        assert_eq!(review_line(1, 3).as_deref(), Some("1 review due · 3 misconceptions to revisit"));
+    }
+
+    #[test]
+    fn check_labels_are_friendly_and_fall_back_to_the_command() {
+        assert_eq!(check_label(r#"test -z "$(gofmt -l . | tee /dev/stderr)""#), "gofmt clean");
+        assert_eq!(check_label("go vet ./..."), "go vet");
+        assert_eq!(check_label("cargo clippy --quiet --all-targets -- -D warnings"), "clippy");
+        assert_eq!(check_label("cargo fmt --check"), "rustfmt");
+        assert_eq!(check_label("tsc -p ."), "type check");
+        let raw = r#"! grep -nE '\bas any\b' src/parse.ts"#;
+        assert_eq!(check_label(raw), raw);
     }
 
     #[test]
