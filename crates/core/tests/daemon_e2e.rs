@@ -541,11 +541,12 @@ fn map_and_practice_are_flag_gated_ephemeral_aids() {
     let nodes: Vec<&str> = map["aid"]["payload"]["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
     assert!(nodes.contains(&"queue/validate.go"), "graph built from the learner's files: {nodes:?}");
 
-    // Tier 0 has no practice source that isn't graded elsewhere: it must never show the slice's
-    // evidence-bearing drill (audit H1). It explains instead of half-working.
+    // Tier 0 Practice must never show the slice's evidence-bearing drill (audit H1): it shows the
+    // authored practice-only item instead.
     ui.send(r#"{"type":"practice","topic":null}"#);
     let p = ui.until(10, "practice aid", |v| v["type"] == "push_aid" && v["aid"]["id"] == "practice");
-    assert_eq!(p["aid"]["kind"], "steps", "Tier 0 practice must not be a drill: {p}");
+    // Offline Practice shows the slice's authored practice-only item (never the graded drill).
+    assert_eq!(p["aid"]["kind"], "drill", "Tier 0 practice uses the authored practice item: {p}");
     assert!(!p.to_string().contains("errors.Is(err, ErrMissingID)"), "graded drill leaked into practice: {p}");
 
     // Ephemeral: nothing about aids lands in the control plane or the evidence log.
