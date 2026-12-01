@@ -1,0 +1,240 @@
+//! Ephemeral aid cards (ARCHITECTURE-NEXT §3): plain-data state behind the workspace's pinned
+//! aid cards. In memory only — never persisted, gone on restart. Drill answers are local practice:
+//! this module holds no client and sends nothing, so practice can never count as proof.
+
+use symbiote_core::model::{Aid, AidBody, Config, Graph};
+
+pub const MAX_PINNED: usize = 3;
+pub const MAX_DIAGRAM_LINES: usize = 30;
+
+pub struct PinnedAid {
+    pub aid: Aid,
+    /// Render-time permutation of authored drill option indexes (empty for non-drills).
+    pub order: Vec<usize>,
+    /// Local practice result for a drill; never leaves this struct.
+    pub practice: Option<Practice>,
+}
+
+/// Outcome of answering a drill aid. Local only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Practice {
+    pub chosen: usize,
+    pub correct: bool,
+}
+
+#[derive(Default)]
+pub struct Aids {
+    enabled: bool,
+    pinned: Vec<PinnedAid>,
+}
+
+impl Aids {
+    /// The daemon gates each aid kind on its own flag; the app shows aids while any aid-producing
+    /// flag is on, and drops every pinned aid once all of them are off.
+    pub fn apply_config(&mut self, c: &Config) {
+        let f = &c.flags;
+        self.enabled = f.generative_aids || f.architecture_map || f.education;
+        if !self.enabled {
+            self.pinned.clear();
+        }
+    }
+
+    /// Ignored while the flag is off. Same id replaces in place (fresh practice state);
+    /// otherwise appended, dropping the oldest beyond `MAX_PINNED`.
+    pub fn push(&mut self, aid: Aid) {
+        if !self.enabled {
+            return;
+        }
+        let order = match &aid.body {
+            AidBody::Drill(q) => crate::workspace::shuffled(q.options.len(), crate::workspace::seed()),
+            _ => vec![],
+        };
+        let new = PinnedAid { aid, order, practice: None };
+        if let Some(slot) = self.pinned.iter_mut().find(|p| p.aid.id == new.aid.id) {
+            *slot = new;
+            return;
+        }
+        self.pinned.push(new);
+        if self.pinned.len() > MAX_PINNED {
+            self.pinned.remove(0);
+        }
+    }
+
+    pub fn dismiss(&mut self, id: &str) {
+        self.pinned.retain(|p| p.aid.id != id);
+    }
+
+    /// Records the first choice on a drill aid. `None` if not a drill, already answered,
+    /// or out of range. Local only: nothing is sent anywhere.
+    pub fn answer(&mut self, id: &str, authored_index: usize) -> Option<Practice> {
+        let p = self.pinned.iter_mut().find(|p| p.aid.id == id && p.practice.is_none())?;
+        let AidBody::Drill(q) = &p.aid.body else { return None };
+        if authored_index >= q.options.len() {
+            return None;
+        }
+        let r = Practice { chosen: authored_index, correct: authored_index == q.answer_index };
+        p.practice = Some(r);
+        Some(r)
+    }
+
+    pub fn pinned(&self) -> &[PinnedAid] {
+        &self.pinned
+    }
+}
+
+/// Static text form of a diagram: one sorted `from ─kind→ to` line per edge (node labels where
+/// known), then nodes with no edges, capped at `MAX_DIAGRAM_LINES` plus a "+N more" line.
+pub fn diagram_lines(g: &Graph) -> Vec<String> {
+    let label = |id: &str| g.nodes.iter().find(|n| n.id == id).map_or(id, |n| n.label.as_str()).to_string();
+    let mut lines: Vec<String> = g.edges.iter().map(|e| format!("{} ─{}→ {}", label(&e.from), e.kind, label(&e.to))).collect();
+    lines.sort();
+    let mut lone: Vec<String> = g.nodes.iter().filter(|n| !g.edges.iter().any(|e| e.from == n.id || e.to == n.id)).map(|n| n.label.clone()).collect();
+    lone.sort();
+    lines.extend(lone);
+    if lines.len() > MAX_DIAGRAM_LINES {
+        let more = lines.len() - MAX_DIAGRAM_LINES;
+        lines.truncate(MAX_DIAGRAM_LINES);
+        lines.push(format!("+{more} more"));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use symbiote_core::model::{GraphEdge, GraphNode, Quiz};
+
+    fn on() -> Config {
+        let mut c = Config::default();
+        c.flags.generative_aids = true;
+        c
+    }
+
+    fn steps(id: &str, title: &str) -> Aid {
+        Aid { id: id.into(), title: title.into(), body: AidBody::Steps(vec!["a".into(), "b".into()]) }
+    }
+
+    fn drill(id: &str) -> Aid {
+        let quiz = Quiz { question: "q?".into(), options: vec!["right".into(), "w1".into(), "w2".into()], answer_index: 0, explanation: Some("because".into()) };
+        Aid { id: id.into(), title: "Drill".into(), body: AidBody::Drill(quiz) }
+    }
+
+    fn ids(a: &Aids) -> Vec<&str> {
+        a.pinned().iter().map(|p| p.aid.id.as_str()).collect()
+    }
+
+    #[test]
+    fn all_flags_off_ignores_push() {
+        let mut a = Aids::default();
+        a.apply_config(&Config::default());
+        a.push(steps("x", "X"));
+        assert!(a.pinned().is_empty());
+    }
+
+    #[test]
+    fn flag_on_pins_push() {
+        let mut a = Aids::default();
+        a.apply_config(&on());
+        a.push(steps("x", "X"));
+        assert_eq!(ids(&a), ["x"]);
+    }
+
+    #[test]
+    fn any_single_aid_flag_enables() {
+        for set in [|c: &mut Config| c.flags.architecture_map = true, |c: &mut Config| c.flags.education = true] {
+            let mut c = Config::default();
+            set(&mut c);
+            let mut a = Aids::default();
+            a.apply_config(&c);
+            a.push(steps("x", "X"));
+            assert_eq!(ids(&a), ["x"]);
+        }
+    }
+
+    #[test]
+    fn same_id_replaces_in_place() {
+        let mut a = Aids::default();
+        a.apply_config(&on());
+        a.push(steps("x", "old"));
+        a.push(steps("y", "Y"));
+        a.push(steps("x", "new"));
+        assert_eq!(ids(&a), ["x", "y"]);
+        assert_eq!(a.pinned()[0].aid.title, "new");
+    }
+
+    #[test]
+    fn caps_at_three_dropping_oldest() {
+        let mut a = Aids::default();
+        a.apply_config(&on());
+        for id in ["1", "2", "3", "4"] {
+            a.push(steps(id, id));
+        }
+        assert_eq!(ids(&a), ["2", "3", "4"]);
+    }
+
+    #[test]
+    fn turning_the_last_flag_off_clears() {
+        let mut a = Aids::default();
+        let mut c = on();
+        c.flags.education = true;
+        a.apply_config(&c);
+        a.push(steps("x", "X"));
+        // One flag still on: aids stay.
+        c.flags.generative_aids = false;
+        a.apply_config(&c);
+        assert_eq!(ids(&a), ["x"]);
+        a.apply_config(&Config::default());
+        assert!(a.pinned().is_empty());
+        a.push(steps("y", "Y"));
+        assert!(a.pinned().is_empty());
+    }
+
+    #[test]
+    fn dismiss_removes() {
+        let mut a = Aids::default();
+        a.apply_config(&on());
+        a.push(steps("x", "X"));
+        a.push(steps("y", "Y"));
+        a.dismiss("x");
+        assert_eq!(ids(&a), ["y"]);
+    }
+
+    #[test]
+    fn drill_answer_records_correctness_locally() {
+        let mut a = Aids::default();
+        a.apply_config(&on());
+        a.push(drill("d"));
+        assert_eq!(a.pinned()[0].order.len(), 3);
+        assert_eq!(a.answer("d", 1), Some(Practice { chosen: 1, correct: false }));
+        // First choice sticks, like the quiz widget.
+        assert_eq!(a.answer("d", 0), None);
+        assert_eq!(a.pinned()[0].practice, Some(Practice { chosen: 1, correct: false }));
+
+        a.push(drill("e"));
+        assert_eq!(a.answer("e", 0), Some(Practice { chosen: 0, correct: true }));
+        assert_eq!(a.answer("missing", 0), None);
+    }
+
+    /// Practice is not proof: the non-test half of this module must have no route to the daemon.
+    #[test]
+    fn aid_module_cannot_reach_the_daemon() {
+        let src = include_str!("aid.rs");
+        let logic = &src[..src.find("#[cfg(test)]").unwrap()];
+        for banned in ["Client", "QuizAnswer", ".send(", "crate::client"] {
+            assert!(!logic.contains(banned), "aid.rs logic mentions {banned}");
+        }
+    }
+
+    #[test]
+    fn diagram_renders_sorted_edges_isolated_nodes_and_caps() {
+        let n = |id: &str| GraphNode { id: id.into(), label: id.into() };
+        let e = |f: &str, t: &str| GraphEdge { from: f.into(), to: t.into(), kind: "calls".into() };
+        let g = Graph { nodes: vec![n("b"), n("a"), n("lone")], edges: vec![e("b", "a"), e("a", "b")] };
+        assert_eq!(diagram_lines(&g), ["a ─calls→ b", "b ─calls→ a", "lone"]);
+
+        let big = Graph { nodes: vec![], edges: (0..40).map(|i| e(&format!("n{i:02}"), "z")).collect() };
+        let lines = diagram_lines(&big);
+        assert_eq!(lines.len(), MAX_DIAGRAM_LINES + 1);
+        assert_eq!(lines.last().unwrap(), "+10 more");
+    }
+}

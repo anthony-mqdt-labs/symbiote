@@ -1,6 +1,7 @@
 //! Collaborative Workspace pane: Focus Region (Tier 1) + the pinned Phase 1 UI objects.
 //! Not a chat log — every object is replaced in place by typed daemon messages.
 
+use crate::aid::{diagram_lines, Aids};
 use crate::client::Client;
 use crate::terminal::TerminalView;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -42,6 +43,8 @@ pub struct WorkspaceView {
     quiz: Option<QuizState>,
     connected: bool,
     conn_error: Option<String>,
+    /// Ephemeral, flag-gated; empty (and unrendered) while `generative_aids` is off.
+    aids: Aids,
 }
 
 /// Fisher–Yates with a time-seeded xorshift. Not security-relevant; just unbiased placement.
@@ -57,12 +60,20 @@ pub fn shuffled(n: usize, seed: u64) -> Vec<usize> {
     v
 }
 
-fn seed() -> u64 {
+pub(crate) fn seed() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
 }
 
+fn card_title(title: &str) -> Div {
+    div().text_xs().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(title.to_uppercase())
+}
+
+fn card_shell() -> Div {
+    div().flex().flex_col().gap_2().p_3().bg(rgb(CARD)).border_1().border_color(rgb(BORDER)).rounded_md()
+}
+
 fn card(title: &str) -> Div {
-    div().flex().flex_col().gap_2().p_3().bg(rgb(CARD)).border_1().border_color(rgb(BORDER)).rounded_md().child(div().text_xs().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(title.to_uppercase()))
+    card_shell().child(card_title(title))
 }
 
 /// A label + wrapping text row. Flex children default to min-width:auto, which stops
@@ -108,6 +119,7 @@ impl WorkspaceView {
             quiz: None,
             connected: false,
             conn_error: None,
+            aids: Aids::default(),
         }
     }
 
@@ -147,8 +159,9 @@ impl WorkspaceView {
                     q.result = Some((correct, correct_index, explanation));
                 }
             }
-            // Contract landed; rendering is Agent C's (aid cards, flag gating).
-            UiMsg::ConfigChanged { .. } | UiMsg::ControlResult { .. } | UiMsg::PushAid { .. } => {}
+            UiMsg::ConfigChanged { config } => self.aids.apply_config(&config),
+            UiMsg::PushAid { aid } => self.aids.push(aid),
+            UiMsg::ControlResult { .. } => {}
         }
         cx.notify();
     }
@@ -436,6 +449,64 @@ impl WorkspaceView {
         }
         Some(c.into_any_element())
     }
+
+    /// Pinned ephemeral aids. Drill answers stay local (`Aids::answer`); nothing is sent to the daemon.
+    fn aid_cards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![];
+        for (i, p) in self.aids.pinned().iter().enumerate() {
+            let id = p.aid.id.clone();
+            let is_drill = matches!(p.aid.body, AidBody::Drill(_));
+            let mut right = div().flex().items_center().gap_2();
+            if is_drill {
+                right = right.child(pill("practice", DIM));
+            }
+            right = right.child(button("dismiss", "×", DIM).on_click(cx.listener({
+                let id = id.clone();
+                move |this, _, _, cx| {
+                    this.aids.dismiss(&id);
+                    cx.notify();
+                }
+            })));
+            let header = div().flex().items_center().justify_between().gap_2().child(card_title(&p.aid.title).flex_1().min_w_0()).child(right.flex_shrink_0());
+            let mut c = card_shell().id(("aid", i)).child(header);
+            match &p.aid.body {
+                AidBody::Steps(steps) => {
+                    for (n, s) in steps.iter().enumerate() {
+                        c = c.child(row(div().text_color(rgb(ACCENT)).child(format!("{}.", n + 1)), s.clone()));
+                    }
+                }
+                AidBody::Diagram(g) => c = c.child(mono_block(&diagram_lines(g).join("\n"))),
+                AidBody::Drill(q) => {
+                    c = c.child(div().font_weight(FontWeight::BOLD).child(q.question.clone()));
+                    for (pos, &orig) in p.order.iter().enumerate() {
+                        let mut opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(q.options[orig].clone());
+                        opt = match p.practice {
+                            Some(_) if orig == q.answer_index => opt.border_color(rgb(GREEN)).text_color(rgb(GREEN)),
+                            Some(r) if r.chosen == orig => opt.border_color(rgb(RED)).text_color(rgb(RED)),
+                            Some(_) => opt.border_color(rgb(BORDER)).text_color(rgb(DIM)),
+                            None => {
+                                let id = id.clone();
+                                opt.border_color(rgb(BORDER)).cursor_pointer().hover(|s| s.bg(rgb(0x2b3140))).on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.aids.answer(&id, orig).is_some() {
+                                        cx.notify();
+                                    }
+                                }))
+                            }
+                        };
+                        c = c.child(opt);
+                    }
+                    if let Some(r) = p.practice {
+                        c = c.child(div().text_color(rgb(if r.correct { GREEN } else { AMBER })).child(if r.correct { "Correct." } else { "Not quite — the green one holds." }));
+                        if let Some(e) = &q.explanation {
+                            c = c.child(div().text_color(rgb(DIM)).child(e.clone()));
+                        }
+                    }
+                }
+            }
+            out.push(c.into_any_element());
+        }
+        out
+    }
 }
 
 impl Render for WorkspaceView {
@@ -445,13 +516,15 @@ impl Render for WorkspaceView {
         let tasks = self.task_card(cx);
         let quiz = self.quiz_card(cx);
         let glossary = self.glossary_card();
+        let aids = self.aid_cards(cx);
         let mut root = div().id("workspace").flex().flex_col().size_full().gap_3().p_3().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_sm().overflow_y_scroll().child(self.header()).child(focus);
         if !self.connected {
             let message = self.conn_error.clone().unwrap_or_else(|| "Starting the symbiote daemon…".into());
             root = root.child(div().text_color(rgb(AMBER)).child(message));
         }
         // Spec order for the Phase 1 dock: Task List, Glossary & Speech, Quiz/Drill.
-        root.children(picker).children(tasks).child(glossary).children(quiz)
+        // Pinned aids sit below the Phase 1 objects; empty while `generative_aids` is off.
+        root.children(picker).children(tasks).child(glossary).children(quiz).children(aids)
     }
 }
 
