@@ -3,7 +3,7 @@
 //! Pure functions. Errors are short fixed strings and never echo model payloads.
 
 use crate::control::check_aid;
-use crate::model::{Aid, Quiz};
+use crate::model::{Aid, Graph, Quiz};
 
 const FENCE: &str = "```symbiote-aid";
 const MAX_BLOCK: usize = 16 * 1024;
@@ -92,6 +92,37 @@ pub fn parse_quiz(reply: &str) -> Result<Quiz, String> {
         return Err("quiz question or option too long".into());
     }
     Ok(q)
+}
+
+/// `/diagram`: one concept Graph (education diagram). Static, ≤ 12 nodes so it stays legible.
+pub fn parse_graph(reply: &str) -> Result<Graph, String> {
+    let t = reply.trim();
+    let json = if t.starts_with('{') { t } else { fenced_json(t).ok_or("no graph json")? };
+    let g: Graph = serde_json::from_str(json).map_err(|_| "malformed graph json".to_string())?;
+    if g.nodes.is_empty() || g.nodes.len() > 12 || g.edges.len() > 24 {
+        return Err("graph needs 1-12 nodes and at most 24 edges".into());
+    }
+    let ids: std::collections::HashSet<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+    if g.edges.iter().any(|e| !ids.contains(e.from.as_str()) || !ids.contains(e.to.as_str())) {
+        return Err("edge refers to an unknown node".into());
+    }
+    if g.nodes.iter().any(|n| n.label.chars().count() > 40) || g.edges.iter().any(|e| e.kind.chars().count() > 24) {
+        return Err("label too long".into());
+    }
+    Ok(g)
+}
+
+/// Topic is user text: same sanitising as `drill_prompt`.
+pub fn diagram_prompt(topic: &str) -> String {
+    let topic: String = topic.chars().filter(|c| *c != '`').map(|c| if c.is_control() { ' ' } else { c }).take(80).collect();
+    let topic = topic.trim();
+    format!(
+        "Draw one small concept diagram on this topic: {topic}\n\
+         Reply with exactly one JSON object and nothing else, shaped like \
+         {{\"nodes\":[{{\"id\":\"a\",\"label\":\"...\"}}],\"edges\":[{{\"from\":\"a\",\"to\":\"b\",\"kind\":\"verb\"}}]}}\n\
+         Rules: 3-8 nodes (max 12), labels <= 40 chars, edge kinds are short verbs (<= 24 chars), \
+         every edge refers to node ids. Show how the pieces interact at runtime. Explanation only, never a grade."
+    )
 }
 
 fn fenced_json(t: &str) -> Option<&str> {

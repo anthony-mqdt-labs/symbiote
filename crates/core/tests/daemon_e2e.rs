@@ -286,6 +286,9 @@ fn fake_llm(up: Arc<AtomicBool>) -> String {
             } else if text.contains("practice question on this topic: channels") {
                 let quiz = r#"{"question":"What does a send on a full buffered channel do?","options":["Blocks","Panics"],"answer_index":0,"explanation":"It waits for a receiver."}"#;
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":quiz}}],"usage":{"completion_tokens":30}}).to_string())
+            } else if text.contains("concept diagram on this topic: queues") {
+                let g = r#"{"nodes":[{"id":"p","label":"producer"},{"id":"q","label":"bounded queue"},{"id":"w","label":"worker"}],"edges":[{"from":"p","to":"q","kind":"sends"},{"from":"q","to":"w","kind":"feeds"}]}"#;
+                ("200 OK", serde_json::json!({"choices":[{"message":{"content":g}}],"usage":{"completion_tokens":30}}).to_string())
             } else if text.contains("Candidate answer") {
                 let grade = r#"{"grade":"solid","misconception_shape":"","feedback":"Correct: the never-typed default fails to compile.","trigger_words":["exhaustiveness check"],"avoid":"it catches stuff","say":"the compiler proves every variant is handled","story":"Events grew a variant. assertNever made the missing branch a compile error."}"#;
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":grade}}],"usage":{"completion_tokens":40}}).to_string())
@@ -608,4 +611,21 @@ fn offline_mode_carries_the_health_reason() {
     let m = ui.until(5, "mode", |v| v["type"] == "mode");
     assert_eq!(m["offline"], true);
     assert!(m["reason"].as_str().is_some_and(|r| !r.is_empty()), "Tier 0 must say why: {m}");
+}
+
+#[test]
+fn diagram_command_pins_an_education_diagram_only_with_flag() {
+    let root = workspace("ediag");
+    std::fs::write(root.join("config.toml"), "[flags]\neducation = true\n").unwrap();
+    let _d = spawn(&root, &fake_llm(Arc::new(AtomicBool::new(true))));
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
+    ui.send(r#"{"type":"start_track","track":"go"}"#);
+    ui.until(60, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    let events = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default();
+    ui.send(r#"{"type":"input","text":"/diagram queues"}"#);
+    let d = ui.until(20, "education diagram", |v| v["type"] == "push_aid" && v["aid"]["kind"] == "diagram");
+    assert_eq!(d["aid"]["id"], "concept");
+    assert_eq!(d["aid"]["payload"]["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default(), events);
 }

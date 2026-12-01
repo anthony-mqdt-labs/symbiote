@@ -144,3 +144,20 @@ fn addendum_examples_are_valid() {
     }
     assert_eq!(kinds, ["steps", "drill", "diagram"]);
 }
+
+#[test]
+fn parse_graph_accepts_small_concept_graphs_only() {
+    use symbiote_core::aid_emit::{diagram_prompt, parse_graph};
+    let g = parse_graph(r#"{"nodes":[{"id":"p","label":"producer"},{"id":"q","label":"queue"}],"edges":[{"from":"p","to":"q","kind":"sends"}]}"#).unwrap();
+    assert_eq!(g.nodes.len(), 2);
+    let fenced = format!("```json\n{}\n```", r#"{"nodes":[{"id":"a","label":"a"}],"edges":[]}"#);
+    assert!(parse_graph(&fenced).is_ok());
+    let big: Vec<String> = (0..13).map(|i| format!(r#"{{"id":"n{i}","label":"n{i}"}}"#)).collect();
+    assert!(parse_graph(&format!(r#"{{"nodes":[{}],"edges":[]}}"#, big.join(","))).is_err(), "13 nodes is too many");
+    let dangling = parse_graph(r#"{"nodes":[{"id":"a","label":"a"}],"edges":[{"from":"a","to":"zz","kind":"x"}]}"#);
+    assert!(dangling.is_err(), "edge to unknown node");
+    assert!(parse_graph("not json SECRET-PAYLOAD").unwrap_err().len() < 40);
+    let p = diagram_prompt("chan`nels\nnow");
+    assert!(p.contains("topic: channels now\n"), "backtick dropped, newline flattened: {p}");
+    assert!(!p.contains('`'));
+}

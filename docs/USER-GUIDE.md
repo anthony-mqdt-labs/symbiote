@@ -97,6 +97,7 @@ Turn one on by editing this file; only the operator should do so.
 - `/next` — park this slice without penalty and move on.
 - `/retro` — up to 3 environment improvements (aliases, flags, hooks) as copyable snippets.
 - `/drill [topic]` — a practice drill (experimental; needs `education` on).
+- `/diagram [topic]` — a small concept diagram pinned beside your work (experimental; needs `education` on).
 
 ## Troubleshooting
 

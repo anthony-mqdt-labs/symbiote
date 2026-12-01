@@ -132,6 +132,8 @@ pub enum LlmKind {
     Drill,
     /// Commentary beside the deterministic map: seams and contracts, never a verdict.
     MapNotes,
+    /// `/diagram [topic]`: model-authored concept graph, pinned as an education diagram.
+    Diagram,
 }
 
 pub struct Daemon {
@@ -650,6 +652,18 @@ impl Daemon {
                 "Annotate this code map for the learner, who is working on: {targets}.\nEdges (file -kind-> file):\n{}\n\nReply with at most 6 lines, each starting with \"- \": the seams and contracts between these files that matter for the current work. Describe, never grade or solve.",
                 edges.join("\n")
             ));
+        }
+    }
+
+    /// Education diagram: explanation only — never evidence, never a verdict.
+    fn on_concept_diagram(&mut self, text: &str) {
+        self.set_focus(self.focus.clone(), false);
+        match crate::aid_emit::parse_graph(text) {
+            Ok(g) => {
+                let on = self.live.effective.flags.education;
+                let _ = self.push_aid_if(Aid { id: "concept".into(), title: "Concept (assistant)".into(), body: AidBody::Diagram(g) }, on, "education");
+            }
+            Err(e) => log("warn", "diagram_rejected", json!({"error": e})),
         }
     }
 
@@ -1471,6 +1485,13 @@ impl Daemon {
                 self.ask(LlmKind::MockQuestion, "/mock — you are the Hiring Interviewer. Ask exactly ONE realistic interview question grounded in the learner's code below (failure modes, invariants, scaling, or tradeoffs). Output only the question.".into());
             }
             "/next" => self.park(),
+            "/diagram" if self.live.effective.flags.education => {
+                let topic = text.split_once(' ').map(|(_, t)| t.trim().to_string()).filter(|t| !t.is_empty());
+                let topic = topic.or_else(|| self.slice().and_then(|s| s.concepts.first().cloned()));
+                if let Some(t) = topic {
+                    self.ask(LlmKind::Diagram, crate::aid_emit::diagram_prompt(&t));
+                }
+            }
             "/drill" => {
                 let topic = text.split_once(' ').map(|(_, t)| t.trim().to_string()).filter(|t| !t.is_empty());
                 self.practice(topic);
@@ -1577,10 +1598,11 @@ impl Daemon {
             }
         };
         // Prose replies may carry one `symbiote-aid` block: always stripped, pinned only when on.
-        let text = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. } | LlmKind::MockGrade { .. } | LlmKind::Drill | LlmKind::MapNotes) { text } else { self.take_aid(text) };
+        let text = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. } | LlmKind::MockGrade { .. } | LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram) { text } else { self.take_aid(text) };
         match kind {
             LlmKind::Drill => return self.on_drill(&text),
             LlmKind::MapNotes => return self.on_map_notes(&text),
+            LlmKind::Diagram => return self.on_concept_diagram(&text),
             LlmKind::MockQuestion => {
                 self.mock_q = Some(text.clone());
                 self.set_focus(text, false);
