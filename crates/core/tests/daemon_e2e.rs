@@ -26,6 +26,20 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // CI keeps no workspace: on a failing test, dump the daemon's last log lines so the
+        // cause is visible in the job log (first needed for release run 46698092218).
+        if std::thread::panicking() {
+            for e in std::fs::read_dir(self.root.join("logs")).into_iter().flatten().flatten() {
+                for f in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
+                    let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+                    let lines: Vec<&str> = text.lines().collect();
+                    eprintln!("---- {} (last 40 lines) ----", f.path().display());
+                    for l in &lines[lines.len().saturating_sub(40)..] {
+                        eprintln!("{}", l.chars().take(400).collect::<String>());
+                    }
+                }
+            }
+        }
         // SYMBIOTE_E2E_KEEP=1 preserves the workspace for post-mortem inspection.
         if std::env::var_os("SYMBIOTE_E2E_KEEP").is_none() {
             let _ = std::fs::remove_dir_all(&self.root);
