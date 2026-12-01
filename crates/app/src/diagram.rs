@@ -1,0 +1,264 @@
+//! Static node-link layout for Diagram aids (ROADMAP Chunk 2, static first). Pure and
+//! deterministic: no GPUI types, so the same `Graph` always yields the same `Layout`.
+//! Layered (Sugiyama-lite): longest-path layers, barycenter ordering, rows wrap at `max_w`.
+
+use symbiote_core::model::Graph;
+
+/// Above this the card falls back to the text lines (`aid::diagram_lines`).
+pub const MAX_NODES: usize = 40;
+pub const MAX_BOX_W: f32 = 180.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeBox {
+    pub id: String,
+    pub label: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgeSeg {
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Layout {
+    pub nodes: Vec<NodeBox>,
+    pub edges: Vec<EdgeSeg>,
+    pub width: f32,
+    pub height: f32,
+    pub too_big: bool,
+    /// Layer index per node, parallel to `nodes`.
+    pub layers: Vec<usize>,
+}
+
+/// Menlo at `text_xs` (12px) is ~7.2px per char.
+pub const CHAR_W: f32 = 7.2;
+const PAD_X: f32 = 16.0;
+const MIN_BOX_W: f32 = 48.0;
+pub const BOX_H: f32 = 26.0;
+const GAP_X: f32 = 12.0;
+/// Vertical gap between rows; room for the edge lines.
+const GAP_Y: f32 = 30.0;
+
+pub fn layout(g: &Graph, max_w: f32) -> Layout {
+    let mut nodes: Vec<_> = g.nodes.iter().collect();
+    nodes.sort_by(|a, b| a.id.cmp(&b.id));
+    nodes.dedup_by(|a, b| a.id == b.id);
+    if nodes.len() > MAX_NODES {
+        return Layout { too_big: true, ..Layout::default() };
+    }
+    let n = nodes.len();
+    let idx = |id: &str| nodes.binary_search_by(|x| x.id.as_str().cmp(id)).ok();
+    // Edges to unknown ids are dropped; sorted so node indexes (id order) drive the DFS.
+    let mut edges: Vec<(usize, usize, &str)> = g.edges.iter().filter_map(|e| Some((idx(&e.from)?, idx(&e.to)?, e.kind.as_str()))).collect();
+    edges.sort();
+    edges.dedup();
+    let mut succ = vec![vec![]; n];
+    for &(f, t, _) in &edges {
+        if succ[f].last() != Some(&t) {
+            succ[f].push(t);
+        }
+    }
+
+    // DFS in id order; an edge into a node still on the stack is a back edge and is ignored for
+    // layering (self-loops included). Reverse post-order is a topological order of what remains.
+    fn dfs(u: usize, succ: &[Vec<usize>], state: &mut [u8], fwd: &mut Vec<(usize, usize)>, post: &mut Vec<usize>) {
+        state[u] = 1;
+        for &v in &succ[u] {
+            if state[v] == 1 {
+                continue;
+            }
+            fwd.push((u, v));
+            if state[v] == 0 {
+                dfs(v, succ, state, fwd, post);
+            }
+        }
+        state[u] = 2;
+        post.push(u);
+    }
+    let (mut state, mut fwd, mut post) = (vec![0u8; n], vec![], vec![]);
+    for u in 0..n {
+        if state[u] == 0 {
+            dfs(u, &succ, &mut state, &mut fwd, &mut post);
+        }
+    }
+    let mut layer = vec![0usize; n];
+    let mut preds = vec![vec![]; n];
+    for &(u, v) in &fwd {
+        preds[v].push(u);
+    }
+    for &u in post.iter().rev() {
+        for &(a, v) in &fwd {
+            if a == u {
+                layer[v] = layer[v].max(layer[u] + 1);
+            }
+        }
+    }
+
+    let box_max = MAX_BOX_W.min(max_w).max(MIN_BOX_W);
+    let max_chars = ((box_max - PAD_X) / CHAR_W).floor().max(1.0) as usize;
+    let mut boxes: Vec<NodeBox> = nodes
+        .iter()
+        .map(|nd| {
+            let count = nd.label.chars().count();
+            let label = if count > max_chars { nd.label.chars().take(max_chars - 1).chain(['…']).collect() } else { nd.label.clone() };
+            let w = (label.chars().count() as f32 * CHAR_W + PAD_X).clamp(MIN_BOX_W, box_max);
+            NodeBox { id: nd.id.clone(), label, x: 0.0, y: 0.0, w, h: BOX_H }
+        })
+        .collect();
+
+    // Place layer by layer: order by barycenter of already-placed predecessors' centers, ties by
+    // id; wrap into centered rows when a layer is wider than `max_w`.
+    let mut y = 0.0;
+    for l in 0..=layer.iter().copied().max().unwrap_or(0) {
+        let bary = |v: usize, b: &[NodeBox]| if preds[v].is_empty() { 0.0 } else { preds[v].iter().map(|&p| b[p].x + b[p].w / 2.0).sum::<f32>() / preds[v].len() as f32 };
+        let mut members: Vec<(f32, usize)> = (0..n).filter(|&v| layer[v] == l).map(|v| (bary(v, &boxes), v)).collect();
+        members.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut row: Vec<usize> = vec![];
+        let flush = |row: &mut Vec<usize>, boxes: &mut [NodeBox], y: &mut f32| {
+            if row.is_empty() {
+                return;
+            }
+            let row_w = row.iter().map(|&v| boxes[v].w).sum::<f32>() + GAP_X * (row.len() - 1) as f32;
+            let mut x = ((max_w - row_w) / 2.0).max(0.0);
+            for &v in row.iter() {
+                boxes[v].x = x;
+                boxes[v].y = *y;
+                x += boxes[v].w + GAP_X;
+            }
+            *y += BOX_H + GAP_Y;
+            row.clear();
+        };
+        let mut row_w = 0.0;
+        for (_, v) in members {
+            let w = boxes[v].w;
+            if !row.is_empty() && row_w + GAP_X + w > max_w {
+                flush(&mut row, &mut boxes, &mut y);
+                row_w = 0.0;
+            }
+            row_w += if row.is_empty() { w } else { GAP_X + w };
+            row.push(v);
+        }
+        flush(&mut row, &mut boxes, &mut y);
+    }
+
+    // Straight segments between facing sides: down/up between rows, sideways within a row.
+    let segs = edges
+        .iter()
+        .filter(|(f, t, _)| f != t)
+        .map(|&(f, t, kind)| {
+            let (a, b) = (&boxes[f], &boxes[t]);
+            let (from, to) = if b.y > a.y {
+                ((a.x + a.w / 2.0, a.y + a.h), (b.x + b.w / 2.0, b.y))
+            } else if b.y < a.y {
+                ((a.x + a.w / 2.0, a.y), (b.x + b.w / 2.0, b.y + b.h))
+            } else if b.x > a.x {
+                ((a.x + a.w, a.y + a.h / 2.0), (b.x, b.y + b.h / 2.0))
+            } else {
+                ((a.x, a.y + a.h / 2.0), (b.x + b.w, b.y + b.h / 2.0))
+            };
+            EdgeSeg { from, to, kind: kind.to_string() }
+        })
+        .collect();
+    let width = boxes.iter().map(|b| b.x + b.w).fold(0.0, f32::max);
+    Layout { nodes: boxes, edges: segs, width, height: (y - GAP_Y).max(0.0), too_big: false, layers: layer }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use symbiote_core::model::{GraphEdge, GraphNode};
+
+    fn graph(nodes: &[&str], edges: &[(&str, &str)]) -> Graph {
+        Graph {
+            nodes: nodes.iter().map(|n| GraphNode { id: n.to_string(), label: n.to_string() }).collect(),
+            edges: edges.iter().map(|(f, t)| GraphEdge { from: f.to_string(), to: t.to_string(), kind: "calls".into() }).collect(),
+        }
+    }
+
+    fn layer_of(l: &Layout, id: &str) -> usize {
+        l.layers[l.nodes.iter().position(|n| n.id == id).unwrap()]
+    }
+
+    fn node<'a>(l: &'a Layout, id: &str) -> &'a NodeBox {
+        l.nodes.iter().find(|n| n.id == id).unwrap()
+    }
+
+    #[test]
+    fn same_graph_same_layout() {
+        let g = graph(&["c", "a", "b", "d"], &[("a", "b"), ("b", "c"), ("a", "d"), ("d", "c")]);
+        let l = layout(&g, 400.0);
+        assert_eq!(l.nodes.len(), 4);
+        assert_eq!(l, layout(&g, 400.0));
+        assert_eq!(l, layout(&g.clone(), 400.0));
+    }
+
+    #[test]
+    fn chain_gives_three_layers_in_order() {
+        let l = layout(&graph(&["c", "b", "a"], &[("a", "b"), ("b", "c")]), 400.0);
+        assert_eq!([layer_of(&l, "a"), layer_of(&l, "b"), layer_of(&l, "c")], [0, 1, 2]);
+        assert!(node(&l, "a").y < node(&l, "b").y && node(&l, "b").y < node(&l, "c").y);
+        assert_eq!(l.edges.len(), 2);
+    }
+
+    #[test]
+    fn cycle_terminates_and_is_deterministic() {
+        let g = graph(&["a", "b", "c"], &[("a", "b"), ("b", "c"), ("c", "a")]);
+        let l = layout(&g, 400.0);
+        assert_eq!(l, layout(&g, 400.0));
+        // DFS from "a" (sorted first) keeps a→b→c and drops the back edge c→a.
+        assert_eq!([layer_of(&l, "a"), layer_of(&l, "b"), layer_of(&l, "c")], [0, 1, 2]);
+        assert_eq!(l.edges.len(), 3, "back edge is still drawn");
+    }
+
+    #[test]
+    fn barycenter_orders_children_under_their_parents() {
+        // Layer 0: p, q (by id). x hangs under q, y under p → layer 1 order is y, x.
+        let l = layout(&graph(&["p", "q", "x", "y"], &[("q", "x"), ("p", "y")]), 400.0);
+        assert!(node(&l, "p").x < node(&l, "q").x);
+        assert!(node(&l, "y").x < node(&l, "x").x);
+        // Ties (same barycenter) break by id.
+        let l = layout(&graph(&["r", "m", "k"], &[("r", "m"), ("r", "k")]), 400.0);
+        assert!(node(&l, "k").x < node(&l, "m").x);
+    }
+
+    #[test]
+    fn over_forty_nodes_is_too_big() {
+        let ids: Vec<String> = (0..41).map(|i| format!("n{i}")).collect();
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let l = layout(&graph(&refs, &[]), 400.0);
+        assert!(l.too_big);
+        assert!(l.nodes.is_empty());
+        assert!(!layout(&graph(&refs[..40], &[]), 400.0).too_big);
+    }
+
+    #[test]
+    fn twelve_nodes_never_overlap_and_fit_width() {
+        let ids: Vec<String> = (0..12).map(|i| format!("module_{i}")).collect();
+        let r: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let edges = [(r[0], r[1]), (r[0], r[2]), (r[0], r[3]), (r[0], r[4]), (r[0], r[5]), (r[0], r[6]), (r[1], r[7]), (r[2], r[8]), (r[3], r[9]), (r[9], r[10]), (r[10], r[11]), (r[4], r[11])];
+        let l = layout(&graph(&r, &edges), 300.0);
+        assert_eq!(l.nodes.len(), 12);
+        for (i, a) in l.nodes.iter().enumerate() {
+            assert!(a.x >= 0.0 && a.x + a.w <= 300.0 + 0.01, "{} outside width", a.id);
+            for b in &l.nodes[i + 1..] {
+                let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+                assert!(apart, "{} overlaps {}", a.id, b.id);
+            }
+        }
+        assert!(l.height >= l.nodes.iter().map(|n| n.y + n.h).fold(0.0, f32::max));
+    }
+
+    #[test]
+    fn long_labels_are_clamped_and_truncated() {
+        let g = Graph { nodes: vec![GraphNode { id: "a".into(), label: "x".repeat(200) }], edges: vec![] };
+        let n = &layout(&g, 400.0).nodes[0];
+        assert!(n.w <= MAX_BOX_W);
+        assert!(n.label.ends_with('…'));
+    }
+}

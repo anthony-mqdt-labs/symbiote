@@ -3,10 +3,11 @@
 
 use crate::aid::{diagram_lines, Aids};
 use crate::client::Client;
+use crate::diagram::{self, Layout};
 use crate::terminal::TerminalView;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
-use gpui::{div, prelude::*, px, rgb, AnyElement, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
+use gpui::{canvas, div, point, prelude::*, px, rgb, PathBuilder, AnyElement, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
 use symbiote_core::model::*;
 
 const PANEL: u32 = 0x1b1e25;
@@ -96,6 +97,52 @@ fn pill(text: impl Into<SharedString>, color: u32) -> Div {
 
 fn mono_block(text: &str) -> Div {
     div().flex().flex_col().p_2().bg(rgb(0x171a20)).rounded_md().font_family(MONO).text_xs().children(text.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() })))
+}
+
+/// Edge color by kind: `calls` blue, `imports` amber, anything else dim.
+fn edge_color(kind: &str) -> u32 {
+    match kind {
+        "calls" => ACCENT,
+        "imports" => AMBER,
+        _ => DIM,
+    }
+}
+
+/// Static node-link view: edges painted as straight lines with arrowheads on a canvas behind
+/// absolutely positioned label boxes. Card height follows the layout; the pane scrolls.
+fn diagram_view(l: &Layout) -> Div {
+    let edges = l.edges.clone();
+    let lines = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let o = bounds.origin;
+            let at = |x: f32, y: f32| point(o.x + px(x), o.y + px(y));
+            for e in &edges {
+                let ((x0, y0), (x1, y1)) = (e.from, e.to);
+                let len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt().max(0.001);
+                let (dx, dy) = ((x1 - x0) / len, (y1 - y0) / len);
+                let mut b = PathBuilder::stroke(px(1.25));
+                b.move_to(at(x0, y0));
+                b.line_to(at(x1, y1));
+                for side in [-1.0, 1.0] {
+                    b.move_to(at(x1, y1));
+                    b.line_to(at(x1 - dx * 6.0 - dy * 3.5 * side, y1 - dy * 6.0 + dx * 3.5 * side));
+                }
+                if let Ok(path) = b.build() {
+                    window.paint_path(path, rgb(edge_color(&e.kind)));
+                }
+            }
+        },
+    )
+    .absolute()
+    .left_0()
+    .top_0()
+    .size_full();
+    let boxes = l.nodes.iter().map(|n| {
+        div().absolute().left(px(n.x)).top(px(n.y)).w(px(n.w)).h(px(n.h)).flex().items_center().justify_center().border_1().border_color(rgb(BORDER)).rounded_md().bg(rgb(CARD)).font_family(MONO).text_xs().child(n.label.clone())
+    });
+    let legend = div().flex().gap_3().text_xs().children(["calls", "imports"].map(|k| div().text_color(rgb(edge_color(k))).child(format!("── {k}"))));
+    div().flex().flex_col().gap_2().p_2().bg(rgb(0x171a20)).rounded_md().child(div().relative().w(px(l.width)).h(px(l.height)).child(lines).children(boxes)).child(legend)
 }
 
 fn button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, color: u32) -> Stateful<Div> {
@@ -516,7 +563,7 @@ impl WorkspaceView {
     }
 
     /// Pinned ephemeral aids. Drill answers stay local (`Aids::answer`); nothing is sent to the daemon.
-    fn aid_cards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn aid_cards(&self, diagram_w: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
         for (i, p) in self.aids.pinned().iter().enumerate() {
             let id = p.aid.id.clone();
@@ -540,7 +587,11 @@ impl WorkspaceView {
                         c = c.child(row(div().text_color(rgb(ACCENT)).child(format!("{}.", n + 1)), s.clone()));
                     }
                 }
-                AidBody::Diagram(g) => c = c.child(mono_block(&diagram_lines(g).join("\n"))),
+                AidBody::Diagram(g) => {
+                    let l = diagram::layout(g, diagram_w);
+                    // Over the node cap (or nothing to draw) the text lines stay the fallback.
+                    c = c.child(if l.too_big || l.nodes.is_empty() { mono_block(&diagram_lines(g).join("\n")) } else { diagram_view(&l) });
+                }
                 AidBody::Drill(q) => {
                     c = c.child(div().font_weight(FontWeight::BOLD).child(q.question.clone()));
                     for (pos, &orig) in p.order.iter().enumerate() {
@@ -581,7 +632,9 @@ impl Render for WorkspaceView {
         let tasks = self.task_card(cx);
         let quiz = self.quiz_card(cx);
         let glossary = self.glossary_card();
-        let aids = self.aid_cards(cx);
+        // The workspace is 40% of the window (main.rs); minus root, card and diagram padding.
+        let diagram_w = (f32::from(window.viewport_size().width) * 0.4 - 80.0).max(160.0);
+        let aids = self.aid_cards(diagram_w, cx);
         let settings = self.settings_card(cx);
         let mut root = div().id("workspace").flex().flex_col().size_full().gap_3().p_3().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_sm().overflow_y_scroll().child(self.header(cx)).child(focus);
         if !self.connected {
