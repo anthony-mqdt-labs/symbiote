@@ -139,14 +139,33 @@ fn classify(e: ureq::Error) -> LlmError {
     }
 }
 
+/// Local OpenAI-compatible servers the Settings card can detect and select: (id, label, url).
+pub const PRESETS: &[(&str, &str, &str)] = &[
+    ("spark", "spark", "http://127.0.0.1:8095/v1"),
+    ("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
+    ("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
+];
+
+/// `GET {url}/models` within the health timeout, no key.
+fn get_models(url: &str, key: Option<&str>) -> Result<Value, LlmError> {
+    let mut req = agent(HEALTH_TIMEOUT).get(format!("{}/models", url.trim_end_matches('/')));
+    if let Some(k) = key {
+        req = req.header("Authorization", format!("Bearer {k}"));
+    }
+    req.call().map_err(classify).and_then(|mut r| r.body_mut().read_json::<Value>().map_err(classify))
+}
+
+/// Settings-card "Detect": the model ids a server serves. No key is sent, so call it only with
+/// a preset URL or one already in the operator's config. Logs nothing (the caller logs counts).
+pub fn probe(url: &str) -> Result<Vec<String>, String> {
+    let body = get_models(url, None).map_err(|e| e.message)?;
+    Ok(body["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)).collect())
+}
+
 /// `GET /models`. Returns the model to use (configured, else the first served).
 pub fn health(cfg: &LlmConfig) -> Result<String, LlmError> {
     let start = Instant::now();
-    let mut req = agent(HEALTH_TIMEOUT).get(format!("{}/models", cfg.url));
-    if let Some(k) = &cfg.key {
-        req = req.header("Authorization", format!("Bearer {k}"));
-    }
-    let res = req.call().map_err(classify).and_then(|mut r| r.body_mut().read_json::<Value>().map_err(classify));
+    let res = get_models(&cfg.url, cfg.key.as_deref());
     let out = res.and_then(|body| pick_model(cfg.model.as_deref(), &body).map_err(|message| LlmError { timeout: false, transient: false, message }));
     // Log the final verdict and why: a reachable endpoint serving the wrong model is a failure the
     // operator must be able to see (recovery probes otherwise fail silently while offline).

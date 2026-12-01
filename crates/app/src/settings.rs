@@ -1,8 +1,11 @@
 //! Settings card (ROADMAP Chunk 4): a read-only view of the live config plus "create" and
-//! "open" actions for the config file. The app never writes config values: flags are flipped
-//! only by the operator editing the file, which the daemon hot-reloads.
+//! "open" actions for the config file, and "Connect an LLM" (detect local presets, "Use" one).
+//! The only value the app writes is the operator's click on "Use" (`config::use_endpoint`:
+//! a preset endpoint + `llm.selected`), in-process, never via the daemon socket. Flags are
+//! flipped only by the operator editing the file. The daemon hot-reloads either change.
 
 use std::path::Path;
+use symbiote_core::llm::PRESETS;
 use symbiote_core::model::Config;
 use symbiote_core::util::log;
 
@@ -50,9 +53,79 @@ pub fn open_in_editor(path: &Path) {
     }
 }
 
+/// One preset line in the "Connect an LLM" section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub url: &'static str,
+    pub status: String,
+    /// Reachable with at least one model: offer "Use".
+    pub usable: bool,
+}
+
+/// One row per `llm::PRESETS` entry, zipped with its `llm::probe` result (same order).
+pub fn preset_rows(results: &[Result<Vec<String>, String>]) -> Vec<Row> {
+    PRESETS
+        .iter()
+        .zip(results)
+        .map(|(&(id, label, url), r)| {
+            let status = match r {
+                Err(_) => "not running".to_string(),
+                Ok(m) if m.is_empty() => "reachable · no models loaded".to_string(),
+                Ok(m) => format!("reachable · {} model{} ({})", m.len(), if m.len() == 1 { "" } else { "s" }, m[0]),
+            };
+            Row { id, label, url, status, usable: r.as_ref().is_ok_and(|m| !m.is_empty()) }
+        })
+        .collect()
+}
+
+/// Probes every preset; blocking (≤ 500 ms each), so call it off the UI thread.
+pub fn detect() -> Vec<Result<Vec<String>, String>> {
+    let results: Vec<_> = PRESETS.iter().map(|p| symbiote_core::llm::probe(p.2)).collect();
+    let summary: Vec<_> = PRESETS.iter().zip(&results).map(|(p, r)| serde_json::json!({"preset": p.0, "reachable": r.is_ok(), "models": r.as_ref().map_or(0, Vec::len)})).collect();
+    log("info", "llm_presets_probed", serde_json::json!({"results": summary}));
+    results
+}
+
+/// Settings-card status line from the last `Mode` message.
+pub fn llm_status(offline: bool, label: &str, reason: Option<&str>) -> String {
+    if !offline {
+        // The daemon's label is "tier1 · <model>".
+        return format!("Tier 1 · {}", label.split_once(" · ").map_or(label, |(_, m)| m));
+    }
+    match reason {
+        Some(r) => format!("Tier 0 — {r}"),
+        None => "Tier 0 (offline drills)".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::summary;
+    use super::{llm_status, preset_rows, summary};
+
+    #[test]
+    fn preset_rows_reachable_and_not_running() {
+        let rows = preset_rows(&[Ok(vec!["qwen3:8b".into(), "llama3".into()]), Err("connection refused".into()), Ok(vec![])]);
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), ["spark", "ollama", "lmstudio"]);
+        assert_eq!(rows[0].status, "reachable · 2 models (qwen3:8b)");
+        assert!(rows[0].usable);
+        assert_eq!(rows[1].status, "not running");
+        assert!(!rows[1].usable);
+        assert_eq!(rows[2].status, "reachable · no models loaded");
+        assert!(!rows[2].usable, "nothing to auto-pick");
+        assert_eq!(rows[1].url, "http://127.0.0.1:11434/v1");
+        let one = preset_rows(&[Ok(vec!["m".into()])]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].status, "reachable · 1 model (m)");
+    }
+
+    #[test]
+    fn llm_status_from_mode() {
+        assert_eq!(llm_status(false, "tier1 · qwen3:8b", None), "Tier 1 · qwen3:8b");
+        assert_eq!(llm_status(true, "offline", None), "Tier 0 (offline drills)");
+        assert_eq!(llm_status(true, "offline", Some("model \"x\" is not served")), "Tier 0 — model \"x\" is not served");
+    }
     use symbiote_core::model::{Config, Endpoint};
 
     fn get(rows: &[(String, String)], k: &str) -> String {

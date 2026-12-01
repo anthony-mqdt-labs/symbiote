@@ -21,3 +21,4 @@ notify = { version = "=8.2.0", default-features = false, features = ["macos_fsev
 ureq = { version = "=3.4.2", default-features = false, features = ["json"] }
 libc = "=0.2.177"
 toml = { version = "=1.2.3", default-features = false, features = ["std", "serde", "parse"] }
+toml_edit = { version = "=0.25.21", default-features = false, features = ["parse", "display"] }
