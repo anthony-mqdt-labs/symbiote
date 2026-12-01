@@ -78,3 +78,7 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - M4 endpoint URL with `?api_key=`/`#` → rejected. RED: `url_with_query_or_fragment_rejected … FAILED`. GREEN.
 - L1 failed-drill fallback now honours the live `education` flag. L2 map capped at check_aid limits (200 nodes/400 edges, title notes truncation). L3 `aid_pushed` logs kind/len only. L4 YAML type errors no longer quote values — RED: `error quoted the value: … invalid type: string "sk-secret-value"`. GREEN.
 - L5 stale comments fixed; L6 release workflow pins rustc 1.98.1 (opencode, reviewed).
+
+## T-mapnotes — Chunk 2 AI annotation layer (orchestrator)
+- `tier1_map_gets_a_commentary_note_beside_the_deterministic_diagram` RED: `timed out waiting for map notes`. GREEN. Gate: workspace 110 passed / 0 failed, clippy clean, `SMOKE OK … (flags off)`.
+- The diagram is unchanged and deterministic; notes are a separate `map-notes` Steps card titled "(assistant)", gated on `architecture_map`, Tier 1 only.

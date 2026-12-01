@@ -277,6 +277,9 @@ fn fake_llm(up: Arc<AtomicBool>) -> String {
                 ("503 Service Unavailable", "{}".to_string())
             } else if text.starts_with("GET /v1/models") {
                 ("200 OK", r#"{"data":[{"id":"fake-model"}]}"#.to_string())
+            } else if text.contains("Annotate this code map") {
+                let notes = "- validate.go guards the Job contract before enqueue\n- job.go owns the ID invariant";
+                ("200 OK", serde_json::json!({"choices":[{"message":{"content":notes}}],"usage":{"completion_tokens":20}}).to_string())
             } else if text.contains("aid-demo") {
                 let reply = "Pinned the shape for you.\n\n```symbiote-aid\n{\"id\":\"a9\",\"title\":\"Shape\",\"kind\":\"steps\",\"payload\":[\"guard first\"]}\n```\n";
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":reply}}],"usage":{"completion_tokens":20}}).to_string())
@@ -550,4 +553,20 @@ fn selecting_an_allowlisted_endpoint_switches_tier_live() {
     std::fs::write(root.join("config.yaml"), format!("llm:\n  endpoints:\n    - {{ id: fake, url: \"{url}\" }}\n  selected: fake\n")).unwrap();
     let m = ui.until(15, "tier1 after selecting the endpoint", |v| v["type"] == "mode" && v["offline"] == false);
     assert_eq!(m["label"], "tier1 · fake-model");
+}
+
+#[test]
+fn tier1_map_gets_a_commentary_note_beside_the_deterministic_diagram() {
+    let root = workspace("mapnote");
+    std::fs::write(root.join("config.yaml"), "flags: { architecture_map: true }\n").unwrap();
+    let _d = spawn(&root, &fake_llm(Arc::new(AtomicBool::new(true))));
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
+    ui.send(r#"{"type":"start_track","track":"go"}"#);
+    ui.until(60, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    ui.send(r#"{"type":"show_map"}"#);
+    ui.until(10, "map diagram", |v| v["type"] == "push_aid" && v["aid"]["id"] == "map");
+    let n = ui.until(20, "map notes", |v| v["type"] == "push_aid" && v["aid"]["id"] == "map-notes");
+    assert_eq!(n["aid"]["kind"], "steps");
+    assert!(n["aid"]["payload"][0].as_str().unwrap().contains("validate.go"));
 }

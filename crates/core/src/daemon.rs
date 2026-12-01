@@ -124,6 +124,8 @@ pub enum LlmKind {
     JitNext { attempt: u32 },
     /// `/drill` / Practice in Tier 1: one Quiz JSON, pinned as a practice-only aid.
     Drill,
+    /// Commentary beside the deterministic map: seams and contracts, never a verdict.
+    MapNotes,
 }
 
 pub struct Daemon {
@@ -627,9 +629,33 @@ impl Daemon {
         if full > graph.nodes.len() {
             title.push_str(&format!(" (first {} of {full} files)", graph.nodes.len()));
         }
+        let edges: Vec<String> = graph.edges.iter().take(60).map(|e| format!("{} -{}-> {}", e.from, e.kind, e.to)).collect();
+        let targets = self.slice().map(|s| s.target_files.join(", ")).unwrap_or_default();
         let aid = Aid { id: "map".into(), title, body: AidBody::Diagram(graph) };
         let on = self.live.effective.flags.architecture_map;
-        let _ = self.push_aid_if(aid, on, "architecture_map");
+        if self.push_aid_if(aid, on, "architecture_map").is_ok() && self.tier1() && !edges.is_empty() {
+            self.ask(LlmKind::MapNotes, format!(
+                "Annotate this code map for the learner, who is working on: {targets}.\nEdges (file -kind-> file):\n{}\n\nReply with at most 6 lines, each starting with \"- \": the seams and contracts between these files that matter for the current work. Describe, never grade or solve.",
+                edges.join("\n")
+            ));
+        }
+    }
+
+    /// The diagram stays deterministic; the note is a separate, clearly-labelled commentary card.
+    fn on_map_notes(&mut self, text: &str) {
+        self.set_focus(self.focus.clone(), false);
+        let steps: Vec<String> = text
+            .lines()
+            .map(|l| l.trim().trim_start_matches(['-', '*', '•']).trim())
+            .filter(|l| !l.is_empty())
+            .take(6)
+            .map(|l| l.chars().take(400).collect())
+            .collect();
+        if steps.is_empty() {
+            return;
+        }
+        let on = self.live.effective.flags.architecture_map;
+        let _ = self.push_aid_if(Aid { id: "map-notes".into(), title: "Map notes (assistant)".into(), body: AidBody::Steps(steps) }, on, "architecture_map");
     }
 
     /// Practice only. Tier 0 offers the slice's authored drill; the answer never reaches us.
@@ -1533,9 +1559,10 @@ impl Daemon {
             }
         };
         // Prose replies may carry one `symbiote-aid` block: always stripped, pinned only when on.
-        let text = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. } | LlmKind::MockGrade { .. } | LlmKind::Drill) { text } else { self.take_aid(text) };
+        let text = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. } | LlmKind::MockGrade { .. } | LlmKind::Drill | LlmKind::MapNotes) { text } else { self.take_aid(text) };
         match kind {
             LlmKind::Drill => return self.on_drill(&text),
+            LlmKind::MapNotes => return self.on_map_notes(&text),
             LlmKind::MockQuestion => {
                 self.mock_q = Some(text.clone());
                 self.set_focus(text, false);
