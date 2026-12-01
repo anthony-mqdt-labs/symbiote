@@ -95,7 +95,9 @@ fn failure_re() -> &'static regex::Regex {
 
 /// The lines that matter in a failing run (≤2 KiB): failure-ish lines, else the tail.
 pub fn failure_excerpt(output: &str) -> String {
-    let hits: Vec<&str> = output.lines().filter(|l| failure_re().is_match(l)).collect();
+    // A located line (`file.go:21: …`) is usually the assertion that explains the red, even
+    // when it carries no failure keyword (Go's "got X, want Y" style varies).
+    let hits: Vec<&str> = output.lines().filter(|l| failure_re().is_match(l) || location_re().is_match(l)).collect();
     let lines: Vec<&str> = if hits.is_empty() {
         let all: Vec<&str> = output.lines().collect();
         all[all.len().saturating_sub(10)..].to_vec()
@@ -114,10 +116,13 @@ pub fn failure_excerpt(output: &str) -> String {
 }
 
 /// First `file.ext:line` reference, for the Tier 0 stall pointer.
-pub fn stderr_pointer(excerpt: &str) -> Option<String> {
+fn location_re() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let re = RE.get_or_init(|| regex::Regex::new(r"[\w./-]+\.(go|rs|ts|tsx|js|py):\d+(:\d+)?").unwrap());
-    excerpt.lines().find(|l| re.is_match(l)).map(|l| l.trim().to_string())
+    RE.get_or_init(|| regex::Regex::new(r"[\w./-]+\.(go|rs|ts|tsx|js|py):\d+(:\d+)?").unwrap())
+}
+
+pub fn stderr_pointer(excerpt: &str) -> Option<String> {
+    excerpt.lines().find(|l| location_re().is_match(l)).map(|l| l.trim().to_string())
 }
 
 /// True when `cmd` invokes `<tool> test` as adjacent words (so "cargo test" ≠ "go test").
@@ -265,6 +270,16 @@ mod tests {
         assert!(ex.contains("queue_test.go:12"));
         assert!(!ex.contains("ok other"));
         assert_eq!(stderr_pointer(&ex).as_deref(), Some("queue_test.go:12: got 0, want 3"));
+    }
+
+    #[test]
+    fn excerpt_keeps_located_assertion_lines() {
+        // Go's assertion line has no failure keyword; it is the line that explains the red.
+        let out = "--- FAIL: TestValidate (0.00s)\n    --- FAIL: TestValidate/empty (0.00s)\n        validate_test.go:21: Validate(\"\") = <nil>, want job: missing id\nFAIL\nok other 0.1s";
+        let ex = failure_excerpt(out);
+        assert!(ex.contains("validate_test.go:21: Validate"), "{ex}");
+        assert!(!ex.contains("ok other"));
+        assert_eq!(stderr_pointer(&ex).as_deref(), Some("validate_test.go:21: Validate(\"\") = <nil>, want job: missing id"));
     }
 
     #[test]
