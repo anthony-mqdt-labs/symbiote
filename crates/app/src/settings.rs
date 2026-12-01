@@ -1,12 +1,13 @@
 //! Settings card (ROADMAP Chunk 4): a read-only view of the live config plus "create" and
-//! "open" actions for the config file, and "Connect an LLM" (detect local presets, "Use" one).
-//! The only value the app writes is the operator's click on "Use" (`config::use_endpoint`:
-//! a preset endpoint + `llm.selected`), in-process, never via the daemon socket. Flags are
+//! "open" actions for the config file, the "LLMs" list (every configured endpoint, which one is
+//! selected, and its live tier) and "Detect" for local presets. The only value the app writes is
+//! the operator's click on "Use" (`config::use_endpoint`: an endpoint + `llm.selected`),
+//! in-process, never via the daemon socket — `llm.selected` is file-only over control. Flags are
 //! flipped only by the operator editing the file. The daemon hot-reloads either change.
 
 use std::path::Path;
 use symbiote_core::llm::PRESETS;
-use symbiote_core::model::Config;
+use symbiote_core::model::{Config, Endpoint};
 use symbiote_core::util::log;
 
 /// Debug aid: `SYMBIOTE_SETTINGS_OPEN=1` starts with the card open (used for headless screenshots).
@@ -14,32 +15,68 @@ pub fn open_by_default() -> bool {
     std::env::var_os("SYMBIOTE_SETTINGS_OPEN").is_some_and(|v| v == "1")
 }
 
-/// Label/value rows for the card. Gets env var *names* and a presence predicate, never a
-/// value, so no key can reach the UI.
-pub fn summary(cfg: &Config, key_present: impl Fn(&str) -> bool) -> Vec<(String, String)> {
-    let ep = cfg.llm.selected.as_deref().and_then(|id| cfg.llm.endpoints.iter().find(|e| e.id == id));
+/// Label/value rows for the card (LLM endpoints are listed by `endpoint_rows`).
+pub fn summary(cfg: &Config) -> Vec<(String, String)> {
     let on = |b: bool| if b { "on" } else { "off" }.to_string();
+    vec![
+        ("terminal font".into(), cfg.ui.font.clone().unwrap_or_else(|| "default".into())),
+        ("log level".into(), cfg.log_level.clone()),
+        ("generative_aids".into(), on(cfg.flags.generative_aids)),
+        ("architecture_map".into(), on(cfg.flags.architecture_map)),
+        ("education".into(), on(cfg.flags.education)),
+    ]
+}
+
+/// Live tier from the last `Mode` message.
+pub struct LiveStatus<'a> {
+    pub offline: bool,
+    pub label: &'a str,
+    pub reason: Option<&'a str>,
+}
+
+/// One line in the "LLMs" section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EndpointRow {
+    pub id: String,
+    pub url: String,
+    /// Pinned model, or "auto" (first served model).
+    pub model: String,
+    /// "NAME (set|unset)" or "none": the env var name and its presence, never its value.
+    pub key: String,
+    /// Live status for the selected row; "configured" for the rest.
+    pub status: String,
+    pub selected: bool,
+    /// What "Use" writes (`config::use_endpoint`); `None` for the selected/legacy row.
+    pub use_ep: Option<Endpoint>,
+}
+
+/// Every endpoint in the effective config, the selected one marked with the live status.
+/// With no `selected`, a leading "legacy env / default" row is the one in use. Gets a key
+/// *presence* predicate, never a value, so no key can reach the UI.
+pub fn endpoint_rows(cfg: &Config, live: &LiveStatus, key_present: impl Fn(&str) -> bool) -> Vec<EndpointRow> {
+    let tier = llm_status(live.offline, live.label, live.reason);
+    let in_use = format!("{} · {tier}", if live.offline { "selected" } else { "in use" });
+    let sel = cfg.llm.selected.as_deref();
     let mut rows = vec![];
-    match ep {
-        Some(e) => {
-            rows.push(("endpoint".into(), format!("{} — {}", e.id, e.url)));
-            rows.push(("model".into(), e.model.clone().unwrap_or_else(|| "first served model".into())));
-            let key = match &e.key_env {
-                Some(name) => format!("{name} ({})", if key_present(name) { "set" } else { "unset" }),
-                None => "none".into(),
-            };
-            rows.push(("api key".into(), key));
-        }
-        None => {
-            rows.push(("endpoint".into(), "legacy env / default".into()));
-            rows.push(("api key".into(), "none".into()));
-        }
+    if sel.is_none() {
+        rows.push(EndpointRow { id: "legacy env / default".into(), url: String::new(), model: String::new(), key: String::new(), status: in_use.clone(), selected: true, use_ep: None });
     }
-    rows.push(("terminal font".into(), cfg.ui.font.clone().unwrap_or_else(|| "default".into())));
-    rows.push(("log level".into(), cfg.log_level.clone()));
-    rows.push(("generative_aids".into(), on(cfg.flags.generative_aids)));
-    rows.push(("architecture_map".into(), on(cfg.flags.architecture_map)));
-    rows.push(("education".into(), on(cfg.flags.education)));
+    for e in &cfg.llm.endpoints {
+        let selected = sel == Some(e.id.as_str());
+        let key = match &e.key_env {
+            Some(name) => format!("{name} ({})", if key_present(name) { "set" } else { "unset" }),
+            None => "none".into(),
+        };
+        rows.push(EndpointRow {
+            id: e.id.clone(),
+            url: e.url.clone(),
+            model: e.model.clone().unwrap_or_else(|| "auto".into()),
+            key,
+            status: if selected { in_use.clone() } else { "configured".into() },
+            selected,
+            use_ep: (!selected).then(|| e.clone()),
+        });
+    }
     rows
 }
 
@@ -53,7 +90,7 @@ pub fn open_in_editor(path: &Path) {
     }
 }
 
-/// One preset line in the "Connect an LLM" section.
+/// One preset line in the "Detect" list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub id: &'static str,
@@ -88,7 +125,7 @@ pub fn detect() -> Vec<Result<Vec<String>, String>> {
     results
 }
 
-/// Settings-card status line from the last `Mode` message.
+/// Tier text from the last `Mode` message.
 pub fn llm_status(offline: bool, label: &str, reason: Option<&str>) -> String {
     if !offline {
         // The daemon's label is "tier1 · <model>".
@@ -102,7 +139,8 @@ pub fn llm_status(offline: bool, label: &str, reason: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{llm_status, preset_rows, summary};
+    use super::{endpoint_rows, llm_status, preset_rows, summary, EndpointRow, LiveStatus};
+    use symbiote_core::model::{Config, Endpoint};
 
     #[test]
     fn preset_rows_reachable_and_not_running() {
@@ -128,24 +166,14 @@ mod tests {
         assert_eq!(llm_status(true, "offline", None), "Tier 0 (offline drills)");
         assert_eq!(llm_status(true, "offline", Some("model \"x\" is not served")), "Tier 0 — model \"x\" is not served");
     }
-    use symbiote_core::model::{Config, Endpoint};
 
     fn get(rows: &[(String, String)], k: &str) -> String {
         rows.iter().find(|(l, _)| l == k).map(|(_, v)| v.clone()).unwrap_or_else(|| panic!("no row {k:?} in {rows:?}"))
     }
 
-    fn with_endpoint(key_env: Option<&str>, model: Option<&str>) -> Config {
-        let mut c = Config::default();
-        c.llm.endpoints.push(Endpoint { id: "cloud".into(), url: "https://api.example.com/v1".into(), model: model.map(Into::into), key_env: key_env.map(Into::into) });
-        c.llm.selected = Some("cloud".into());
-        c
-    }
-
     #[test]
-    fn defaults_show_legacy_endpoint_and_flags_off() {
-        let rows = summary(&Config::default(), |_| panic!("no key_env to look up"));
-        assert_eq!(get(&rows, "endpoint"), "legacy env / default");
-        assert_eq!(get(&rows, "api key"), "none");
+    fn defaults_show_flags_off() {
+        let rows = summary(&Config::default());
         assert_eq!(get(&rows, "terminal font"), "default");
         assert_eq!(get(&rows, "log level"), "debug");
         for f in ["generative_aids", "architecture_map", "education"] {
@@ -154,39 +182,78 @@ mod tests {
     }
 
     #[test]
-    fn selected_endpoint_shows_id_url_model() {
-        let rows = summary(&with_endpoint(None, Some("qwen")), |_| false);
-        assert_eq!(get(&rows, "endpoint"), "cloud — https://api.example.com/v1");
-        assert_eq!(get(&rows, "model"), "qwen");
-        let rows = summary(&with_endpoint(None, None), |_| false);
-        assert_eq!(get(&rows, "model"), "first served model");
-    }
-
-    #[test]
     fn flags_and_font_reflect_config() {
         let mut c = Config::default();
         c.flags.education = true;
         c.ui.font = Some("JetBrains Mono".into());
         c.log_level = "info".into();
-        let rows = summary(&c, |_| false);
+        let rows = summary(&c);
         assert_eq!(get(&rows, "education"), "on");
         assert_eq!(get(&rows, "generative_aids"), "off");
         assert_eq!(get(&rows, "terminal font"), "JetBrains Mono");
         assert_eq!(get(&rows, "log level"), "info");
     }
 
+    const ONLINE: LiveStatus = LiveStatus { offline: false, label: "tier1 · qwen3:8b", reason: None };
+
+    fn two_endpoints(selected: Option<&str>) -> Config {
+        let mut c = Config::default();
+        c.llm.endpoints.push(Endpoint { id: "spark".into(), url: "http://127.0.0.1:8102/v1".into(), model: Some("qwen3:8b".into()), key_env: None });
+        c.llm.endpoints.push(Endpoint { id: "cloud".into(), url: "https://api.example.com/v1".into(), model: None, key_env: Some("SYM_SETTINGS_TEST_KEY".into()) });
+        c.llm.selected = selected.map(Into::into);
+        c
+    }
+
+    fn row<'a>(rows: &'a [EndpointRow], id: &str) -> &'a EndpointRow {
+        rows.iter().find(|r| r.id == id).unwrap_or_else(|| panic!("no row {id:?} in {rows:?}"))
+    }
+
+    #[test]
+    fn selected_online_is_in_use_with_model() {
+        let rows = endpoint_rows(&two_endpoints(Some("spark")), &ONLINE, |_| false);
+        assert_eq!(rows.len(), 2, "one row per endpoint, no legacy row: {rows:?}");
+        let s = row(&rows, "spark");
+        assert!(s.selected && s.use_ep.is_none());
+        assert_eq!(s.status, "in use · Tier 1 · qwen3:8b");
+        assert_eq!((s.url.as_str(), s.model.as_str(), s.key.as_str()), ("http://127.0.0.1:8102/v1", "qwen3:8b", "none"));
+        let c = row(&rows, "cloud");
+        assert!(!c.selected);
+        assert_eq!(c.status, "configured");
+        assert_eq!(c.model, "auto");
+        // "Use" writes the endpoint as configured: its pinned model (None = keep) and key_env.
+        assert_eq!(c.use_ep.as_ref(), Some(&two_endpoints(None).llm.endpoints[1]));
+    }
+
+    #[test]
+    fn selected_offline_shows_reason() {
+        let live = LiveStatus { offline: true, label: "offline", reason: Some("spark: connection refused") };
+        let rows = endpoint_rows(&two_endpoints(Some("spark")), &live, |_| false);
+        assert_eq!(row(&rows, "spark").status, "selected · Tier 0 — spark: connection refused");
+        assert_eq!(row(&rows, "cloud").status, "configured");
+    }
+
+    #[test]
+    fn legacy_in_use_when_nothing_selected() {
+        let rows = endpoint_rows(&two_endpoints(None), &ONLINE, |_| false);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].id, "legacy env / default");
+        assert!(rows[0].selected && rows[0].use_ep.is_none());
+        assert_eq!(rows[0].status, "in use · Tier 1 · qwen3:8b");
+        assert!(rows[1..].iter().all(|r| !r.selected && r.use_ep.is_some() && r.status == "configured"));
+        let none = endpoint_rows(&Config::default(), &ONLINE, |_| panic!("no key_env to look up"));
+        assert_eq!(none.len(), 1);
+    }
+
     #[test]
     fn key_shows_name_and_presence_only() {
-        let c = with_endpoint(Some("SYM_SETTINGS_TEST_KEY"), None);
-        assert_eq!(get(&summary(&c, |n| n == "SYM_SETTINGS_TEST_KEY"), "api key"), "SYM_SETTINGS_TEST_KEY (set)");
-        assert_eq!(get(&summary(&c, |_| false), "api key"), "SYM_SETTINGS_TEST_KEY (unset)");
-        // Even with the real env var holding a value, only name + presence can reach the rows:
-        // summary never receives a value, only a presence predicate.
+        let c = two_endpoints(Some("cloud"));
+        assert_eq!(row(&endpoint_rows(&c, &ONLINE, |n| n == "SYM_SETTINGS_TEST_KEY"), "cloud").key, "SYM_SETTINGS_TEST_KEY (set)");
+        assert_eq!(row(&endpoint_rows(&c, &ONLINE, |_| false), "cloud").key, "SYM_SETTINGS_TEST_KEY (unset)");
+        // A real env var holding a secret-looking value: only name + presence reach the rows.
         std::env::set_var("SYM_SETTINGS_TEST_KEY", "sk-live-SECRET-123");
-        let rows = summary(&c, |n| std::env::var_os(n).is_some());
+        let rows = endpoint_rows(&c, &ONLINE, |n| std::env::var_os(n).is_some());
         std::env::remove_var("SYM_SETTINGS_TEST_KEY");
-        assert!(!rows.is_empty());
-        assert!(rows.iter().all(|(l, v)| !l.contains("SECRET") && !v.contains("SECRET")), "{rows:?}");
-        assert_eq!(get(&rows, "api key"), "SYM_SETTINGS_TEST_KEY (set)");
+        assert_eq!(row(&rows, "cloud").key, "SYM_SETTINGS_TEST_KEY (set)");
+        assert!(!format!("{rows:?}").contains("SECRET"), "{rows:?}");
     }
 }

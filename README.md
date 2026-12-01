@@ -132,10 +132,12 @@ are default off, experimental, and only the operator turns them on by editing th
 | `symbiote control set <key> <json>` | Set one value, e.g. `symbiote control set ui.font '"Menlo"'` |
 | `symbiote control reload` | Re-read the config file |
 
-Runtime-writable keys: `llm.selected` (must be an id already in `llm.endpoints`),
-`llm.compile_timeout_s`, `ui.font`. Flags, endpoints and `log_level` are **not** settable over
-control — agents can never add a destination or flip a flag. Changes are in-memory until restart
-or reload. Legacy env vars (`SYMBIOTE_LLM_*`) still work when `llm.selected` is unset.
+Runtime-writable keys: `llm.compile_timeout_s`, `ui.font`. Flags, endpoints, `llm.selected` and
+`log_level` are **not** settable over control — agents can never add a destination, switch which
+endpoint gets your prompts, or flip a flag. `llm.selected` is file-only (operator decision
+2026-12-01): change it in the file or with **Use** in the Settings card's LLMs list. Changes are
+in-memory until restart or reload. Legacy env vars (`SYMBIOTE_LLM_*`) still work when
+`llm.selected` is unset.
 
 Tests: `cargo test --workspace` (unit + `crates/core/tests/daemon_e2e.rs`, which drives the real binary: hook event → daemon → UI objects, plus Tier 1 → Tier 0 fallback against a fake OpenAI server). Content check: `symbiote verify-track all --git`.
 

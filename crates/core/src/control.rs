@@ -7,8 +7,10 @@ use serde_json::Value;
 
 /// Release-tier writable keys. Anything else — notably `llm.endpoints` (no new destinations)
 /// and `version` — is denied for every source.
-const WRITABLE: &[&str] = &["flags.generative_aids", "flags.architecture_map", "flags.education", "llm.selected", "llm.compile_timeout_s", "ui.font"];
+const WRITABLE: &[&str] = &["flags.generative_aids", "flags.architecture_map", "flags.education", "llm.compile_timeout_s", "ui.font"];
 // `log_level` is file-only: a socket client must not be able to silence the audit log.
+// `llm.selected` is file-only (operator decision 2026-12-01): a socket client must not be able
+// to reroute prompts to another configured endpoint. The Settings card's "Use" edits the file.
 
 /// File config plus the runtime overlay; `effective` is what the daemon and UI use.
 pub struct Live {
@@ -31,7 +33,7 @@ impl Live {
     }
 
     /// A new good file replaces the base; the overlay is re-applied on top. Entries that no
-    /// longer validate (e.g. the selected endpoint was removed) are dropped for good.
+    /// longer validate against the new file are dropped for good.
     pub fn reload_file(&mut self, file: Config) {
         let mut effective = file.clone();
         self.overlay.retain(|(k, v)| match with_key(&effective, k, v.clone()) {
