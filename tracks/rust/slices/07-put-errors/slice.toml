@@ -1,0 +1,80 @@
+id = "07-put-errors"
+ring = 3
+goal = "Reject bad puts at the door with a precise error type: key limits and a record-size bound that matches recovery's"
+target_files = [
+    "src/put.rs",
+    "tests/put.rs",
+]
+probe_cmd = "cargo test --test put"
+static_checks = [
+    "cargo clippy --quiet --all-targets -- -D warnings",
+    "cargo fmt --check",
+]
+hint = "Three more early returns, in the documented order. key.find('\\n') gives the byte offset for NewlineInKey. The size bound is key.len() + value.len() > MAX_RECORD — the same sum recover checks."
+lesson = """
+One enum variant per reason, carrying the data to fix it:
+  enum PutError { EmptyKey, KeyTooLong { len: usize }, ... }
+  impl fmt::Display for PutError { ... }   // human message
+  impl std::error::Error for PutError {}   // works with ? and Box<dyn Error>
+Check order is part of the contract: return the FIRST violation.
+A write limit must equal the read limit, or you write records
+that recovery will later call corruption.
+"""
+trigger_words = [
+    "error enum",
+    "admission control",
+    "resource bound",
+    "table-driven test",
+]
+story_template = "A put with a value over the recovery cap was accepted, and the next restart flagged the log as corrupt. I added check_put with a PutError enum — one variant per limit, carrying the offending length — so the write bound matches recovery's MAX_RECORD, and a table test pins each boundary and the check order."
+concepts = [
+    "error-enums",
+    "resource-bounds",
+]
+requires = [
+    "00-anchor",
+    "05-recover-harden",
+]
+
+[[say_this_not_that]]
+avoid = "it returns an error if the input is bad"
+say = "check_put returns the first violated limit as a PutError variant carrying the offending length, and its size bound is the same MAX_RECORD recovery enforces"
+
+[[glossary]]
+term = "Admission control"
+definition = "Rejecting a request at the boundary, before it changes any state, so bad data never reaches the log."
+avoid = ["filtering"]
+
+[[glossary]]
+term = "Table-driven test"
+definition = "One test looping over (name, input, expected) rows, so every boundary is a single readable line."
+avoid = ["parameterized fixture"]
+
+[[wire]]
+file = "src/lib.rs"
+line = "pub mod put;"
+
+[tier0_drill]
+prompt = "Change the size check to >= MAX_RECORD and run the probe. Read which row fails and what its name says."
+
+[tier0_drill.quiz]
+question = "Why must check_put's size bound be exactly recover's MAX_RECORD, not something larger?"
+options = [
+    "Larger limits are slower to check",
+    "Anything put accepts but recovery rejects is written fine, then reported as corruption on the next restart",
+    "MAX_RECORD is the largest value u32 can hold",
+    "Clippy warns on mismatched constants",
+]
+answer_index = 1
+explanation = "The write path and the recovery path share one contract. A record recovery calls impossible must never be writable."
+
+[practice]
+question = "Which signature lets callers match on exactly why a put failed?"
+options = [
+    "fn check_put(..) -> bool",
+    "fn check_put(..) -> Result<(), String>",
+    "fn check_put(..) -> Result<(), PutError>  // enum with one variant per limit",
+    "fn check_put(..) -> Option<usize>",
+]
+answer_index = 2
+explanation = "An enum is matchable and exhaustive; a String is only printable, and a bool says nothing about which limit was hit."

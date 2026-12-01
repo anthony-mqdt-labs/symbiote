@@ -23,16 +23,25 @@ slices = [
 ring = 2
 slug = "read-defend"
 goal = "Read existing code, find the broken invariant, defend the fix"
-slices = ["04-compact-bug"]
+slices = [
+    "04-compact-bug",
+    "06-offset-index-bug",
+]
 
 [[rings]]
 ring = 3
 slug = "break-harden"
 goal = "Corruption, torn writes, and untrusted lengths"
-slices = ["05-recover-harden"]
+slices = [
+    "05-recover-harden",
+    "07-put-errors",
+]
 
 [[rings]]
 ring = 4
 slug = "architect"
 goal = "Pressure-test under /mock: fsync semantics, compaction strategy, concurrency"
-slices = []
+slices = [
+    "08-checked-recovery",
+    "09-snapshot-checkpoint",
+]
