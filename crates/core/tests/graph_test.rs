@@ -238,3 +238,256 @@ fn malformed_go_never_panics() {
     }
     assert_eq!(build(&t.0).nodes.len(), bodies.len());
 }
+
+// ---- Rust -----------------------------------------------------------------------------------
+
+fn rust_crate(t: &TempDir) {
+    t.write("Cargo.toml", "[package]\nname = \"kvlog\"\nversion = \"0.1.0\"\n");
+    t.write("src/lib.rs", "//! Docs mention codec::encode and Index.\npub mod codec;\npub mod index;\nmod noise;\nmod view;\n");
+    t.write(
+        "src/codec.rs",
+        "pub const HEADER: usize = 4;\n\npub struct Frame;\n\npub fn encode(f: &Frame) -> Vec<u8> { let _ = f; vec![0; HEADER] }\n",
+    );
+    t.write(
+        "src/index.rs",
+        "use crate::codec::encode;\n\nmod shard;\n\npub struct Index;\n\npub fn lookup(f: &crate::codec::Frame) -> usize {\n    encode(f).len()\n}\n",
+    );
+    t.write("src/index/shard.rs", "pub fn split() {}\n");
+    // A lifetime lexed as a char literal would swallow `Index`.
+    t.write("src/view/mod.rs", "pub fn view<'a>(x: &'a Index) -> &'a Index { x }\n");
+    // Every decl name here sits in a comment, string, raw string, byte string or char.
+    t.write(
+        "src/noise.rs",
+        "// Frame lookup\n/* outer /* Frame */ lookup encode */\npub fn quiet<'a>(s: &'a str) -> &'a str {\n    let _c = '\"';\n    let _e = '\\'';\n    let _u = '\\u{1F600}';\n    let _r = r#\"Frame \"lookup\" \"#;\n    let _b = b\"Frame\";\n    let _br = br##\"lookup\"#\"##;\n    let _l: &'static str = \"Frame \\\" lookup\";\n    s\n}\n",
+    );
+    t.write(
+        "tests/it.rs",
+        "use kvlog::index::lookup;\n\n#[test]\nfn finds() {\n    assert_eq!(lookup(&kvlog::codec::Frame), 4);\n}\n",
+    );
+}
+
+#[test]
+fn rust_crate_mod_use_and_calls_edges() {
+    let t = TempDir::new("rust");
+    rust_crate(&t);
+    let g = build(&t.0);
+    let ids: Vec<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "src/codec.rs",
+            "src/index/shard.rs",
+            "src/index.rs",
+            "src/lib.rs",
+            "src/noise.rs",
+            "src/view/mod.rs",
+            "tests/it.rs"
+        ]
+    );
+    assert_eq!(
+        g.edges,
+        vec![
+            edge("src/index.rs", "src/codec.rs", "calls"),
+            edge("src/index.rs", "src/codec.rs", "imports"),
+            edge("src/index.rs", "src/index/shard.rs", "imports"),
+            edge("src/lib.rs", "src/codec.rs", "imports"),
+            edge("src/lib.rs", "src/index.rs", "imports"),
+            edge("src/lib.rs", "src/noise.rs", "imports"),
+            edge("src/lib.rs", "src/view/mod.rs", "imports"),
+            edge("src/view/mod.rs", "src/index.rs", "calls"),
+            edge("tests/it.rs", "src/codec.rs", "calls"),
+            edge("tests/it.rs", "src/codec.rs", "imports"),
+            edge("tests/it.rs", "src/index.rs", "calls"),
+            edge("tests/it.rs", "src/index.rs", "imports"),
+        ],
+        "{:#?}",
+        edge_lines(&g)
+    );
+}
+
+// ---- TypeScript -----------------------------------------------------------------------------
+
+fn ts_project(t: &TempDir) {
+    t.write("package.json", "{\"type\":\"module\"}\n");
+    t.write(
+        "src/a.ts",
+        "import { f, type T } from \"./b\";\nimport * as fs from \"node:fs\";\n// import { msg } from \"./c\";\nconst p = \"./c\";\nexport function run(x: T): number {\n  return f(x) + fs.constants.F_OK + p.length;\n}\n",
+    );
+    t.write(
+        "src/b.ts",
+        "export function f(x: T): number { return x.n; }\nexport type T = { n: number };\nfunction helper() {}\nexport { helper as h };\n",
+    );
+    // The template literal holds an export-looking string, with a nested template inside `${}`.
+    t.write(
+        "src/c.ts",
+        "// f T run\nexport const msg = `export function f() { ${`inner ${\"T\"}`} }`;\nconst s = 'f';\n",
+    );
+    // `.js` specifier resolves to c.ts; d only names `f`, which c does not export.
+    t.write("src/d.ts", "import \"./c.js\";\nconst y = f;\n");
+    t.write("src/barrel.ts", "export { f } from \"./b\";\n");
+    t.write("src/lazy/index.ts", "export const lazyThing = 1;\n");
+    t.write(
+        "src/view.tsx",
+        "import { run } from \"./a\";\nexport const V = () => <div>{run(1)}</div>;\nconst m = import(\"./lazy\");\n",
+    );
+    t.write("src/types.d.ts", "export declare function f(): void;\n");
+    t.write("node_modules/pkg/index.ts", "export const x = 1;\n");
+}
+
+#[test]
+fn ts_project_import_and_calls_edges() {
+    let t = TempDir::new("ts");
+    ts_project(&t);
+    let g = build(&t.0);
+    let ids: Vec<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "src/a.ts",
+            "src/b.ts",
+            "src/barrel.ts",
+            "src/c.ts",
+            "src/d.ts",
+            "src/lazy/index.ts",
+            "src/view.tsx"
+        ]
+    );
+    assert_eq!(
+        g.edges,
+        vec![
+            edge("src/a.ts", "src/b.ts", "calls"),
+            edge("src/a.ts", "src/b.ts", "imports"),
+            edge("src/barrel.ts", "src/b.ts", "calls"),
+            edge("src/barrel.ts", "src/b.ts", "imports"),
+            edge("src/d.ts", "src/c.ts", "imports"),
+            edge("src/view.tsx", "src/a.ts", "calls"),
+            edge("src/view.tsx", "src/a.ts", "imports"),
+            edge("src/view.tsx", "src/lazy/index.ts", "imports"),
+        ],
+        "{:#?}",
+        edge_lines(&g)
+    );
+}
+
+// ---- Mixed + determinism --------------------------------------------------------------------
+
+fn mixed(reverse: bool) -> TempDir {
+    let t = TempDir::new("mixed");
+    let mut writes: Vec<(&str, &str)> = vec![
+        ("go.mod", "module example.com/demo\n"),
+        ("main.go", MAIN_GO),
+        ("util.go", UTIL_GO),
+        ("store/store.go", STORE_GO),
+        ("rs/Cargo.toml", "[package]\nname = \"rs-demo\"\n"),
+        ("rs/src/lib.rs", "pub mod a;\npub fn greet() {}\n"),
+        ("rs/src/a.rs", "use crate::greet;\npub fn Limit() { greet() }\n"),
+        ("rs/tests/t.rs", "use rs_demo::a::Limit;\n"),
+        ("web/x.ts", "import { y } from \"./y\";\nexport const greet = y;\n"),
+        ("web/y.ts", "export const y = 1;\nexport const Limit = 2;\n"),
+    ];
+    if reverse {
+        writes.reverse();
+    }
+    for (p, b) in writes {
+        t.write(p, b);
+    }
+    t
+}
+
+#[test]
+fn mixed_languages_never_cross_link_and_are_deterministic() {
+    let a = mixed(false);
+    let g = build(&a.0);
+    assert_eq!(
+        g.edges,
+        vec![
+            edge("main.go", "store/store.go", "imports"),
+            edge("main.go", "util.go", "calls"),
+            edge("rs/src/a.rs", "rs/src/lib.rs", "calls"),
+            edge("rs/src/lib.rs", "rs/src/a.rs", "imports"),
+            edge("rs/tests/t.rs", "rs/src/a.rs", "calls"),
+            edge("rs/tests/t.rs", "rs/src/a.rs", "imports"),
+            edge("web/x.ts", "web/y.ts", "calls"),
+            edge("web/x.ts", "web/y.ts", "imports"),
+        ],
+        "{:#?}",
+        edge_lines(&g)
+    );
+    assert_eq!(g.nodes.len(), 8);
+    let b = mixed(true);
+    let ja = serde_json::to_string(&g).unwrap();
+    assert_eq!(ja, serde_json::to_string(&build(&a.0)).unwrap());
+    assert_eq!(ja, serde_json::to_string(&build(&b.0)).unwrap());
+}
+
+#[test]
+fn malformed_rust_and_ts_never_panic() {
+    let t = TempDir::new("weird-rs-ts");
+    let rs = [
+        "r#\"", "r##", "br#\"x", "'", "'\\", "b'", "/* /*", "mod", "mod x", "crate::", "use crate::{", "'a", "r#",
+        "fn", "const", "static mut",
+    ];
+    let ts = ["`${", "`${`${", "`", "import", "import(", "export {", "export", "from", "'", "/*", "export { a as"];
+    for (i, b) in rs.iter().enumerate() {
+        t.write(&format!("w{i:02}.rs"), b);
+    }
+    for (i, b) in ts.iter().enumerate() {
+        t.write(&format!("w{i:02}.ts"), b);
+    }
+    t.write("deep.ts", &"`${".repeat(20_000));
+    assert_eq!(build(&t.0).nodes.len(), rs.len() + ts.len() + 1);
+}
+
+// ---- Real tracks ----------------------------------------------------------------------------
+
+/// Scaffold + every slice's starting files, each slice's `[[wire]]` line appended to its file.
+fn track_sample(track: &str) -> TempDir {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tracks").join(track);
+    let t = TempDir::new(track);
+    copy_tree(&dir.join("scaffold"), &t.0);
+    let mut slices: Vec<_> = fs::read_dir(dir.join("slices")).unwrap().map(|e| e.unwrap().path()).collect();
+    slices.sort();
+    for s in slices {
+        copy_tree(&s.join("files"), &t.0);
+        let toml: toml::Value = toml::from_str(&fs::read_to_string(s.join("slice.toml")).unwrap()).unwrap();
+        for w in toml.get("wire").and_then(|w| w.as_array()).into_iter().flatten() {
+            let p = t.0.join(w["file"].as_str().unwrap());
+            let mut body = fs::read_to_string(&p).unwrap_or_default();
+            body.push_str(w["line"].as_str().unwrap());
+            body.push('\n');
+            fs::write(p, body).unwrap();
+        }
+    }
+    t
+}
+
+#[test]
+fn rust_track_sample_is_nonempty_and_deterministic() {
+    let t = track_sample("rust");
+    let g = build(&t.0);
+    for line in edge_lines(&g) {
+        println!("{line}");
+    }
+    assert!(g.edges.contains(&edge("src/lib.rs", "src/key.rs", "imports")));
+    assert!(g.edges.contains(&edge("tests/key.rs", "src/key.rs", "imports")));
+    assert!(g.edges.contains(&edge("tests/key.rs", "src/key.rs", "calls")));
+    assert!(g.edges.contains(&edge("src/log.rs", "src/record.rs", "calls")));
+    assert!(g.edges.contains(&edge("src/snapshot.rs", "src/compact.rs", "imports")));
+    // Integration tests are their own crates: nothing links into them.
+    assert!(!g.edges.iter().any(|e| e.to.starts_with("tests/")), "{:#?}", edge_lines(&g));
+    assert_eq!(serde_json::to_string(&g).unwrap(), serde_json::to_string(&build(&t.0)).unwrap());
+}
+
+#[test]
+fn ts_track_sample_is_nonempty_and_deterministic() {
+    let t = track_sample("ts");
+    let g = build(&t.0);
+    for line in edge_lines(&g) {
+        println!("{line}");
+    }
+    assert!(g.edges.contains(&edge("src/replay.ts", "src/events.ts", "imports")));
+    assert!(g.edges.contains(&edge("src/replay.ts", "src/events.ts", "calls")));
+    assert!(g.edges.contains(&edge("src/money.test.ts", "src/money.ts", "calls")));
+    assert!(g.edges.contains(&edge("src/store.ts", "src/limits.ts", "calls")));
+    assert_eq!(serde_json::to_string(&g).unwrap(), serde_json::to_string(&build(&t.0)).unwrap());
+}
