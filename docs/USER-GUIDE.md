@@ -17,6 +17,14 @@ xattr -dr com.apple.quarantine /Applications/Symbiote.app
 
 Control-click → Open no longer works on Sequoia.
 
+## Prerequisites
+
+- macOS 13 or later on Apple Silicon.
+- The toolchain for the track you pick must be on your `PATH`: Go (1.22+) for the Go track,
+  Rust via rustup for the Rust track, or Bun for the TypeScript track.
+- `git` (install the Xcode Command Line Tools with `xcode-select --install`).
+- Optional: a local LLM server (Ollama or LM Studio) for Tier 1.
+
 ## First run
 
 Launch it with the project directory you want to work in:
@@ -38,8 +46,13 @@ compilation, and role-shifting. It activates once an endpoint is configured and 
 
 ## Connect an LLM
 
-Any OpenAI-compatible endpoint works. Edit `~/.config/symbiote/config.toml` (create it if absent),
-or use the Settings card's **Create config file** button (coming in this release):
+Easiest: open Settings (the gear in the workspace header) → Connect an LLM → Detect local servers.
+Each preset (Ollama, LM Studio, spark) shows reachable/not running; click Use on a reachable one.
+Symbiote adds it to your config.toml (keeping your comments), selects it, and switches to Tier 1
+within a few seconds. A model you pinned with `model = ...` is kept.
+
+Any OpenAI-compatible endpoint also works by hand. Edit `~/.config/symbiote/config.toml` (create it
+if absent), or use the Settings card's **Create config file** button:
 
 ```toml
 version = 1

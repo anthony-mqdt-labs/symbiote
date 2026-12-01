@@ -77,8 +77,8 @@ premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-
   The config file is now TOML at `~/.config/symbiote/config.toml` (`$XDG_CONFIG_HOME`,
   `$SYMBIOTE_CONFIG` override), parsed with the maintained `toml` crate (`=1.2.3`, no default
   features; new crates toml, toml_parser, toml_datetime, serde_spanned, winnow, none with a build
-  script). A legacy `config.yaml` is not read; `config::legacy_yaml_hint` detects it (daemon
-  warning not wired yet). Tracks stay on YAML for now (separate task). See
+  script). A legacy `config.yaml` is not read; when only that file exists, the daemon logs
+  `config_legacy_yaml_ignored`. Tracks stay on YAML for now (separate task). See
   [ARCHITECTURE-NEXT.md](ARCHITECTURE-NEXT.md#build-out-orchestrator-2026-11-30).
 - **Content depth (open)**: deepen existing tracks (Ring 4 slices, more rings) vs. add
   tracks/languages.
