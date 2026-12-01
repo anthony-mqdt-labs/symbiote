@@ -234,6 +234,12 @@ pub enum ClientMsg {
     /// There is deliberately no `source` field: any same-user process can reach the socket, so a
     /// self-declared role would be spoofable. The daemon treats every socket request as `Agent`.
     Control { req_id: String, op: ControlOp },
+    /// "Map" button (only while `flags.architecture_map`): deterministic graph as a Diagram aid.
+    /// Not tied to the input bar, so it works in Tier 0.
+    ShowMap,
+    /// "Practice" button / `/drill [topic]` (only while `flags.education`): a practice-only drill
+    /// aid. Answering it never reaches the daemon.
+    Practice { topic: Option<String> },
 }
 
 // ── config + control (ARCHITECTURE-NEXT §1–2) ──────────────────────────────

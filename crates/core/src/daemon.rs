@@ -497,6 +497,8 @@ impl Daemon {
                 }
             }
             ClientMsg::Control { req_id, op } => self.on_control(id, req_id, ControlSource::Agent, op),
+            // Wired by the orchestrator after round 2 (map / education).
+            ClientMsg::ShowMap | ClientMsg::Practice { .. } => {}
         }
     }
 
