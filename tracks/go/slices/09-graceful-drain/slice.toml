@@ -1,0 +1,79 @@
+id = "09-graceful-drain"
+ring = 4
+goal = "Graceful drain: stop admitting work, wait for in-flight jobs, and give up precisely at a deadline"
+target_files = [
+    "queue/drain.go",
+    "queue/drain_test.go",
+]
+probe_cmd = "go test -race -run TestDrain ./queue/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "End: under the lock, if draining && inflight == 0, close(d.idle). Drain: set draining once and close idle right away if nothing is in flight; then select on <-d.idle vs <-ctx.Done(). On timeout, report d.inflight (under the lock) and wrap ctx.Err() with %w."
+lesson = """
+Graceful drain = admission gate + in-flight count + deadline.
+  Begin/End move inflight under one mutex, so "stop admitting" and
+  "count reaches zero" can't race.
+  close(ch) is a broadcast: every waiter on <-ch wakes, now or later.
+select {
+case <-d.idle:     return 0, nil                        // all done
+case <-ctx.Done(): return d.inflight, fmt.Errorf("...: %w", ctx.Err())
+}
+Close idle exactly once: the last End while draining, or Drain itself when idle.
+"""
+trigger_words = [
+    "graceful shutdown",
+    "in-flight accounting",
+    "drain deadline",
+    "admission control",
+]
+story_template = "Deploys killed workers mid-job because shutdown had no idea what was in flight. I added a Drainer that stops admitting work, counts in-flight jobs under one mutex, and waits on a channel closed by the last finisher — bounded by a context deadline that reports exactly how many jobs were abandoned. Race-detector tests cover waiting, the deadline, rejecting late work, and a live worker pool."
+concepts = [
+    "graceful-shutdown",
+    "in-flight-accounting",
+]
+requires = ["02-worker-shutdown"]
+wire = []
+
+[[say_this_not_that]]
+avoid = "we wait a few seconds before shutting down"
+say = "shutdown flips an admission gate, then waits for the in-flight count to hit zero, bounded by a deadline that reports how many jobs it had to abandon"
+
+[[glossary]]
+term = "Graceful drain"
+definition = "Shutting down by refusing new work, letting in-flight work finish, and only then exiting — with a deadline so a stuck job can't block forever."
+avoid = [
+    "soft kill",
+    "slow shutdown",
+]
+
+[[glossary]]
+term = "In-flight accounting"
+definition = "Counting admitted-but-unfinished work so shutdown knows exactly what it is waiting for or abandoning."
+avoid = ["job tracking"]
+
+[tier0_drill]
+prompt = "Remove the `if d.inflight == 0 { close(d.idle) }` inside Drain and run `go test -race -timeout 5s -run TestDrainRejectsNewWork ./queue/`. Explain why Drain now waits forever when nothing is in flight."
+
+[tier0_drill.quiz]
+question = "Why does Drain wait on a channel that End closes, instead of using a sync.WaitGroup whose Add is called in Begin?"
+options = [
+    "WaitGroup is slower than a channel",
+    "WaitGroup.Wait cannot be combined with a ctx deadline in select, and Add racing a concurrent Wait is misuse",
+    "WaitGroup cannot count more than one job",
+    "Channels are garbage collected and WaitGroups are not",
+]
+answer_index = 1
+explanation = "Wait blocks with no way to give up at a deadline, and calling Add while another goroutine may be in Wait at zero is a documented misuse. A closed channel can sit in a select next to ctx.Done()."
+
+[practice]
+question = "Drain's deadline expires with 2 jobs still running. What should a caller do with Drain's return values?"
+options = [
+    "Ignore them: the jobs will finish on their own",
+    "Log and alert on the abandoned count, since those jobs may be cut off and need redelivery",
+    "Call Drain again with no deadline",
+    "Panic, because a drain must never time out",
+]
+answer_index = 1
+explanation = "The count says exactly how much work shutdown cut short; with leases (slice 06) or the job log (slice 08) those jobs get redelivered, but the count is what tells you to look."

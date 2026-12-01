@@ -1,0 +1,77 @@
+id = "07-job-deadline"
+ring = 3
+goal = "Bound every job with its own deadline and return precise errors: job timeout vs caller cancel vs handler failure"
+target_files = [
+    "queue/deadline.go",
+    "queue/deadline_test.go",
+]
+probe_cmd = "go test -race -run TestRunJob ./queue/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "Reject timeout <= 0 before calling h. Derive jctx with context.WithTimeoutCause(ctx, timeout, ErrJobTimeout) and defer cancel(). After h returns an error, context.Cause(jctx) is ErrJobTimeout only if your timer fired; then wrap with fmt.Errorf(\"%w: %w\", ErrJobTimeout, err)."
+lesson = """
+jctx, cancel := context.WithTimeoutCause(ctx, d, ErrJobTimeout)
+defer cancel()            // always: releases the timer
+err := h(jctx, j)
+context.Cause(jctx)       // ErrJobTimeout only if *this* timer fired;
+                          // the caller's cancel/deadline shows up as its own error
+fmt.Errorf("%w: %w", ErrJobTimeout, err) // matches both sentinels
+A child deadline can only shorten the parent's, never extend it.
+"""
+trigger_words = [
+    "per-request deadline",
+    "context cause",
+    "sentinel errors",
+    "table-driven test",
+]
+story_template = "One stuck job could hold a worker forever, and when jobs did time out the logs couldn't tell our timeout from the caller giving up. I gave every job its own deadline with context.WithTimeoutCause and a sentinel ErrJobTimeout, and a table test pins all five outcomes — success, handler error, job timeout, caller cancel, caller deadline — with errors.Is."
+concepts = [
+    "deadlines",
+    "precise-errors",
+]
+requires = ["02-worker-shutdown"]
+wire = []
+
+[[say_this_not_that]]
+avoid = "it times out after a while"
+say = "every job runs under its own context deadline; if that deadline fires the error matches ErrJobTimeout, while a caller cancel surfaces as context.Canceled — so retries and alerts can tell them apart"
+
+[[glossary]]
+term = "Deadline propagation"
+definition = "Deriving a child context whose deadline is the earlier of the parent's and its own, so a timeout flows down to every call made for that request."
+avoid = ["timeout setting"]
+
+[[glossary]]
+term = "Sentinel error"
+definition = "A package-level error value (var ErrX = errors.New(...)) callers compare against with errors.Is."
+avoid = [
+    "error string",
+    "error code",
+]
+
+[tier0_drill]
+prompt = "Replace WithTimeoutCause with plain context.WithTimeout and test errors.Is(jctx.Err(), context.DeadlineExceeded) instead of the cause. Run the probe: which row goes red, and why?"
+
+[tier0_drill.quiz]
+question = "The caller's ctx has a 20ms deadline and RunJob's own timeout is 1s. The handler returns ctx.Err() when ctx is done. What should RunJob return?"
+options = [
+    "An error matching ErrJobTimeout, because a deadline fired",
+    "An error matching context.DeadlineExceeded but not ErrJobTimeout: the caller's deadline fired, not the job's",
+    "nil, because the handler stopped cleanly",
+    "ErrBadTimeout, because the job timeout is longer than the caller's",
+]
+answer_index = 1
+explanation = "The child deadline is capped by the parent's, so jctx expires at 20ms — but its cause is the parent's DeadlineExceeded, not ErrJobTimeout. Blaming the job would be imprecise."
+
+[practice]
+question = "Why must RunJob always `defer cancel()` after context.WithTimeoutCause, even when the handler returns quickly?"
+options = [
+    "Otherwise the handler's error is lost",
+    "cancel releases the context's timer and resources; skipping it leaks them until the timeout fires",
+    "cancel is what makes context.Cause return ErrJobTimeout",
+    "go vet requires every context to be cancelled before return, or the build fails",
+]
+answer_index = 1
+explanation = "A derived context holds a timer and a link in its parent until cancelled or expired. cancel frees them now; go vet's lostcancel check warns when you drop it."

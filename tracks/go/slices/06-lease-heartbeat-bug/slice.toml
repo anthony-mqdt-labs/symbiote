@@ -1,0 +1,82 @@
+id = "06-lease-heartbeat-bug"
+ring = 2
+goal = "TestLeaseHeartbeat is red: a heartbeated job reappears. Find the broken visibility invariant in Extend and fix it in one line"
+target_files = [
+    "queue/lease.go",
+    "queue/lease_test.go",
+]
+probe_cmd = "go test -race -run TestLease ./queue/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "l.held maps to lease values, not pointers. Extend changes ls.deadline — on which copy? Where does that change go when Extend returns?"
+lesson = """
+A map of structs hands you a copy on read:
+  ls, ok := l.held[id]  // ls is a copy of the stored value
+  ls.deadline = later   // changes only the copy
+  l.held[id] = ls       // write it back, or the map never sees it
+(l.held[id].deadline = later does not even compile — Go stops you there.)
+Read & Defend: follow the deadline from Extend to Expire, name the
+invariant, fix the one line that breaks it.
+"""
+trigger_words = [
+    "visibility timeout",
+    "lease / heartbeat",
+    "at-least-once delivery",
+    "dead-letter queue",
+]
+story_template = "Long jobs were being run twice: the worker heartbeat called Extend, but Extend updated a copy of the lease struct pulled out of the map, so the visibility timeout never moved and Expire redelivered a job still in flight. I wrote the lease back to the map and a fake-clock test now pins that a heartbeated job stays invisible."
+concepts = [
+    "visibility-timeout",
+    "value-semantics",
+]
+requires = []
+wire = []
+
+[[say_this_not_that]]
+avoid = "the heartbeat didn't work sometimes"
+say = "Extend mutated a copy of the lease value read from the map, so the visibility deadline never moved and Expire redelivered an in-flight job; writing it back restores the invariant"
+
+[[glossary]]
+term = "Visibility timeout"
+definition = "How long a leased job stays hidden from other workers; if not acked or extended by then, it is redelivered."
+avoid = [
+    "lock timeout",
+    "job TTL",
+]
+
+[[glossary]]
+term = "Lease"
+definition = "Temporary, expiring ownership of a job by one worker; heartbeats renew it, expiry revokes it."
+avoid = ["lock"]
+
+[[glossary]]
+term = "Dead-letter queue"
+definition = "Where a job goes after it has used all its delivery attempts, so a poison job stops cycling forever."
+avoid = ["error queue"]
+
+[tier0_drill]
+prompt = "Delete the write-back line again and run TestLeaseHeartbeat. Read the failure, then say the invariant out loud: 'a heartbeated lease stays invisible until timeout after its last heartbeat'."
+
+[tier0_drill.quiz]
+question = "Extend did `ls, ok := l.held[id]; ls.deadline = l.now().Add(l.timeout); return true`. Why did the heartbeat have no effect?"
+options = [
+    "The mutex was released before the assignment",
+    "ls is a copy of the map value; the new deadline was never stored back in l.held",
+    "time.Time is immutable, so assigning to deadline is ignored",
+    "Expire reads the deadline before Extend runs",
+]
+answer_index = 1
+explanation = "Reading a struct out of a map copies it. Without l.held[id] = ls, the map still holds the old deadline."
+
+[practice]
+question = "With maxAttempts = 3, how many times is a job that always times out handed to a worker before Expire dead-letters it?"
+options = [
+    "2",
+    "3",
+    "4",
+    "Forever — expiry always redelivers",
+]
+answer_index = 1
+explanation = "Each expiry adds one attempt; the third expiry brings Attempts to 3 (>= maxAttempts), so the job was delivered exactly 3 times."

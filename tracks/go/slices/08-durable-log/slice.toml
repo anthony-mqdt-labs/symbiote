@@ -1,0 +1,86 @@
+id = "08-durable-log"
+ring = 4
+goal = "Make the write-ahead job log crash-safe: Replay drops a torn last record, catches checksum damage mid-log, and bounds record length"
+target_files = [
+    "queue/joblog.go",
+    "queue/joblog_test.go",
+]
+probe_cmd = "go test -race -run TestJobLog ./queue/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "Only Replay changes. A short header or short body (io.ErrUnexpectedEOF) is a torn tail: return what you have, nil. Reject n > MaxJobBytes before allocating. On a checksum mismatch, br.Peek(1) == io.EOF means it was the last record (torn); anything after it means ErrCorrupt."
+lesson = """
+Write-ahead: Append writes the record, then f.Sync(); ack the producer only after.
+A crash can cut the *last* record anywhere. Replay's job is to tell:
+  short header / short body          -> torn tail: drop it, return nil
+  bad CRC and nothing after it        -> torn tail: drop it
+  bad CRC with more records after it  -> ErrCorrupt: stop, don't guess
+  length > MaxJobBytes                -> ErrCorrupt before you allocate
+Return the offset after the last good record: OpenLog truncates there,
+so the next append is never hidden behind torn bytes.
+"""
+trigger_words = [
+    "write-ahead log",
+    "fsync",
+    "torn write",
+    "crash recovery",
+]
+story_template = "Accepted jobs lived only in memory, so a crash lost them; a naive log then made a crash mid-append fatal on restart. I made every accept a checksummed, length-prefixed record fsynced before the ack, and Replay drops a torn last record but refuses mid-log damage — a table test cuts and flips bytes to prove each case, and a reopen test proves appends after recovery stay readable."
+concepts = [
+    "write-ahead-log",
+    "crash-consistency",
+]
+requires = ["05-decode-harden"]
+wire = []
+
+[[say_this_not_that]]
+avoid = "it saves jobs to a file so they don't get lost"
+say = "accepts go to a write-ahead log: a length-prefixed, CRC-checked record fsynced before we ack, and replay tolerates exactly one torn tail record while failing closed on corruption anywhere else"
+
+[[glossary]]
+term = "Write-ahead log (WAL)"
+definition = "An append-only file where a change is durably recorded before it is acknowledged or applied, so it can be replayed after a crash."
+avoid = [
+    "backup file",
+    "journal file",
+]
+
+[[glossary]]
+term = "Torn write"
+definition = "A record only partly on disk because the process or machine died mid-write; it can only be the last record of an append-only log."
+avoid = ["corrupted file"]
+
+[[glossary]]
+term = "fsync"
+definition = "Asking the OS to flush a file's buffered writes to stable storage; until it returns, a power loss can still lose them."
+avoid = [
+    "flush",
+    "save",
+]
+
+[tier0_drill]
+prompt = "In OpenLog, delete the f.Seek(good, io.SeekStart) step and run TestJobLogAppendAfterTornTail. Explain where record c landed and why the reopen now reports ErrCorrupt instead of [a c]."
+
+[tier0_drill.quiz]
+question = "Replay finds a record whose checksum doesn't match. When should it return ErrCorrupt instead of silently dropping the record?"
+options = [
+    "Always: any checksum mismatch is corruption",
+    "When more bytes follow it: a crash can only tear the last record, so damage earlier is real corruption",
+    "Only when the JSON body also fails to parse",
+    "Never: replay should skip bad records and keep going",
+]
+answer_index = 1
+explanation = "Appends only ever cut off the tail. A bad record with data after it wasn't a torn append; skipping it would silently lose or misread jobs, so fail closed."
+
+[practice]
+question = "Append calls f.Write and then f.Sync before returning. What breaks if you ack the producer right after Write, before Sync?"
+options = [
+    "Nothing: Write already put the bytes on disk",
+    "A power loss can still lose the record that the producer was told is safe",
+    "The checksum would be computed over stale bytes",
+    "The next Append would overwrite the record",
+]
+answer_index = 1
+explanation = "Write hands bytes to the OS page cache. Only fsync makes them durable, so the ack must come after Sync returns."
