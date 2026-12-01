@@ -19,9 +19,14 @@ pub struct Track {
     pub slices: Vec<Slice>,
 }
 
+/// `$SYMBIOTE_TRACKS`, else the bundled `Contents/Resources/tracks`, else the repo's `tracks/`.
 pub fn tracks_dir() -> PathBuf {
-    std::env::var_os("SYMBIOTE_TRACKS")
-        .map(PathBuf::from)
+    if let Some(d) = std::env::var_os("SYMBIOTE_TRACKS") {
+        return PathBuf::from(d);
+    }
+    crate::util::running_bundle_resources()
+        .map(|r| r.join("tracks"))
+        .filter(|d| d.is_dir())
         .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tracks")))
 }
 

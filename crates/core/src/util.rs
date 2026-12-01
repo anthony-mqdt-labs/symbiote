@@ -132,10 +132,29 @@ static LOGGER: OnceLock<Logger> = OnceLock::new();
 const CONTEXT_LINES: usize = 20;
 const RETAIN_DAYS: i64 = 7;
 
+/// `X.app/Contents/Resources` when `exe` lives in `X.app/Contents/MacOS/`; `None` for a dev build.
+pub fn bundle_resources(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    (macos.file_name()? == "MacOS" && contents.file_name()? == "Contents").then(|| contents.join("Resources"))
+}
+
+/// Resources of the running `.app`, if this binary is inside one.
+pub fn running_bundle_resources() -> Option<PathBuf> {
+    std::env::current_exe().ok().as_deref().and_then(bundle_resources)
+}
+
+/// `$SYMBIOTE_LOG_DIR`, else `~/Library/Logs/Symbiote` for a bundled app, else the repo's `logs/`.
 pub fn log_dir() -> PathBuf {
-    std::env::var_os("SYMBIOTE_LOG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../logs")))
+    if let Some(d) = std::env::var_os("SYMBIOTE_LOG_DIR") {
+        return PathBuf::from(d);
+    }
+    if running_bundle_resources().is_some() {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join("Library/Logs/Symbiote");
+        }
+    }
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../logs"))
 }
 
 /// The daemon's own JSONL writes must never be mistaken for user saves by the watcher.
@@ -228,6 +247,14 @@ mod tests {
         assert_eq!(path_key(a).len(), 16);
         // err_hash erases temp prefixes by design — proof it is the wrong key for sockets.
         assert_eq!(err_hash(&a.to_string_lossy()), err_hash(&b.to_string_lossy()));
+    }
+
+    #[test]
+    fn bundle_resources_only_inside_an_app_bundle() {
+        let exe = Path::new("/Applications/Symbiote.app/Contents/MacOS/symbiote");
+        assert_eq!(bundle_resources(exe), Some(PathBuf::from("/Applications/Symbiote.app/Contents/Resources")));
+        assert_eq!(bundle_resources(Path::new("/repo/target/debug/symbiote")), None);
+        assert_eq!(bundle_resources(Path::new("/MacOS/symbiote")), None);
     }
 
     #[test]
