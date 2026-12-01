@@ -39,7 +39,9 @@ fn bundled_tracks_are_toml_only() {
     for dir in bundled() {
         assert!(dir.join("track.toml").is_file(), "{}: track.toml", dir.display());
         let t = track::load(&dir).unwrap();
-        assert_eq!(t.slices.len(), 6);
+        // Every slice the rings list must load (content grows; a fixed count would not).
+        let listed: usize = t.def.rings.iter().map(|r| r.slices.len()).sum();
+        assert!(listed >= 6 && t.slices.len() == listed, "{}: {} loaded of {listed} listed", dir.display(), t.slices.len());
         for s in &t.slices {
             assert!(t.slice_dir(&s.id).join("slice.toml").is_file(), "{}: slice.toml", s.id);
         }

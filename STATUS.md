@@ -29,7 +29,7 @@ All work listed here is committed on local main (aaac335, 2026-11-29).
 - **Two tiers**: Tier 1 (`spark` / OpenAI-compatible) with JIT compilation, persona state machine,
   two-axis review, `/wait-what` `/hint` `/mock` `/next` `/retro`; Tier 0 deterministic drills,
   quizzes, lessons and static checks, with automatic fallback and recovery.
-- **Content**: 3 bundled tracks × 6 slices; Ring 4 is `/mock`-only by design (no slices).
+- **Content**: 3 bundled tracks (Go 10 slices incl. Ring 4, Rust 6, TS 6) in TOML; every slice has a practice-only quiz for offline Practice.
 - **Recent hardening**: outbound message queueing on socket loss, quiz-answer replay dedupe,
   static-check convergence on greens/saves, real JIT cancel flag, raw-path socket keys,
   graceful startup/PTY failures, 90-second cold-return warmup bound.
@@ -80,13 +80,13 @@ premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-
   script). A legacy `config.yaml` is not read; when only that file exists, the daemon logs
   `config_legacy_yaml_ignored`. Tracks stay on YAML for now (separate task). See
   [ARCHITECTURE-NEXT.md](ARCHITECTURE-NEXT.md#build-out-orchestrator-2026-11-30).
-- **Content depth (open)**: deepen existing tracks (Ring 4 slices, more rings) vs. add
+- **Content depth — Resolved 2026-12-01 (operator): deepen existing tracks, Go first (slices 06–09 added).**: deepen existing tracks (Ring 4 slices, more rings) vs. add
   tracks/languages.
 - **Which diagram views to surface, and when (open)**: diff review cards are **out of scope**, and
   the three accepted generative-UI features are built behind default-off flags. Operator-only
   surfacing after chunk audit is settled; which view earns surfacing first, and on what evidence,
   is not.
-- **Tier 0 practice (open, from audit H1)**: every authored quiz is graded somewhere, so offline
+- **Tier 0 practice — Resolved 2026-12-01 (operator): authored practice-only items per slice (done, checked by verify-track).**: every authored quiz is graded somewhere, so offline
   Practice currently explains that drills need Tier 1. Options: keep that, or author separate
   practice-only items per slice (content work).
 - **Agent-writable `llm.selected` (open, from audit)**: agents may switch between endpoints *you*
