@@ -110,7 +110,7 @@ gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs
 | 1 Generative aids | core landed | aid cards (steps/drill/diagram), assistant `symbiote-aid` emission, flag-gated | — (restart e2e: `aids_vanish_on_daemon_restart`) |
 | 2 Architecture map | core landed | deterministic Go file graph, Map button (works in Tier 0), Tier 1 seams note | other languages (add only once Go proves useful), visual diagram (text today) |
 | 3 Education | core landed | `/drill` + Practice (Tier 1, local-only answers), stall offer once per slice | education diagrams beyond assistant diagram aids; Tier 0 practice (decision below) |
-| 4 Productize | not started | — | blocked on distribution + Tier 1 decisions |
+| 4 Productize | started | settings card (live config, create template, open file), Finder launch → `~/Symbiote`, user guide, bundle script + local release recipe | notarization, Tier 1 setup flow, config writes from UI — blocked on decisions 1–3 |
 
 Verification at fc7c36f: `cargo test --workspace` 111 passed / 0 failed; `verify-track all --git`
 18/18; clippy clean; launch smoke OK with flags off.

@@ -1,5 +1,5 @@
 //! Symbiote desktop app: terminal pane (60%) + Collaborative Workspace pane (40%).
-//! Usage: symbiote-app [PROJECT_DIR]   (default: $SYMBIOTE_ROOT, then cwd)
+//! Usage: symbiote-app [PROJECT_DIR]   (default: $SYMBIOTE_ROOT, then cwd; a Finder launch → ~/Symbiote)
 
 mod aid;
 mod client;
@@ -12,7 +12,7 @@ use gpui::{div, prelude::*, px, relative, rgb, size, App, Application, Bounds, C
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use symbiote_core::daemon::{resolve_root, sock_path};
+use symbiote_core::daemon::{finder_fallback, resolve_root, sock_path};
 use symbiote_core::util::{init_log, log};
 use terminal::TerminalView;
 use workspace::WorkspaceView;
@@ -71,7 +71,12 @@ fn prepare(root: &Path) -> Result<PathBuf, String> {
 fn main() {
     init_log("symbiote-app");
     let started = std::time::Instant::now();
-    let root = resolve_root(std::env::args().nth(1).map(PathBuf::from));
+    let arg = std::env::args().nth(1).map(PathBuf::from).or_else(|| {
+        let cwd = std::env::current_dir().ok()?;
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        std::env::var_os("SYMBIOTE_ROOT").is_none().then(|| finder_fallback(&cwd, home.as_deref())).flatten()
+    });
+    let root = resolve_root(arg);
     if let Err(e) = std::fs::create_dir_all(&root) {
         eprintln!("symbiote-app: cannot create {}: {e}", root.display());
         std::process::exit(1);

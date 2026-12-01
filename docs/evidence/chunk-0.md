@@ -89,3 +89,9 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - Bug found: `model: qwen3.5` (not served; served id `qwen3.5:0.8b-mlx`) → UI claimed Tier 1, every request `http 404`. Fix: `llm::pick_model` requires the configured model to be served (unlisted providers trusted). RED: `llm::tests::configured_model_must_be_served … FAILED`; GREEN. `health_check` now logs the final verdict + reason: `"pass":false,"reason":"model \"qwen3.5\" is not served by this endpoint (served: qwen3.5:0.8b-mlx)"` (verified against live Ollama).
 - Gate: workspace 112 passed / 0 failed, clippy clean, `SMOKE OK … (flags off)`.
 - CI recipe run locally: `cargo build --workspace --release --locked` ok; `scripts/bundle-macos.sh release` → 12 MB ad-hoc signed `Symbiote.app` + zip; smoke OK on the bundled release binary. (GitHub run itself still pending a remote.)
+
+## Chunk 4 (started) — decision-independent parts
+- S (Agent S) settings card + `config::TEMPLATE`/`write_template` (create_new, 0600, never overwrites) — RED config_test 17/5, settings 0/4; GREEN config_test 22, settings 4. Render screenshot reviewed by orchestrator. Merged.
+- User guide `docs/USER-GUIDE.md` (opencode; orchestrator corrected the folder-picker claim and command descriptions).
+- T-finder: `daemon::finder_fallback` — RED `left: "/" right: "/Users/u/Symbiote"`; GREEN. Wired into the app. Real check: app launched from cwd `/` with a throwaway HOME stays alive and creates `~/Symbiote/.symbiote/{artifacts,shell,slices,state.json}`.
+- **Process gap found and fixed:** `cargo test` never rebuilds `symbiote-app`, so orchestrator merge-gate smokes after app-side merges (G, S) may have exercised a stale app binary. `scripts/smoke.sh` now builds first. Re-run on the current tree (all merges included): `SMOKE OK … (flags off)`; workspace tests all green.

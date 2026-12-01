@@ -4,6 +4,9 @@
 # Uses a throwaway project dir and config path, so a running Symbiote session is never touched.
 set -eu
 cd "$(dirname "$0")/.."
+# Build first unless BIN points elsewhere: `cargo test` never rebuilds symbiote-app, so a smoke
+# without this can silently exercise a stale binary (happened 2026-11-30).
+[ -z "${BIN:-}" ] && cargo build --workspace -q
 BIN=${BIN:-target/debug}
 tmp=$(cd "$(mktemp -d /tmp/sym-smoke.XXXXXX)" && pwd -P)
 trap 'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true; pkill -f "symbiote daemon --root $tmp" 2>/dev/null || true; rm -rf "$tmp"' EXIT
