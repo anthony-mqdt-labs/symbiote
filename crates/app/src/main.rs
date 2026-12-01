@@ -3,6 +3,7 @@
 
 mod aid;
 mod client;
+mod diagram;
 mod markdown;
 mod settings;
 mod terminal;
