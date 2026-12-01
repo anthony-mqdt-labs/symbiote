@@ -73,7 +73,7 @@ pub fn preset_rows(results: &[Result<Vec<String>, String>]) -> Vec<Row> {
             let status = match r {
                 Err(_) => "not running".to_string(),
                 Ok(m) if m.is_empty() => "reachable · no models loaded".to_string(),
-                Ok(m) => format!("reachable · {} model{} ({})", m.len(), if m.len() == 1 { "" } else { "s" }, m[0]),
+                Ok(m) => format!("reachable · {} model{} ({})", m.len(), if m.len() == 1 { "" } else { "s" }, symbiote_core::llm::cap_id(&m[0])),
             };
             Row { id, label, url, status, usable: r.as_ref().is_ok_and(|m| !m.is_empty()) }
         })
@@ -118,6 +118,8 @@ mod tests {
         let one = preset_rows(&[Ok(vec!["m".into()])]);
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].status, "reachable · 1 model (m)");
+        let long = preset_rows(&[Ok(vec!["é".repeat(500)])]);
+        assert_eq!(long[0].status, format!("reachable · 1 model ({})", "é".repeat(64)));
     }
 
     #[test]

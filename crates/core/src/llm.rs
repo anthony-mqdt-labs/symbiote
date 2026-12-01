@@ -159,7 +159,12 @@ fn get_models(url: &str, key: Option<&str>) -> Result<Value, LlmError> {
 /// a preset URL or one already in the operator's config. Logs nothing (the caller logs counts).
 pub fn probe(url: &str) -> Result<Vec<String>, String> {
     let body = get_models(url, None).map_err(|e| e.message)?;
-    Ok(body["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)).collect())
+    Ok(body["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(cap_id)).collect())
+}
+
+/// A model id is server-controlled text headed for logs and the UI: first 64 chars only.
+pub fn cap_id(id: &str) -> String {
+    id.chars().take(64).collect()
 }
 
 /// `GET /models`. Returns the model to use (configured, else the first served).
@@ -180,7 +185,7 @@ pub fn pick_model(configured: Option<&str>, models_body: &Value) -> Result<Strin
     let served: Vec<&str> = models_body["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).collect();
     match configured {
         Some(m) if served.is_empty() || served.contains(&m) => Ok(m.to_string()),
-        Some(m) => Err(format!("model {m:?} is not served by this endpoint (served: {})", served.iter().take(8).copied().collect::<Vec<_>>().join(", "))),
+        Some(m) => Err(format!("model {:?} is not served by this endpoint (served: {})", cap_id(m), served.iter().take(8).map(|s| cap_id(s)).collect::<Vec<_>>().join(", "))),
         None => served.first().map(|s| s.to_string()).ok_or_else(|| "no models served".into()),
     }
 }
