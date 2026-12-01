@@ -110,7 +110,7 @@ gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs
 | 1 Generative aids | core landed | aid cards (steps/drill/diagram), assistant `symbiote-aid` emission, flag-gated | — (restart e2e: `aids_vanish_on_daemon_restart`) |
 | 2 Architecture map | core landed | deterministic Go file graph, Map button (works in Tier 0), Tier 1 seams note | other languages (add only once Go proves useful), visual diagram (text today) |
 | 3 Education | core landed | `/drill` + Practice (Tier 1, local-only answers), stall offer once per slice | education diagrams beyond assistant diagram aids; Tier 0 practice (decision below) |
-| 4 Productize | core landed | settings card (live config, create template, open file, **guided Tier 1 setup**: detect Ollama/LM Studio/spark, one-click comment-preserving select, status with reason), node-link diagram view, Finder launch → `~/Symbiote`, user guide, bundle script + local release recipe | notarization (deferred by operator: local ad-hoc for now); first GitHub run of the release workflow (push pending a `workflow`-scoped token) |
+| 4 Productize | exit criteria met | settings card (live config, create template, open file, **guided Tier 1 setup**: detect Ollama/LM Studio/spark, one-click comment-preserving select, status with reason), node-link diagram view, Finder launch → `~/Symbiote`, user guide, bundle script + local release recipe | notarization (deferred by operator: local ad-hoc for now); release workflow green (run 46712875412; zip downloaded and run end-to-end) |
 
 Verification at fc7c36f: `cargo test --workspace` 111 passed / 0 failed; `verify-track all --git`
 18/18; clippy clean; launch smoke OK with flags off.
