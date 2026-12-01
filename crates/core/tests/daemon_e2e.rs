@@ -134,7 +134,9 @@ fn toolchain(track: &str) -> bool {
         "go" => &[("go", "version")],
         "ts" => &[("bun", "--version"), ("tsc", "--version")],
         "rust" => &[("cargo", "--version")],
-        _ => return true,
+        // Unknown names must not silently pass: a guard on the wrong track ran a TS test on a
+        // Bun-less runner (release run 46708311472).
+        other => panic!("toolchain(): unknown track {other:?}"),
     };
     for (bin, arg) in tools {
         let ok = Command::new(bin).arg(arg).env("PATH", symbiote_core::verify::augmented_path()).output().is_ok_and(|o| o.status.success());
@@ -152,7 +154,7 @@ fn tasks(v: &Value) -> bool {
 
 #[test]
 fn tier0_terminal_event_to_ui_objects() {
-    if !toolchain("haskell") {
+    if !toolchain("ts") {
         return;
     }
     let root = workspace("t0");
