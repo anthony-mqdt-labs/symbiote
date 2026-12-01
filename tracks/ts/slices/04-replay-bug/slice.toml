@@ -59,3 +59,18 @@ options = [
 ]
 answer_index = 1
 explanation = "const only stops reassigning the name; the object itself stays mutable and is shared across calls."
+
+[practice]
+question = '''Someone "fixes" replay with a spread. What does this log?
+const EMPTY = { balance: 0, overdrafts: [] as number[] };
+const s = { ...EMPTY };
+s.overdrafts.push(1);
+console.log(EMPTY.overdrafts.length);'''
+options = [
+    "0 — the spread made a copy",
+    "1 — the spread is shallow, so both objects share one overdrafts array",
+    "TypeError — EMPTY is const",
+    "Compile error — overdrafts is readonly",
+]
+answer_index = 1
+explanation = "Spread copies top-level properties only; nested arrays are still aliased. Build fresh state each call, e.g. { balance: 0, overdrafts: [] }."

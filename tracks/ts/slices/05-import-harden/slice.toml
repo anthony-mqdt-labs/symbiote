@@ -58,3 +58,15 @@ options = [
 ]
 answer_index = 1
 explanation = "Cheap checks go first; the size bound protects the parser itself."
+
+[practice]
+question = '''After this line, what are Object.hasOwn(o, "__proto__") and ({} as any).admin?
+const o = JSON.parse('{"__proto__": {"admin": true}}');'''
+options = [
+    "false and true — JSON.parse set Object.prototype.admin",
+    "true and undefined — o has an own __proto__ key; nothing is polluted until something merges o",
+    "true and true",
+    "JSON.parse throws on a __proto__ key",
+]
+answer_index = 1
+explanation = "JSON.parse defines __proto__ as an ordinary own property; the danger is a later naive merge that assigns through it, which is why rows with that key are rejected."

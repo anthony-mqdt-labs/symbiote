@@ -66,3 +66,17 @@ options = [
 ]
 answer_index = 1
 explanation = "A returned reference must outlive the function; a local clone doesn't. The signature itself forces zero-copy reads."
+
+[practice]
+question = '''What happens with this code?
+let v = idx.get("k").unwrap();   // v: &[u8]
+idx.insert("k".into(), vec![9]); // insert takes &mut self
+println!("{:?}", v);'''
+options = [
+    "It prints the old value",
+    "It prints [9]",
+    "Compile error — v still borrows idx when insert needs &mut idx",
+    "It compiles but v is a dangling pointer at runtime",
+]
+answer_index = 2
+explanation = "The returned &[u8] is tied to &self; while v is still used, the borrow checker forbids the mutable borrow insert needs (E0502)."

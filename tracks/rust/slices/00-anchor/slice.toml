@@ -56,3 +56,14 @@ options = [
 ]
 answer_index = 1
 explanation = "'é' is 2 bytes in UTF-8; str::len() returns 400, over the 256-byte limit."
+
+[practice]
+question = 'What does &"naïve"[..3] do?'
+options = [
+    'Returns "naï" — the first three characters',
+    'Returns "na" plus the first byte of ï',
+    "Panics — byte index 3 falls inside the two-byte 'ï'",
+    "Fails to compile — strings can't be sliced",
+]
+answer_index = 2
+explanation = "String slices are indexed by bytes and must land on char boundaries; 'ï' occupies bytes 2..4, so ..3 panics at runtime."

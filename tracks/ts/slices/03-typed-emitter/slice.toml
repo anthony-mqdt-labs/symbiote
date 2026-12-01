@@ -60,3 +60,14 @@ options = [
 ]
 answer_index = 1
 explanation = "Iterating a snapshot decouples this emit's delivery list from mutations made by the callbacks."
+
+[practice]
+question = 'M is { deposit: { cents: number } }. What happens with bus.emit("depost", { cents: 5 })?'
+options = [
+    "It compiles and nothing is delivered",
+    "It throws at runtime: unknown event",
+    'Compile error — "depost" is not assignable to keyof M',
+    "It compiles and is delivered to deposit listeners",
+]
+answer_index = 2
+explanation = "K extends keyof M restricts the name to the declared events, so a typo is caught before the code runs."

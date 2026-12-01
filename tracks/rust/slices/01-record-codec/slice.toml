@@ -65,3 +65,14 @@ options = [
 ]
 answer_index = 1
 explanation = "Declared lengths are untrusted. Comparing them against buf.len() before slicing turns this into Truncated."
+
+[practice]
+question = "let buf: &[u8] = &[1, 2, 3]; What does buf.get(1..5) return?"
+options = [
+    "Some(&[2, 3]) — the range is clamped to the end",
+    "None — the range runs past the end",
+    "It panics with range end index 5 out of range",
+    "Some(&[2, 3, 0, 0]) — padded with zeros",
+]
+answer_index = 1
+explanation = "get never clamps or panics: an out-of-bounds range is None. Only buf[1..5] panics."
