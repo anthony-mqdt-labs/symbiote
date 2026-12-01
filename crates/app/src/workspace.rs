@@ -385,7 +385,8 @@ impl WorkspaceView {
             cx.spawn(async move |this, cx| {
                 let results = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    this.presets = Some(crate::settings::preset_rows(&results));
+                    let configured: Vec<String> = this.config.llm.endpoints.iter().map(|e| e.id.clone()).collect();
+                    this.presets = Some(crate::settings::preset_rows_for(&results, &configured));
                     this.detecting = false;
                     cx.notify();
                 });

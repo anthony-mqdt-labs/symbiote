@@ -102,6 +102,17 @@ pub struct Row {
 }
 
 /// One row per `llm::PRESETS` entry, zipped with its `llm::probe` result (same order).
+/// Presets already in the config keep their status but lose "Use": it would overwrite that
+/// entry's url. Switching between configured LLMs happens in the LLMs list.
+pub fn preset_rows_for(results: &[Result<Vec<String>, String>], configured: &[String]) -> Vec<Row> {
+    let mut rows = preset_rows(results);
+    for r in rows.iter_mut().filter(|r| configured.iter().any(|c| c == r.id)) {
+        r.usable = false;
+        r.status.push_str(" · configured (switch in the list above)");
+    }
+    rows
+}
+
 pub fn preset_rows(results: &[Result<Vec<String>, String>]) -> Vec<Row> {
     PRESETS
         .iter()
@@ -141,6 +152,14 @@ pub fn llm_status(offline: bool, label: &str, reason: Option<&str>) -> String {
 mod tests {
     use super::{endpoint_rows, llm_status, preset_rows, summary, EndpointRow, LiveStatus};
     use symbiote_core::model::{Config, Endpoint};
+
+    #[test]
+    fn configured_preset_has_no_use_button() {
+        // Use on a configured id would overwrite its url: switch via the LLMs list instead.
+        let rows = super::preset_rows_for(&[Ok(vec!["m".into()]), Ok(vec!["m".into()])], &["spark".to_string()]);
+        assert!(!rows[0].usable && rows[0].status.contains("configured"), "{:?}", rows[0].status);
+        assert!(rows[1].usable, "unconfigured reachable preset keeps its Use button");
+    }
 
     #[test]
     fn preset_rows_reachable_and_not_running() {
