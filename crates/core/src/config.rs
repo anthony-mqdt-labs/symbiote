@@ -152,3 +152,53 @@ fn valid_env_name(k: &str) -> bool {
 pub fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
+
+/// Starter file written by the Settings card's "Create config file". Loads as
+/// `Config::default()`: every preset is commented out, so creating it changes nothing.
+pub const TEMPLATE: &str = r#"# Symbiote operator config.
+# The daemon re-reads this file within a few seconds of a save. A bad edit is
+# logged (config_rejected) and the previous good config stays live.
+version: 1
+
+# Experimental features. All off by default. Only you, the operator, turn them
+# on, here, by editing this file: no app button, agent or socket client can.
+flags:
+  generative_aids: false
+  architecture_map: false
+  education: false
+
+llm:
+  # Allowlist of OpenAI-compatible endpoints. To use a preset, change
+  # `endpoints: []` to `endpoints:`, uncomment the preset, and set `selected`
+  # to its id. `model:` may be omitted: the first model the server serves is used.
+  # If an endpoint needs an API key, put the key in an environment variable and
+  # name that variable with `key_env: MY_API_KEY`. Never put the key in this file.
+  endpoints: []
+  #  - id: spark
+  #    url: http://127.0.0.1:8095/v1
+  #  - id: ollama
+  #    url: http://127.0.0.1:11434/v1
+  #  - id: lmstudio
+  #    url: http://127.0.0.1:1234/v1
+  # selected: ollama
+
+# Terminal font (falls back to the built-in font if not installed).
+# ui:
+#   font: JetBrains Mono
+
+# debug | info | warn | error
+log_level: debug
+"#;
+
+/// Writes `TEMPLATE` to `path` (creating parent dirs), mode 0600. Never overwrites: an
+/// existing file is the operator's, comments and all, so this fails with `AlreadyExists`.
+pub fn write_template(path: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+    f.write_all(TEMPLATE.as_bytes())?;
+    f.sync_all()
+}

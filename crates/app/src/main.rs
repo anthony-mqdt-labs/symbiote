@@ -4,6 +4,7 @@
 mod aid;
 mod client;
 mod markdown;
+mod settings;
 mod terminal;
 mod workspace;
 

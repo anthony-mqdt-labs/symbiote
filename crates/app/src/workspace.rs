@@ -47,6 +47,12 @@ pub struct WorkspaceView {
     aids: Aids,
     /// From the last `ConfigChanged`; gates the Task-card trigger buttons.
     flags: Flags,
+    /// Last `ConfigChanged` in full, for the Settings card.
+    config: Config,
+    /// Settings card visibility (gear button). Hidden by default.
+    settings_open: bool,
+    /// Last "Create config file" failure, shown on the card.
+    settings_error: Option<String>,
 }
 
 /// Fisher–Yates with a time-seeded xorshift. Not security-relevant; just unbiased placement.
@@ -135,6 +141,9 @@ impl WorkspaceView {
             conn_error: None,
             aids: Aids::default(),
             flags: Flags::default(),
+            config: Config::default(),
+            settings_open: crate::settings::open_by_default(),
+            settings_error: None,
         }
     }
 
@@ -178,7 +187,8 @@ impl WorkspaceView {
                 self.aids.apply_config(&config);
                 let font = config.ui.font.clone();
                 let _ = self.terminal.update(cx, |t, cx| t.set_config_font(font.as_deref(), cx));
-                self.flags = config.flags;
+                self.flags = config.flags.clone();
+                self.config = config;
             }
             UiMsg::PushAid { aid } => self.aids.push(aid),
             UiMsg::ControlResult { .. } => {}
@@ -225,15 +235,48 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn header(&self) -> Div {
+    fn header(&self, cx: &mut Context<Self>) -> Div {
         let color = if self.offline { AMBER } else { GREEN };
+        let gear = button("settings-toggle", "⚙", if self.settings_open { ACCENT } else { DIM }).on_click(cx.listener(|this, _, _, cx| {
+            this.settings_open = !this.settings_open;
+            cx.notify();
+        }));
         div()
             .flex()
             .items_center()
             .justify_between()
             .child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote"))
             // The disabled input bar already reads "[offline: drill mode]"; don't say it twice.
-            .child(pill(if self.offline { "Tier 0".to_string() } else { self.mode_label.clone() }, color))
+            .child(div().flex().items_center().gap_2().child(pill(if self.offline { "Tier 0".to_string() } else { self.mode_label.clone() }, color)).child(gear))
+    }
+
+    /// Read-only view of the live config; the file is the only way to change it.
+    fn settings_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.settings_open {
+            return None;
+        }
+        let path = symbiote_core::config::path();
+        let exists = path.exists();
+        let mut c = card("Settings").child(row(div().text_color(rgb(DIM)).child("config file"), div().font_family(MONO).text_xs().child(path.display().to_string())));
+        for (label, value) in crate::settings::summary(&self.config, |name| std::env::var_os(name).is_some()) {
+            c = c.child(row(div().text_color(rgb(DIM)).child(label), value));
+        }
+        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Flags are read-only here: edit the file to change. Saves apply within a few seconds."));
+        let action = if exists {
+            button("config-open", "Open config file", ACCENT).on_click(cx.listener(|_, _, _, _| crate::settings::open_in_editor(&symbiote_core::config::path())))
+        } else {
+            button("config-create", "Create config file", ACCENT).on_click(cx.listener(|this, _, _, cx| {
+                let path = symbiote_core::config::path();
+                this.settings_error = symbiote_core::config::write_template(&path).err().map(|e| format!("Could not create {}: {e}", path.display()));
+                symbiote_core::util::log(if this.settings_error.is_some() { "warn" } else { "info" }, "config_template_written", serde_json::json!({"ok": this.settings_error.is_none()}));
+                cx.notify();
+            }))
+        };
+        c = c.child(div().flex().child(action));
+        if let Some(e) = &self.settings_error {
+            c = c.child(div().text_xs().text_color(rgb(RED)).child(e.clone()));
+        }
+        Some(c)
     }
 
     fn focus_region(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -539,14 +582,16 @@ impl Render for WorkspaceView {
         let quiz = self.quiz_card(cx);
         let glossary = self.glossary_card();
         let aids = self.aid_cards(cx);
-        let mut root = div().id("workspace").flex().flex_col().size_full().gap_3().p_3().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_sm().overflow_y_scroll().child(self.header()).child(focus);
+        let settings = self.settings_card(cx);
+        let mut root = div().id("workspace").flex().flex_col().size_full().gap_3().p_3().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_sm().overflow_y_scroll().child(self.header(cx)).child(focus);
         if !self.connected {
             let message = self.conn_error.clone().unwrap_or_else(|| "Starting the symbiote daemon…".into());
             root = root.child(div().text_color(rgb(AMBER)).child(message));
         }
         // Spec order for the Phase 1 dock: Task List, Glossary & Speech, Quiz/Drill.
         // Pinned aids sit below the Phase 1 objects; empty while `generative_aids` is off.
-        root.children(picker).children(tasks).child(glossary).children(quiz).children(aids)
+        // Settings sits above the Phase 1 dock, only while the gear is toggled on.
+        root.children(settings).children(picker).children(tasks).child(glossary).children(quiz).children(aids)
     }
 }
 
