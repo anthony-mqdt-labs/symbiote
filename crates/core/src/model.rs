@@ -367,7 +367,14 @@ pub struct GraphEdge {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)] // short-lived wire values; boxing buys nothing
 pub enum UiMsg {
-    Mode { llm_mode: String, offline: bool, label: String },
+    /// `reason`: why the last health check failed (e.g. model not served), for the setup flow.
+    Mode {
+        llm_mode: String,
+        offline: bool,
+        label: String,
+        #[serde(default)]
+        reason: Option<String>,
+    },
     SetFocus { text: String, busy: bool },
     SetTasks(TasksView),
     UpsertGlossary(GlossaryView),

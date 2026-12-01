@@ -187,6 +187,8 @@ pub struct Daemon {
     config_mtime: Option<SystemTime>,
     /// Slice id the practice offer was shown for; at most one offer per slice.
     practice_offered: Option<String>,
+    /// Last health failure reason, cleared on success; shown by the Settings setup flow.
+    health_reason: Option<String>,
 }
 
 // ── process entry ──────────────────────────────────────────────────────────
@@ -385,6 +387,7 @@ impl Daemon {
             config_path: config::path(),
             config_mtime: None,
             practice_offered: None,
+            health_reason: None,
         }
     }
 
@@ -758,7 +761,8 @@ impl Daemon {
     fn push_mode(&mut self) {
         let offline = !self.tier1();
         let label = if offline { OFFLINE_LABEL.to_string() } else { format!("tier1 · {}", self.model.clone().unwrap_or_default()) };
-        self.send_ui(&UiMsg::Mode { llm_mode: self.st.llm_mode.clone(), offline, label });
+        let reason = self.health_reason.clone();
+        self.send_ui(&UiMsg::Mode { llm_mode: self.st.llm_mode.clone(), offline, label, reason });
     }
 
     fn push_tasks(&mut self) {
@@ -880,6 +884,7 @@ impl Daemon {
         self.last_health = Instant::now();
         match r {
             Ok(model) => {
+                self.health_reason = None;
                 let was = self.st.llm_mode.clone();
                 self.st.llm_mode = "tier1_spark".into();
                 self.model = Some(model);
@@ -893,8 +898,12 @@ impl Daemon {
                 }
             }
             Err(e) => {
+                let changed = self.health_reason.as_deref() != Some(e.message.as_str());
+                self.health_reason = Some(e.message.clone());
                 if phase == "boot" || self.tier1() {
                     self.go_offline(&e.message);
+                } else if changed {
+                    self.push_mode();
                 }
             }
         }

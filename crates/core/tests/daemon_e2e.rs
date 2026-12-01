@@ -599,3 +599,13 @@ fn aids_vanish_on_daemon_restart() {
         assert!(!std::fs::read_to_string(e.path()).unwrap_or_default().contains("keep-me"), "aid persisted in {:?}", e.path());
     }
 }
+
+#[test]
+fn offline_mode_carries_the_health_reason() {
+    let root = workspace("reason");
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    let m = ui.until(5, "mode", |v| v["type"] == "mode");
+    assert_eq!(m["offline"], true);
+    assert!(m["reason"].as_str().is_some_and(|r| !r.is_empty()), "Tier 0 must say why: {m}");
+}

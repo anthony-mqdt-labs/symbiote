@@ -102,3 +102,4 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - V (Agent V) static node-link diagram view — RED 1/7, GREEN diagram 8; screenshot reviewed (map + 6-node producer/consumer, calls blue / imports amber, no overlaps).
 - Tier 1: any OpenAI-compatible endpoint + presets (operator) — presets in the TOML template; guided setup is the next task.
 - Distribution: local ad-hoc signing for now (operator).
+- T-reason: `UiMsg::Mode.reason` (contract) — `offline_mode_carries_the_health_reason` RED: `Tier 0 must say why: {… "label":"[offline: drill mode]" …}` (no reason field); GREEN.
