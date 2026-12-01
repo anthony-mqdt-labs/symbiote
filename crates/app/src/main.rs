@@ -1,6 +1,7 @@
 //! Symbiote desktop app: terminal pane (60%) + Collaborative Workspace pane (40%).
 //! Usage: symbiote-app [PROJECT_DIR]   (default: $SYMBIOTE_ROOT, then cwd)
 
+mod aid;
 mod client;
 mod markdown;
 mod terminal;
