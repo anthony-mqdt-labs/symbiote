@@ -14,11 +14,10 @@ hint = "Print pos next to each key while scanning. Is it the record's start or t
 lesson = """
 Read & Defend: an index is only as good as the invariant it promises.
   offsets[k] == byte where k's newest record STARTS
-A cursor loop has two moments: before and after you advance.
+A cursor loop decodes at pos, then advances by what it consumed:
   let (rec, used) = decode(&log[pos..])?;
-  // pos is the start here
   pos += used;
-  // pos is the start of the NEXT record here
+For every line that reads pos, ask: which record does pos name right now?
 """
 trigger_words = [
     "offset index",
@@ -26,7 +25,7 @@ trigger_words = [
     "off-by-one-record",
     "hash index",
 ]
-story_template = "Reads through the offset index were returning the wrong key's value, or nothing, for the last record. I traced it to the scan advancing the cursor before recording the offset, so every entry pointed one record late; I moved the insert above the advance and added a test that every offset decodes to its own key."
+story_template = "Reads through the offset index were returning nothing for keys that exist. I traced it to the scan advancing the cursor before recording the offset, so every entry pointed one record late; I moved the insert above the advance and added a test that every offset decodes to its own key."
 concepts = [
     "loop-invariants",
     "offset-index",
@@ -69,17 +68,17 @@ answer_index = 1
 explanation = "pos is advanced before the insert, so each key gets the start of the next record; the last record's next start is the end of the log."
 
 [practice]
-question = '''A log holds two records, each 10 bytes. What does this loop record for the second key?
+question = '''A log holds three length-prefixed frames of 3, 5 and 2 bytes. What is pos at the top of the third iteration?
 let mut pos = 0;
-for rec in records {
-    offsets.insert(rec.key, pos);
-    pos += 10;
+while pos < log.len() {
+    let used = frame_len(&log[pos..]);
+    pos += used;
 }'''
 options = [
-    "0",
-    "10 — the insert reads pos before the advance",
-    "20",
-    "It depends on HashMap ordering",
+    "2",
+    "5",
+    "8 — the first two frames have been consumed",
+    "10",
 ]
-answer_index = 1
-explanation = "Insert-then-advance records each record's start: 0 for the first, 10 for the second. The bug swapped that order."
+answer_index = 2
+explanation = "At the top of each iteration pos has advanced past every frame consumed so far: 0, then 3, then 3 + 5 = 8. 10 is log.len(), where the loop exits."

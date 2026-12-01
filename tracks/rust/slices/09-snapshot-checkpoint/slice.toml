@@ -10,7 +10,7 @@ static_checks = [
     "cargo clippy --quiet --all-targets -- -D warnings",
     "cargo fmt --check",
 ]
-hint = "live() already computes exactly what a reader sees: snapshot, then log, through compact. The new snapshot is that, encoded."
+hint = "After a checkpoint a reader must see exactly what it saw before: which existing method already computes that view?"
 lesson = """
 A snapshot is a fold, not a copy of the log tail:
   snapshot' = compact(snapshot ++ log)    // then log = []
