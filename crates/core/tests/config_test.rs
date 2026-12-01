@@ -145,3 +145,52 @@ fn rejects_never_panic() {
         assert!(matches!(r, Ok(Err(_))), "{junk:?} should be a clean Err");
     }
 }
+
+// ── TEMPLATE + write_template (settings surface) ───────────────────────────
+
+#[test]
+fn template_loads_as_defaults() {
+    // Every preset is commented out, so a fresh file changes nothing.
+    assert_eq!(load_str(config::TEMPLATE).unwrap(), Config::default());
+}
+
+#[test]
+fn template_mentions_presets_and_key_env() {
+    for needle in ["http://127.0.0.1:8095/v1", "http://127.0.0.1:11434/v1", "http://127.0.0.1:1234/v1", "key_env", "model:"] {
+        assert!(config::TEMPLATE.contains(needle), "template should mention {needle}");
+    }
+}
+
+#[test]
+fn template_with_ollama_uncommented_is_valid() {
+    let text = config::TEMPLATE
+        .replace("  endpoints: []", "  endpoints:")
+        .replace("  #  - id: ollama\n  #    url: http://127.0.0.1:11434/v1\n", "    - id: ollama\n      url: http://127.0.0.1:11434/v1\n")
+        .replace("  # selected: ollama", "  selected: ollama");
+    let c = load_str(&text).unwrap();
+    assert_eq!(c.llm.endpoints.len(), 1);
+    assert_eq!(c.llm.endpoints[0].url, "http://127.0.0.1:11434/v1");
+    assert_eq!(c.llm.selected.as_deref(), Some("ollama"));
+    assert!(!c.flags.generative_aids && !c.flags.architecture_map && !c.flags.education);
+}
+
+#[test]
+fn write_template_creates_0600_with_parents() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp_file(None).parent().unwrap().to_path_buf();
+    let p = dir.join("nested").join("config.yaml");
+    config::write_template(&p).unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), config::TEMPLATE);
+    assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn write_template_never_overwrites() {
+    let p = tmp_file(Some("# mine\nflags:\n  education: true\n"));
+    let before = std::fs::read(&p).unwrap();
+    let err = config::write_template(&p).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&p).unwrap(), before);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
