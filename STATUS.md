@@ -72,13 +72,13 @@ premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-
   same API on `:1234`. A wrong `model:` name used to fake Tier 1 and 404 every request; health now
   checks the model is served and logs why. Recommendation: first-class "any OpenAI-compatible
   endpoint" with Ollama / LM Studio / spark presets.
-- **Config file format and location (provisional, operator to confirm)**: *Research 2026-11-30:*
-  `serde_yaml` is archived/deprecated and its parser `unsafe-libyaml` carries RUSTSEC-2024-0449
-  (unmaintained). Recommendation: approve the actively maintained `toml` crate (1.x, toml-rs) for
-  the config file (one-function swap), or use JSON (zero new deps, no comments); separately plan
-  moving tracks off YAML. Currently YAML at
-  `~/.config/symbiote/config.yaml` (`$XDG_CONFIG_HOME`, `$SYMBIOTE_CONFIG` override) — zero new
-  deps, allows comments. Reversible: only `config::path()`/`config::load()` know the format. See
+- **Config file format and location — Resolved 2026-11-30: TOML (operator)**: `serde_yaml` is
+  archived/deprecated and its parser `unsafe-libyaml` carries RUSTSEC-2024-0449 (unmaintained).
+  The config file is now TOML at `~/.config/symbiote/config.toml` (`$XDG_CONFIG_HOME`,
+  `$SYMBIOTE_CONFIG` override), parsed with the maintained `toml` crate (`=1.2.3`, no default
+  features; new crates toml, toml_parser, toml_datetime, serde_spanned, winnow, none with a build
+  script). A legacy `config.yaml` is not read; `config::legacy_yaml_hint` detects it (daemon
+  warning not wired yet). Tracks stay on YAML for now (separate task). See
   [ARCHITECTURE-NEXT.md](ARCHITECTURE-NEXT.md#build-out-orchestrator-2026-11-30).
 - **Content depth (open)**: deepen existing tracks (Ring 4 slices, more rings) vs. add
   tracks/languages.
@@ -106,7 +106,7 @@ gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs
 
 | Chunk | State | Landed | Not yet |
 | :--- | :--- | :--- | :--- |
-| 0 Foundation | exit criteria met | YAML config + hot reload (bad edit keeps previous), typed control + `symbiote control`, runtime endpoint/timeout/font, release CI (deliberate-only) + `scripts/bundle-macos.sh`, `scripts/smoke.sh` | CI has never run (no remote) |
+| 0 Foundation | exit criteria met | TOML config + hot reload (bad edit keeps previous), typed control + `symbiote control`, runtime endpoint/timeout/font, release CI (deliberate-only) + `scripts/bundle-macos.sh`, `scripts/smoke.sh` | CI has never run (no remote) |
 | 1 Generative aids | core landed | aid cards (steps/drill/diagram), assistant `symbiote-aid` emission, flag-gated | — (restart e2e: `aids_vanish_on_daemon_restart`) |
 | 2 Architecture map | core landed | deterministic Go file graph, Map button (works in Tier 0), Tier 1 seams note | other languages (add only once Go proves useful), visual diagram (text today) |
 | 3 Education | core landed | `/drill` + Practice (Tier 1, local-only answers), stall offer once per slice | education diagrams beyond assistant diagram aids; Tier 0 practice (decision below) |

@@ -38,33 +38,39 @@ compilation, and role-shifting. It activates once an endpoint is configured and 
 
 ## Connect an LLM
 
-Any OpenAI-compatible endpoint works. Edit `~/.config/symbiote/config.yaml` (create it if absent),
+Any OpenAI-compatible endpoint works. Edit `~/.config/symbiote/config.toml` (create it if absent),
 or use the Settings card's **Create config file** button (coming in this release):
 
-```yaml
-version: 1
-llm:
-  endpoints:
-    - { id: ollama, url: "http://127.0.0.1:11434/v1" }
-    - { id: lmstudio, url: "http://127.0.0.1:1234/v1" }
-    - { id: spark, url: "http://127.0.0.1:8095/v1" }
-  selected: ollama
+```toml
+version = 1
+
+[llm]
+selected = "ollama"
+endpoints = [
+  { id = "ollama", url = "http://127.0.0.1:11434/v1" },
+  { id = "lmstudio", url = "http://127.0.0.1:1234/v1" },
+  { id = "spark", url = "http://127.0.0.1:8095/v1" },
+]
 ```
+
+The file is TOML. A `config.yaml` from an earlier build is no longer read; copy its settings
+into `config.toml`.
 
 - Ollama: run `ollama serve` and `ollama pull <model>`; no key needed.
 - LM Studio: start its local server (port 1234).
 - spark: local provider at port 8095.
 
-`model:` may be omitted to use the first served model. If you set it, it must match an id from
+`model` may be omitted to use the first served model. If you set it, it must match an id from
 `curl <url>/models` exactly; otherwise Symbiote stays in Tier 0 and logs why.
 
 For hosted providers, put the key in an environment variable and name it with `key_env`:
 
-```yaml
-llm:
-  endpoints:
-    - { id: hosted, url: "https://provider.example/v1", key_env: MY_PROVIDER_KEY }
-  selected: hosted
+```toml
+[llm]
+selected = "hosted"
+endpoints = [
+  { id = "hosted", url = "https://provider.example/v1", key_env = "MY_PROVIDER_KEY" },
+]
 ```
 
 Never put keys in the file or in the URL — URLs with `?query` are rejected. Saves are picked up
@@ -74,8 +80,11 @@ within ~5 seconds; a bad edit is rejected and the previous config stays live.
 
 In the same file, these flags are all **off by default** and experimental:
 
-```yaml
-flags: { generative_aids: false, architecture_map: false, education: false }
+```toml
+[flags]
+generative_aids = false
+architecture_map = false
+education = false
 ```
 
 Turn one on by editing this file; only the operator should do so.

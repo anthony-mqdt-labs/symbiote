@@ -85,23 +85,39 @@ Environment: `SYMBIOTE_LLM_URL` (default `http://127.0.0.1:8095/v1`, spark), `SY
 
 ## Configuration
 
-The daemon reads YAML from `$SYMBIOTE_CONFIG`, else `$XDG_CONFIG_HOME/symbiote/config.yaml`, else
-`~/.config/symbiote/config.yaml`. A missing file means built-in defaults. The daemon re-reads the
+The daemon reads TOML from `$SYMBIOTE_CONFIG`, else `$XDG_CONFIG_HOME/symbiote/config.toml`, else
+`~/.config/symbiote/config.toml`. A missing file means built-in defaults. The daemon re-reads the
 file within ~5s of a save; an invalid edit is rejected (`config_rejected` in the log) and the
-previous config stays live.
+previous config stays live. A `config.yaml` from an earlier build is no longer read: port it to
+`config.toml`.
 
-Operator-edited example (the default `log_level` is `debug`):
+Operator-edited example (the default `log_level` is `debug`; top-level keys go before the first
+`[table]`):
 
-```yaml
-version: 1
-flags: { generative_aids: false, architecture_map: false, education: false }
-llm:
-  endpoints:
-    - { id: spark, url: "http://127.0.0.1:8102/v1" }
-    - { id: openrouter, url: "https://openrouter.ai/api/v1", model: "…", key_env: OPENROUTER_API_KEY }
-  selected: spark
-ui: { font: "JetBrains Mono" }
-log_level: debug
+```toml
+version = 1
+log_level = "debug"
+
+[flags]
+generative_aids = false
+architecture_map = false
+education = false
+
+[llm]
+selected = "spark"
+
+[[llm.endpoints]]
+id = "spark"
+url = "http://127.0.0.1:8102/v1"
+
+[[llm.endpoints]]
+id = "openrouter"
+url = "https://openrouter.ai/api/v1"
+model = "…"
+key_env = "OPENROUTER_API_KEY"
+
+[ui]
+font = "JetBrains Mono"
 ```
 
 Secrets never go in the file: `key_env` names an environment variable holding the key, and logs
