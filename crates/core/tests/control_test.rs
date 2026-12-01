@@ -28,11 +28,12 @@ fn allowlisted_set_applies() {
     let mut live = Live::new(with_endpoints(&["a"]));
     let c = set(&mut live, Agent, "ui.font", json!("Iosevka")).unwrap();
     assert_eq!(c.ui.font.as_deref(), Some("Iosevka"));
-    set(&mut live, Agent, "log_level", json!("debug")).unwrap();
+    // log_level is file-only: an agent must not be able to silence the audit log (audit M1).
+    assert!(set(&mut live, Agent, "log_level", json!("error")).is_err());
     set(&mut live, Assistant, "llm.selected", json!("a")).unwrap();
     set(&mut live, Agent, "llm.compile_timeout_s", json!(60)).unwrap();
     assert_eq!(live.effective.ui.font.as_deref(), Some("Iosevka"));
-    assert_eq!(live.effective.log_level, "debug");
+    assert_eq!(live.effective.log_level, "debug", "default unchanged");
     assert_eq!(live.effective.llm.selected.as_deref(), Some("a"));
     assert_eq!(live.effective.llm.compile_timeout_s, Some(60));
     // The file base is untouched: overlay only, no persistence.

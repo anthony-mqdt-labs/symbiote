@@ -380,7 +380,7 @@ pub enum UiMsg {
     ConfigChanged { config: Config },
     /// Reply to one `ClientMsg::Control`, sent to the requester only.
     ControlResult { req_id: String, ok: bool, error: Option<String>, config: Option<Config> },
-    /// Pin an ephemeral aid. Only sent while `flags.generative_aids` is on.
+    /// Pin an ephemeral aid. The daemon gates each source on its flag: assistant/injected → generative_aids, map → architecture_map, practice → education.
     PushAid { aid: Aid },
 }
 

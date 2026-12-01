@@ -26,7 +26,8 @@ jobs:
         # GPUI compiles Metal shaders.
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+        # Version pinned for reproducible release builds (matches the local toolchain).
+        run: rustup toolchain install 1.98.1 --profile minimal && rustup default 1.98.1
       - name: Build
         run: cargo build --workspace --release --locked
       - name: Test

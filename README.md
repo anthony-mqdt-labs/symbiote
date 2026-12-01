@@ -117,7 +117,7 @@ are default off, experimental, and only the operator turns them on by editing th
 | `symbiote control reload` | Re-read the config file |
 
 Runtime-writable keys: `llm.selected` (must be an id already in `llm.endpoints`),
-`llm.compile_timeout_s`, `ui.font`, `log_level`. Flags and endpoints are **not** settable over
+`llm.compile_timeout_s`, `ui.font`. Flags, endpoints and `log_level` are **not** settable over
 control — agents can never add a destination or flip a flag. Changes are in-memory until restart
 or reload. Legacy env vars (`SYMBIOTE_LLM_*`) still work when `llm.selected` is unset.
 

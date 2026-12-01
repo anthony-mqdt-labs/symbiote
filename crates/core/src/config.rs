@@ -36,14 +36,29 @@ pub fn load(path: &Path) -> Result<Config, String> {
     }
     let text = String::from_utf8(buf).map_err(|_| at(&"not valid UTF-8"))?;
     // An empty or comment-only file is a null document, which a struct can't deserialize from.
-    let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| at(&e))?;
+    let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| at(&yaml_reason(&e)))?;
     if doc.is_null() {
         return Ok(Config::default());
     }
     // Re-parse from text (not from `doc`) so errors keep their line/column.
-    let c: Config = serde_yaml::from_str(&text).map_err(|e| at(&e))?;
+    let c: Config = serde_yaml::from_str(&text).map_err(|e| at(&yaml_reason(&e)))?;
     validate(&c)?;
     Ok(c)
+}
+
+/// serde_yaml quotes the offending value in type errors ("invalid type: string \"sk-…\""), and
+/// any socket client can read load errors via `Reload`. Keep field + position, drop the value.
+/// Unknown-field errors name keys only, so they pass through (they are the useful typo hint).
+fn yaml_reason(e: &serde_yaml::Error) -> String {
+    let msg = e.to_string();
+    if msg.contains("unknown field") {
+        return msg;
+    }
+    let field = msg.split_once(": ").map(|(f, _)| f).filter(|f| !f.contains(' ')).unwrap_or("config");
+    match e.location() {
+        Some(l) => format!("{field}: invalid value at line {} column {}", l.line(), l.column()),
+        None => format!("{field}: invalid YAML"),
+    }
 }
 
 /// Schema/value checks shared by file load and control overlay.
@@ -107,7 +122,11 @@ fn check_url(url: &str) -> Result<(), &'static str> {
     } else {
         return Err("must start with http:// or https://");
     };
-    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    // Credentials hide in query strings too (`?api_key=`); a URL is broadcast and logged.
+    if rest.contains(['?', '#']) {
+        return Err("must not contain a query string or fragment (put the key in an env var named by key_env)");
+    }
+    let authority = rest.split(['/', '\\']).next().unwrap_or("");
     if authority.contains('@') {
         return Err("must not contain user:pass@ (put the key in an env var named by key_env)");
     }

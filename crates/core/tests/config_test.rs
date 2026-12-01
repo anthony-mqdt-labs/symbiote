@@ -78,6 +78,23 @@ fn bad_log_level_rejected() {
 }
 
 #[test]
+fn url_with_query_or_fragment_rejected() {
+    // A key in ?api_key= would otherwise reach logs, ConfigChanged and ControlResult (audit M4).
+    rejects("llm:\n  endpoints:\n    - id: a\n      url: https://example.com/v1?api_key=sk-secret\n", "url");
+    rejects("llm:\n  endpoints:\n    - id: a\n      url: https://example.com/v1#sk-secret\n", "url");
+}
+
+#[test]
+fn type_errors_do_not_quote_the_value() {
+    for (yaml, secret) in [("ui:\n  font: [sk-secret-value]\n", "sk-secret-value"), ("version: sk-secret-value\n", "sk-secret-value"), ("llm:\n  compile_timeout_s: sk-987654321\n", "sk-987654321")] {
+        match load_str(yaml) {
+            Ok(c) => panic!("expected reject, got {c:?}"),
+            Err(e) => assert!(!e.contains(secret), "error quoted the value: {e}"),
+        }
+    }
+}
+
+#[test]
 fn url_with_userinfo_rejected() {
     rejects("llm:\n  endpoints:\n    - id: a\n      url: https://user:pass@example.com/v1\n", "url");
 }

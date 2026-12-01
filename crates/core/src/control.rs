@@ -7,7 +7,8 @@ use serde_json::Value;
 
 /// Release-tier writable keys. Anything else — notably `llm.endpoints` (no new destinations)
 /// and `version` — is denied for every source.
-const WRITABLE: &[&str] = &["flags.generative_aids", "flags.architecture_map", "flags.education", "llm.selected", "llm.compile_timeout_s", "ui.font", "log_level"];
+const WRITABLE: &[&str] = &["flags.generative_aids", "flags.architecture_map", "flags.education", "llm.selected", "llm.compile_timeout_s", "ui.font"];
+// `log_level` is file-only: a socket client must not be able to silence the audit log.
 
 /// File config plus the runtime overlay; `effective` is what the daemon and UI use.
 pub struct Live {

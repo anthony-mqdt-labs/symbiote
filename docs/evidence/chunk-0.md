@@ -17,7 +17,7 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
   ControlOp, Aid, AidBody, Graph; `ClientMsg::Control`; `UiMsg::{ConfigChanged, ControlResult,
   PushAid}`), `core/src/daemon.rs` (load at boot, tick-poll reload, `on_control`, `send_to`,
   flag-gated `push_aid`), stubs `core/src/config.rs` + `core/src/control.rs` (fixed signatures),
-  `app/src/workspace.rs` (no-op arms only), `core/tests/daemon_e2e.rs`, `scripts/smoke.sh`.
+  `app/src/workspace.rs` (no-op arms at the time; superseded by C/G), `core/tests/daemon_e2e.rs`, `scripts/smoke.sh`.
 - Security shape: `Config` holds no secret values by construction (`Endpoint.key_env` names an env
   var), so broadcasting/dumping it cannot leak a key. Control replies go to the requester only.
 - e2e tests now pin `SYMBIOTE_CONFIG` inside the temp root (never read the operator's real file).
@@ -60,3 +60,21 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - `selecting_an_allowlisted_endpoint_switches_tier_live` RED (apply disabled): `timed out waiting for tier1 after selecting the endpoint`. GREEN.
 - Stall → one practice offer per slice while `education` is on (aid `practice-offer`, Steps).
 - Default `log_level` is `debug` (not `info`) so the vibes runtime-logging rule's IPC events keep flowing.
+
+## Backfill (audit M3) — entries recorded from the agents' hand-back reports
+- C (Agent C) aid cards — merged d6a7589 (branch 9a1a59f). RED 1: `2 passed; 7 failed` (e.g. `flag_off_ignores_push` aid.rs:82, `caps_at_three_dropping_oldest` :111). RED 2 (any-flag refinement): `8 passed; 2 failed` (`any_single_aid_flag_enables`, `turning_the_last_flag_off_clears`). GREEN aid tests 10 passed; app 22 passed. Build ok; smoke OK flags off. Render verified by the orchestrator in a flag-on window (steps + practice drill cards, pane scrolls).
+- D (Agent D) Go graph — merged 92c7f48 (branch 1466e7c). RED `1 passed; 6 failed` (e.g. `go_module_calls_and_imports_edges left: []`). GREEN `graph_test 8 passed`. Build ok; smoke OK flags off.
+- F merge commit: f79e048. c94edb6 = design build-out doc commit (N/A: docs).
+- Orchestrator merge gate after each merge (A, B, B-fix, C+D, G, F+H, T-map, T-wire2): `cargo test --workspace` green, `cargo build --workspace` ok, `scripts/smoke.sh` → `SMOKE OK … (flags off)`. These ran but per-merge output lines were not pasted at the time; from here on each entry carries them.
+
+## Chunk boundary: verify-track + audit
+- `symbiote verify-track all --git`: 18/18 slices red→green verified, `EXIT=0`.
+- Audit (docs/agents/AUDIT.md, chunks 0–3 in one report): 1 high, 4 medium, 6 low. All fixed in T-audit below except operator decisions.
+
+## T-audit — fixes (orchestrator; trivial doc/CI items by opencode)
+- H1 Tier 0 Practice revealed the graded slice drill. Now an explanatory Steps aid; stall offer Tier 1 only. RED: `Tier 0 practice must not be a drill: {… "errors.Is(err, ErrMissingID)" …}`. GREEN.
+- M1 `log_level` agent-writable could silence the audit log → file-only. RED: `assertion failed: set(&mut live, Agent, "log_level", json!("error")).is_err()`. GREEN.
+- M2 flags-off assistant-aid test strengthened (no `push_aid` drain + state.json check). Passed on first run (code was correct; test was weak) — characterization.
+- M4 endpoint URL with `?api_key=`/`#` → rejected. RED: `url_with_query_or_fragment_rejected … FAILED`. GREEN.
+- L1 failed-drill fallback now honours the live `education` flag. L2 map capped at check_aid limits (200 nodes/400 edges, title notes truncation). L3 `aid_pushed` logs kind/len only. L4 YAML type errors no longer quote values — RED: `error quoted the value: … invalid type: string "sk-secret-value"`. GREEN.
+- L5 stale comments fixed; L6 release workflow pins rustc 1.98.1 (opencode, reviewed).

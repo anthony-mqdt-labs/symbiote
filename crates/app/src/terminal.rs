@@ -204,9 +204,8 @@ impl TerminalView {
         }
     }
 
-    /// Used by the Task List's "Run in terminal": types the probe like the learner would.
-    /// Live font switch from `ConfigChanged`. Cell metrics are recomputed every frame, so a
-    /// notify is enough: the next paint re-measures and resizes the PTY grid.
+    /// Applies the operator config font live (config > SYMBIOTE_FONT > default).
+    /// Cell metrics are re-measured every frame, so a notify is enough to resize the PTY grid.
     pub fn set_config_font(&mut self, config: Option<&str>, cx: &mut Context<Self>) {
         let family = select_font(config, &cx.text_system().all_font_names());
         if family != self.font_family {
@@ -216,6 +215,7 @@ impl TerminalView {
         }
     }
 
+    /// Used by the Task List's "Run in terminal": types the probe like the learner would.
     pub fn type_command(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.term.lock().scroll_display(Scroll::Bottom);
         self.write(format!("{cmd}\r").into_bytes());

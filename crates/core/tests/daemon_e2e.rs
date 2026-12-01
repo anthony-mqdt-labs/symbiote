@@ -470,9 +470,12 @@ fn map_and_practice_are_flag_gated_ephemeral_aids() {
     let nodes: Vec<&str> = map["aid"]["payload"]["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
     assert!(nodes.contains(&"queue/validate.go"), "graph built from the learner's files: {nodes:?}");
 
+    // Tier 0 has no practice source that isn't graded elsewhere: it must never show the slice's
+    // evidence-bearing drill (audit H1). It explains instead of half-working.
     ui.send(r#"{"type":"practice","topic":null}"#);
-    let p = ui.until(10, "practice aid", |v| v["type"] == "push_aid" && v["aid"]["kind"] == "drill");
-    assert!(p["aid"]["payload"]["options"].as_array().unwrap().len() >= 2);
+    let p = ui.until(10, "practice aid", |v| v["type"] == "push_aid" && v["aid"]["id"] == "practice");
+    assert_eq!(p["aid"]["kind"], "steps", "Tier 0 practice must not be a drill: {p}");
+    assert!(!p.to_string().contains("errors.Is(err, ErrMissingID)"), "graded drill leaked into practice: {p}");
 
     // Ephemeral: nothing about aids lands in the control plane or the evidence log.
     assert_eq!(std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default(), events);
@@ -513,6 +516,16 @@ fn tier1_assistant_aid_is_stripped_and_flag_gated_and_drill_is_practice() {
     ui.send(r#"{"type":"input","text":"aid-demo"}"#);
     let f = ui.until(20, "focus", |v| v["type"] == "set_focus" && v["busy"] == false && v["text"].as_str().unwrap_or("").contains("Pinned the shape"));
     assert!(!f["text"].as_str().unwrap().contains("symbiote-aid"), "fence leaked into Focus: {f}");
+    let t = Instant::now();
+    let mut line = String::new();
+    while t.elapsed() < Duration::from_millis(800) {
+        line.clear();
+        if ui.r.read_line(&mut line).is_ok_and(|n| n > 0) {
+            let v: Value = serde_json::from_str(&line).unwrap();
+            assert_ne!(v["type"], "push_aid", "model reply pushed an aid with generative_aids off: {v}");
+        }
+    }
+    assert!(!std::fs::read_to_string(root.join(".symbiote/state.json")).unwrap().contains("guard first"), "aid payload persisted");
 
     std::fs::write(&cfg, "flags: { generative_aids: true, education: true }\n").unwrap();
     ui.until(12, "flags on", |v| v["type"] == "config_changed" && v["config"]["flags"]["generative_aids"] == true);
