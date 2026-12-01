@@ -45,6 +45,8 @@ pub struct WorkspaceView {
     conn_error: Option<String>,
     /// Ephemeral, flag-gated; empty (and unrendered) while `generative_aids` is off.
     aids: Aids,
+    /// From the last `ConfigChanged`; gates the Task-card trigger buttons.
+    flags: Flags,
 }
 
 /// Fisher–Yates with a time-seeded xorshift. Not security-relevant; just unbiased placement.
@@ -94,6 +96,18 @@ fn button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, color:
     div().id(id.into()).px_2().py_1().rounded_md().bg(rgb(0x2b3140)).text_color(rgb(color)).text_xs().cursor_pointer().hover(|s| s.bg(rgb(0x343b4d))).child(label.into())
 }
 
+/// Task-card trigger buttons, one per flag that is on. All off → none (UI identical to flags-off).
+pub fn task_buttons(flags: &Flags) -> Vec<(&'static str, ClientMsg)> {
+    let mut v = vec![];
+    if flags.architecture_map {
+        v.push(("Map", ClientMsg::ShowMap));
+    }
+    if flags.education {
+        v.push(("Practice", ClientMsg::Practice { topic: None }));
+    }
+    v
+}
+
 impl WorkspaceView {
     pub fn new(client: Client, mut rx: UnboundedReceiver<UiMsg>, terminal: WeakEntity<TerminalView>, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
@@ -120,6 +134,7 @@ impl WorkspaceView {
             connected: false,
             conn_error: None,
             aids: Aids::default(),
+            flags: Flags::default(),
         }
     }
 
@@ -159,7 +174,12 @@ impl WorkspaceView {
                     q.result = Some((correct, correct_index, explanation));
                 }
             }
-            UiMsg::ConfigChanged { config } => self.aids.apply_config(&config),
+            UiMsg::ConfigChanged { config } => {
+                self.aids.apply_config(&config);
+                let font = config.ui.font.clone();
+                let _ = self.terminal.update(cx, |t, cx| t.set_config_font(font.as_deref(), cx));
+                self.flags = config.flags;
+            }
             UiMsg::PushAid { aid } => self.aids.push(aid),
             UiMsg::ControlResult { .. } => {}
         }
@@ -369,7 +389,9 @@ impl WorkspaceView {
         if let Some(n) = &t.notice {
             c = c.child(div().text_color(rgb(AMBER)).child(n.clone()));
         }
-        c = c.child(div().flex().gap_3().text_xs().text_color(rgb(DIM)).child(format!("due {}", t.due_items)).child(format!("open {}", t.open_misconceptions)).child(div().id("run-probe").cursor_pointer().text_color(rgb(ACCENT)).child("re-run probe").on_click(cx.listener(|this, _, _, _| this.send(ClientMsg::RunProbe)))));
+        c = c.child(div().flex().gap_3().text_xs().text_color(rgb(DIM)).child(format!("due {}", t.due_items)).child(format!("open {}", t.open_misconceptions)).child(div().id("run-probe").cursor_pointer().text_color(rgb(ACCENT)).child("re-run probe").on_click(cx.listener(|this, _, _, _| this.send(ClientMsg::RunProbe))))
+            // Not tied to the input bar, so these work in Tier 0. Empty while both flags are off.
+            .children(task_buttons(&self.flags).into_iter().map(|(label, msg)| button(label, label, ACCENT).on_click(cx.listener(move |this, _, _, _| this.send(msg.clone()))))));
         Some(c.into_any_element())
     }
 
@@ -530,7 +552,21 @@ impl Render for WorkspaceView {
 
 #[cfg(test)]
 mod tests {
-    use super::shuffled;
+    use super::{shuffled, task_buttons};
+    use symbiote_core::model::{ClientMsg, Flags};
+
+    #[test]
+    fn task_buttons_follow_flags() {
+        assert!(task_buttons(&Flags::default()).is_empty());
+        let only_aids = Flags { generative_aids: true, ..Default::default() };
+        assert!(task_buttons(&only_aids).is_empty());
+        let map = Flags { architecture_map: true, ..Default::default() };
+        assert_eq!(task_buttons(&map), vec![("Map", ClientMsg::ShowMap)]);
+        let edu = Flags { education: true, ..Default::default() };
+        assert_eq!(task_buttons(&edu), vec![("Practice", ClientMsg::Practice { topic: None })]);
+        let both = Flags { architecture_map: true, education: true, ..Default::default() };
+        assert_eq!(task_buttons(&both), vec![("Map", ClientMsg::ShowMap), ("Practice", ClientMsg::Practice { topic: None })]);
+    }
 
     #[test]
     fn shuffle_is_a_permutation_and_moves_slot_a() {

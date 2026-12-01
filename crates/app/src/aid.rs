@@ -163,6 +163,22 @@ mod tests {
     }
 
     #[test]
+    fn map_repush_replaces_the_card_in_place() {
+        let n = |id: &str| GraphNode { id: id.into(), label: id.into() };
+        let map = |nodes: Vec<GraphNode>| Aid { id: "map".into(), title: "Map".into(), body: AidBody::Diagram(Graph { nodes, edges: vec![] }) };
+        let mut c = Config::default();
+        c.flags.architecture_map = true;
+        let mut a = Aids::default();
+        a.apply_config(&c);
+        a.push(map(vec![n("old")]));
+        a.push(steps("x", "X"));
+        a.push(map(vec![n("new")]));
+        assert_eq!(ids(&a), ["map", "x"]);
+        let AidBody::Diagram(g) = &a.pinned()[0].aid.body else { panic!("not a diagram") };
+        assert_eq!(g.nodes[0].id, "new");
+    }
+
+    #[test]
     fn caps_at_three_dropping_oldest() {
         let mut a = Aids::default();
         a.apply_config(&on());

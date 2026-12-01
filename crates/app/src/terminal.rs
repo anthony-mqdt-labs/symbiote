@@ -34,6 +34,19 @@ const FONT_SIZE: f32 = 13.0;
 const LINE_HEIGHT: f32 = 1.3;
 pub const BG: u32 = 0x14161b;
 
+/// Font precedence: operator config > `SYMBIOTE_FONT` > first installed candidate.
+pub fn pick_font(config: Option<&str>, env: Option<&str>, default: &str) -> String {
+    config.or(env).unwrap_or(default).to_string()
+}
+
+/// `pick_font` over installed fonts only: an uninstalled config/env family is skipped.
+fn select_font(config: Option<&str>, installed: &[String]) -> SharedString {
+    let has = |f: &&str| installed.iter().any(|i| i == f);
+    let env = std::env::var("SYMBIOTE_FONT").ok();
+    let default = FONT_CANDIDATES.iter().copied().find(has).unwrap_or("Menlo");
+    pick_font(config.filter(has), env.as_deref().filter(has), default).into()
+}
+
 /// Window title while no TUI program has set one, restored on ResetTitle.
 pub fn title_for_root(root: &Path) -> String {
     format!("Symbiote — {}", root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
@@ -155,14 +168,7 @@ impl TerminalView {
         let banner = pty.is_none().then(|| PTY_ERROR.to_string());
         let focus = cx.focus_handle();
         focus.focus(window);
-        let installed = window.text_system().all_font_names();
-        let font_family: SharedString = std::env::var("SYMBIOTE_FONT")
-            .ok()
-            .into_iter()
-            .chain(FONT_CANDIDATES.iter().map(|s| s.to_string()))
-            .find(|f| installed.iter().any(|i| i == f))
-            .unwrap_or_else(|| "Menlo".into())
-            .into();
+        let font_family = select_font(None, &window.text_system().all_font_names());
         log("info", "font_selected", json!({"family": font_family.to_string()}));
         let base_title = title_for_root(&root);
         let handle = window.window_handle();
@@ -199,6 +205,17 @@ impl TerminalView {
     }
 
     /// Used by the Task List's "Run in terminal": types the probe like the learner would.
+    /// Live font switch from `ConfigChanged`. Cell metrics are recomputed every frame, so a
+    /// notify is enough: the next paint re-measures and resizes the PTY grid.
+    pub fn set_config_font(&mut self, config: Option<&str>, cx: &mut Context<Self>) {
+        let family = select_font(config, &cx.text_system().all_font_names());
+        if family != self.font_family {
+            log("info", "font_selected", json!({"family": family.to_string(), "config_font": if config.is_some() { "set" } else { "unset" }}));
+            self.font_family = family;
+            cx.notify();
+        }
+    }
+
     pub fn type_command(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.term.lock().scroll_display(Scroll::Bottom);
         self.write(format!("{cmd}\r").into_bytes());
@@ -816,6 +833,14 @@ mod tests {
 
     fn ks(s: &str) -> Keystroke {
         Keystroke::parse(s).unwrap()
+    }
+
+    #[test]
+    fn font_precedence_is_config_then_env_then_default() {
+        assert_eq!(pick_font(None, None, "Menlo"), "Menlo");
+        assert_eq!(pick_font(None, Some("Env Mono"), "Menlo"), "Env Mono");
+        assert_eq!(pick_font(Some("Cfg Mono"), None, "Menlo"), "Cfg Mono");
+        assert_eq!(pick_font(Some("Cfg Mono"), Some("Env Mono"), "Menlo"), "Cfg Mono");
     }
 
     #[test]
