@@ -1,0 +1,106 @@
+# Symbiote User Guide (macOS, Apple Silicon)
+
+This guide is for using the downloaded app, not building it from source.
+
+## Install
+
+1. Unzip `Symbiote-<version>-macos-arm64.zip`.
+2. Move `Symbiote.app` to `/Applications`.
+
+The bundle is ad-hoc signed and **not notarized**. On macOS 15 Sequoia and later the first launch
+is blocked. Use System Settings → Privacy & Security → **Open Anyway**, or clear the quarantine
+attribute from a terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Symbiote.app
+```
+
+Control-click → Open no longer works on Sequoia.
+
+## First run
+
+Launch it with the project directory you want to work in:
+
+```sh
+/Applications/Symbiote.app/Contents/MacOS/symbiote-app ~/code/my-project
+```
+
+Opening the app from Finder or the Dock (no directory given) uses `~/Symbiote` as the project
+directory. Symbiote writes its `.symbiote/`
+control folder and the slice files into that project directory; it does not touch your dotfiles.
+Pick a track when asked — Go is recommended.
+
+## Tier 0 vs Tier 1
+
+Without an LLM, Symbiote runs **Tier 0**: deterministic drills, lessons, probes, and static checks,
+with the terminal and Workspace UI fully usable. **Tier 1** adds the assistant, JIT slice
+compilation, and role-shifting. It activates once an endpoint is configured and passes its check.
+
+## Connect an LLM
+
+Any OpenAI-compatible endpoint works. Edit `~/.config/symbiote/config.yaml` (create it if absent),
+or use the Settings card's **Create config file** button (coming in this release):
+
+```yaml
+version: 1
+llm:
+  endpoints:
+    - { id: ollama, url: "http://127.0.0.1:11434/v1" }
+    - { id: lmstudio, url: "http://127.0.0.1:1234/v1" }
+    - { id: spark, url: "http://127.0.0.1:8095/v1" }
+  selected: ollama
+```
+
+- Ollama: run `ollama serve` and `ollama pull <model>`; no key needed.
+- LM Studio: start its local server (port 1234).
+- spark: local provider at port 8095.
+
+`model:` may be omitted to use the first served model. If you set it, it must match an id from
+`curl <url>/models` exactly; otherwise Symbiote stays in Tier 0 and logs why.
+
+For hosted providers, put the key in an environment variable and name it with `key_env`:
+
+```yaml
+llm:
+  endpoints:
+    - { id: hosted, url: "https://provider.example/v1", key_env: MY_PROVIDER_KEY }
+  selected: hosted
+```
+
+Never put keys in the file or in the URL — URLs with `?query` are rejected. Saves are picked up
+within ~5 seconds; a bad edit is rejected and the previous config stays live.
+
+## Experimental features
+
+In the same file, these flags are all **off by default** and experimental:
+
+```yaml
+flags: { generative_aids: false, architecture_map: false, education: false }
+```
+
+Turn one on by editing this file; only the operator should do so.
+
+## Commands in the Focus input
+
+- `/hint` — the smallest unblocking nudge; never the solution.
+- `/wait-what` — re-explain the current obstacle in plain English, using only your glossary terms.
+- `/mock` — one interview question grounded in your code; your answer is graded.
+- `/next` — park this slice without penalty and move on.
+- `/retro` — up to 3 environment improvements (aliases, flags, hooks) as copyable snippets.
+- `/drill [topic]` — a practice drill (experimental; needs `education` on).
+
+## Troubleshooting
+
+Bundled-app logs are at `~/Library/Logs/Symbiote/<component>/<date>.jsonl`. Search for
+`health_check` (pass/fail plus reason for the endpoint check) and `config_rejected` (bad edit).
+To see the live config:
+
+```sh
+/Applications/Symbiote.app/Contents/MacOS/symbiote control get
+```
+
+Nothing inside `.symbiote/` needs editing by hand.
+
+## Privacy
+
+Everything runs locally. Learner context is sent only to the endpoint you configure.
