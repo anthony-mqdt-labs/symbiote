@@ -230,7 +230,7 @@ fn verify_tracks(args: &[String]) -> u8 {
         println!("── {} ({} slices) in {}", t.def.title, t.slices.len(), ws.display());
         for s in &t.slices {
             let t0 = std::time::Instant::now();
-            let gate = verify::gate(&ws, &t, s);
+            let gate = track::check_practice(s).and_then(|_| verify::gate(&ws, &t, s));
             let learner = gate.as_ref().map_err(String::clone).and_then(|_| {
                 let sd = t.slice_dir(&s.id);
                 track::copy_overlay(&sd.join("files"), &ws)?;

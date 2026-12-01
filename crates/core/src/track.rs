@@ -23,6 +23,19 @@ pub struct Track {
 }
 
 /// `$SYMBIOTE_TRACKS`, else the bundled `Contents/Resources/tracks`, else the repo's `tracks/`.
+/// Content check for the practice-only quiz (see `Slice::practice`).
+pub fn check_practice(s: &Slice) -> Result<(), String> {
+    let Some(q) = &s.practice else { return Ok(()) };
+    if !(2..=6).contains(&q.options.len()) || q.answer_index >= q.options.len() {
+        return Err("practice: needs 2-6 options and an in-range answer_index".into());
+    }
+    let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    if norm(&q.question) == norm(&s.tier0_drill.quiz.question) {
+        return Err("practice: repeats the graded tier0_drill question (would reveal its answer)".into());
+    }
+    Ok(())
+}
+
 pub fn tracks_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("SYMBIOTE_TRACKS") {
         return PathBuf::from(d);
@@ -218,6 +231,22 @@ pub fn apply_wire(slice: &Slice, dest: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn practice_items_are_well_formed_and_not_the_graded_drill() {
+        let mut s = load(&tracks_dir().join("go")).unwrap().slices[0].clone();
+        let q = |question: &str, n: usize, ans: usize| crate::model::Quiz { question: question.into(), options: (0..n).map(|i| format!("o{i}")).collect(), answer_index: ans, explanation: None };
+        s.practice = None;
+        assert!(check_practice(&s).is_ok(), "practice is optional");
+        s.practice = Some(q("A different question?", 3, 1));
+        assert!(check_practice(&s).is_ok());
+        s.practice = Some(q("A different question?", 1, 0));
+        assert!(check_practice(&s).is_err(), "needs 2-6 options");
+        s.practice = Some(q("A different question?", 3, 3));
+        assert!(check_practice(&s).is_err(), "answer out of range");
+        s.practice = Some(q(&s.tier0_drill.quiz.question.clone(), 3, 0));
+        assert!(check_practice(&s).is_err(), "must not repeat the graded drill");
+    }
+
     use super::*;
 
     #[test]

@@ -103,7 +103,7 @@ pub struct BlueprintRing {
     pub slices: Vec<String>,
 }
 
-// ── tracks/<track>/track.yaml + slices/NN-slug/slice.yaml ──────────────────
+// ── tracks/<track>/track.toml + slices/NN-slug/slice.toml (legacy .yaml still read) ──
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TrackDef {
@@ -149,6 +149,10 @@ pub struct Slice {
     #[serde(default)]
     pub wire: Vec<Wire>,
     pub tier0_drill: Drill,
+    /// Practice-only quiz (Tier 0 Practice button). Never graded, never SRS; must differ from
+    /// `tier0_drill`, which is graded — showing that one as practice would leak its answer.
+    #[serde(default)]
+    pub practice: Option<Quiz>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
