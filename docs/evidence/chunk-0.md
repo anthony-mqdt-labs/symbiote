@@ -83,3 +83,8 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - `tier1_map_gets_a_commentary_note_beside_the_deterministic_diagram` RED: `timed out waiting for map notes`. GREEN. Gate: workspace 110 passed / 0 failed, clippy clean, `SMOKE OK … (flags off)`.
 - The diagram is unchanged and deterministic; notes are a separate `map-notes` Steps card titled "(assistant)", gated on `architecture_map`, Tier 1 only.
 - `aids_vanish_on_daemon_restart`: characterization (passes by design: aids are in-memory only); closes the Chunk 1 restart criterion with evidence.
+
+## T-ollama — real-provider experiment + served-model fix (orchestrator)
+- Experiment: stock Ollama on a throwaway port selected via config only → Tier 1, real `/hint` reply ~9 s (`qwen3.5:0.8b-mlx`, model omitted → auto-picked).
+- Bug found: `model: qwen3.5` (not served; served id `qwen3.5:0.8b-mlx`) → UI claimed Tier 1, every request `http 404`. Fix: `llm::pick_model` requires the configured model to be served (unlisted providers trusted). RED: `llm::tests::configured_model_must_be_served … FAILED`; GREEN. `health_check` now logs the final verdict + reason: `"pass":false,"reason":"model \"qwen3.5\" is not served by this endpoint (served: qwen3.5:0.8b-mlx)"` (verified against live Ollama).
+- Gate: workspace 112 passed / 0 failed, clippy clean, `SMOKE OK … (flags off)`.

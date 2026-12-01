@@ -58,12 +58,25 @@ these silently in an agent round.
 The brainstorm behind these points, including Symbiote's directions and the guardrail against
 premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-2026-11-29.md).
 
-- **Distribution detail (open)**: local `.app` bundle vs signed/notarized release. The direction is
+- **Distribution detail (open)**: local `.app` bundle vs signed/notarized release. *Research
+  2026-11-30:* notarization needs a Developer ID certificate, i.e. a paid Apple Developer Program
+  membership; since macOS 15 Sequoia, Control-click → Open no longer bypasses Gatekeeper for
+  unnotarized apps (users must use System Settings → Open Anyway or `xattr`). Ad-hoc signing is
+  fine for the operator's own machines; anything handed to other people wants notarization. The direction is
   already set: CI/CD exists from the start and builds deliberately (release / on demand), not per
   change. Detail affects Chunk 0 CI and Chunk 4.
 - **Tier 1 story (open)**: require users to run `spark`, ship a bundled provider config, or make
-  any OpenAI-compatible endpoint a first-class setup step?
-- **Config file format and location (provisional, operator to confirm)**: YAML at
+  any OpenAI-compatible endpoint a first-class setup step? *Experiment 2026-11-30:* stock Ollama
+  (`http://127.0.0.1:11434/v1`, no key) works through the config file alone — a real `/hint` reply
+  in ~9 s with `qwen3.5:0.8b-mlx`, model auto-picked when `model:` is omitted. LM Studio serves the
+  same API on `:1234`. A wrong `model:` name used to fake Tier 1 and 404 every request; health now
+  checks the model is served and logs why. Recommendation: first-class "any OpenAI-compatible
+  endpoint" with Ollama / LM Studio / spark presets.
+- **Config file format and location (provisional, operator to confirm)**: *Research 2026-11-30:*
+  `serde_yaml` is archived/deprecated and its parser `unsafe-libyaml` carries RUSTSEC-2024-0449
+  (unmaintained). Recommendation: approve the actively maintained `toml` crate (1.x, toml-rs) for
+  the config file (one-function swap), or use JSON (zero new deps, no comments); separately plan
+  moving tracks off YAML. Currently YAML at
   `~/.config/symbiote/config.yaml` (`$XDG_CONFIG_HOME`, `$SYMBIOTE_CONFIG` override) — zero new
   deps, allows comments. Reversible: only `config::path()`/`config::load()` know the format. See
   [ARCHITECTURE-NEXT.md](ARCHITECTURE-NEXT.md#build-out-orchestrator-2026-11-30).

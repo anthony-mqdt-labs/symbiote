@@ -147,16 +147,23 @@ pub fn health(cfg: &LlmConfig) -> Result<String, LlmError> {
         req = req.header("Authorization", format!("Bearer {k}"));
     }
     let res = req.call().map_err(classify).and_then(|mut r| r.body_mut().read_json::<Value>().map_err(classify));
-    let ok = res.is_ok();
-    log("info", "health_check", json!({"component_checked": "llm", "pass": ok, "latency_ms": start.elapsed().as_millis() as u64}));
-    let body = res?;
-    if let Some(m) = &cfg.model {
-        return Ok(m.clone());
+    let out = res.and_then(|body| pick_model(cfg.model.as_deref(), &body).map_err(|message| LlmError { timeout: false, transient: false, message }));
+    // Log the final verdict and why: a reachable endpoint serving the wrong model is a failure the
+    // operator must be able to see (recovery probes otherwise fail silently while offline).
+    log("info", "health_check", json!({"component_checked": "llm", "pass": out.is_ok(), "reason": out.as_ref().err().map(|e| e.message.clone()), "latency_ms": start.elapsed().as_millis() as u64}));
+    out
+}
+
+/// The configured model must actually be served, or every chat request 404s while the UI claims
+/// Tier 1 (seen with Ollama: config `qwen3.5`, served id `qwen3.5:0.8b-mlx`). No model configured
+/// → the first served id. An empty list proves nothing (some providers don't list): trust config.
+pub fn pick_model(configured: Option<&str>, models_body: &Value) -> Result<String, String> {
+    let served: Vec<&str> = models_body["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).collect();
+    match configured {
+        Some(m) if served.is_empty() || served.contains(&m) => Ok(m.to_string()),
+        Some(m) => Err(format!("model {m:?} is not served by this endpoint (served: {})", served.iter().take(8).copied().collect::<Vec<_>>().join(", "))),
+        None => served.first().map(|s| s.to_string()).ok_or_else(|| "no models served".into()),
     }
-    body["data"][0]["id"]
-        .as_str()
-        .map(str::to_string)
-        .ok_or(LlmError { timeout: false, transient: false, message: "no models served".into() })
 }
 
 #[derive(Debug)]
@@ -278,6 +285,17 @@ pub fn extract_json(text: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn configured_model_must_be_served() {
+        let body = serde_json::json!({"data":[{"id":"qwen3.5:0.8b-mlx"},{"id":"llama3"}]});
+        assert_eq!(pick_model(None, &body).unwrap(), "qwen3.5:0.8b-mlx");
+        assert_eq!(pick_model(Some("llama3"), &body).unwrap(), "llama3");
+        let e = pick_model(Some("qwen3.5"), &body).unwrap_err();
+        assert!(e.contains("qwen3.5") && e.contains("qwen3.5:0.8b-mlx"), "{e}");
+        assert!(pick_model(None, &serde_json::json!({"data":[]})).is_err());
+        assert_eq!(pick_model(Some("x"), &serde_json::json!({"data":[]})).unwrap(), "x", "unlisted providers: trust config");
+    }
+
     use super::*;
 
     #[test]

@@ -28,8 +28,9 @@ workflow artifact. Actions are pinned to full commit SHAs, no caching actions ar
 ## Signing and Gatekeeper
 
 The bundle is **ad-hoc signed only** (`codesign --force --deep --sign -`): there is no Developer ID
-identity and no notarization. On a downloaded zip, Gatekeeper may block first launch — right-click
-`Symbiote.app` → **Open**, or remove the quarantine attribute:
+identity and no notarization. On a downloaded zip, Gatekeeper blocks first launch. Since macOS 15
+Sequoia, Control-click → **Open** no longer overrides this; use System Settings → Privacy &
+Security → **Open Anyway** after the first blocked attempt, or remove the quarantine attribute:
 
 ```sh
 xattr -dr com.apple.quarantine Symbiote.app
