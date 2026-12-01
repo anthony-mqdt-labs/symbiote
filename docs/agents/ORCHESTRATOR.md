@@ -73,3 +73,8 @@ another pane of the same herdr workspace (e.g. `opencode` in `w4H:p2`). Every di
 
 Agent-tool worktrees have started on a stale base: every task prompt begins with
 `git merge --ff-only main` and a check of `git log --oneline -1`.
+
+A `target/` cloned from the main checkout bakes the MAIN repo's `tracks/` path into the binaries
+(`tracks_dir()` uses a compile-time path), so `verify-track` in a worktree silently checks the main
+checkout's tracks. Content agents must `cargo build` in the worktree (or set `SYMBIOTE_TRACKS`)
+before verifying track changes.
