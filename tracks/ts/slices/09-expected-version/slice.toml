@@ -1,0 +1,71 @@
+id = "09-expected-version"
+ring = 4
+goal = "EventStore.append: optimistic concurrency with an expected version, all-or-nothing batches, and a read() that can't leak the log"
+target_files = [
+    "src/store.ts",
+    "src/store.test.ts",
+]
+probe_cmd = "bun test src/store.test.ts"
+static_checks = ["tsc -p ."]
+hint = "First line of append: if expectedVersion !== this.version, return version_conflict with both numbers. Then validate the whole batch against a local running balance and only push + assign after every event passed. read() should return [...this.log], not the array itself."
+lesson = """
+Check-then-act race: two writers read balance 100, both decide "80 fits",
+both withdraw. Optimistic concurrency closes it without a lock:
+  const { version, balance } = store.read();   // decide on this snapshot
+  store.append(version, [withdraw(80)]);         // only if nobody wrote since
+  -> { code: "version_conflict", expected, actual }: re-read, decide again
+All or nothing: validate the batch on a local copy of the state,
+then commit with one push. A half-applied batch is a corrupt ledger.
+"""
+trigger_words = [
+    "optimistic concurrency control",
+    "expected version",
+    "check-then-act race",
+    "atomic batch",
+]
+story_template = "Two withdrawals that each saw enough money could both land and overdraw the account, and a batch that failed halfway left half its events behind. I added an expected-version check to append so a stale writer gets a version_conflict and must re-read, and made each batch validate on a local copy before committing all of it at once."
+concepts = [
+    "optimistic-concurrency",
+    "atomicity",
+]
+requires = ["07-amount-limits"]
+wire = []
+
+[[say_this_not_that]]
+avoid = "I added a check so two people can't withdraw at once"
+say = "append takes the version the writer read; if the store moved on, it returns version_conflict and the writer re-reads, so a decision is never committed against stale state"
+
+[[glossary]]
+term = "Optimistic concurrency control"
+definition = "Let writers proceed without locks, and at commit time reject any write whose read version is no longer current."
+avoid = ["locking", "mutex"]
+
+[[glossary]]
+term = "Check-then-act race"
+definition = "Deciding from a read and then writing, while another writer changes the data between the two steps."
+avoid = ["timing bug"]
+
+[tier0_drill]
+prompt = "Remove the expectedVersion check and run the probe. Using the word 'stale', say what the second writer's withdrawal was based on."
+
+[tier0_drill.quiz]
+question = "Writers A and B both read version 1 (balance 100). A appends at version 1. B then appends at version 1. What should B get?"
+options = [
+    "Success: B's withdrawal is valid on its own",
+    "version_conflict { expected: 1, actual: 2 }: B decided on stale state and must re-read",
+    "insufficient_funds: the store re-checks B against the new balance and that is enough",
+    "B's events are appended before A's",
+]
+answer_index = 1
+explanation = "The store can't know what B's decision depended on, only that it was made at version 1. Refusing the stale write and making B re-read is the whole mechanism."
+
+[practice]
+question = "append validates event 0, pushes it, then event 1 fails. Why is that worse than validating everything first?"
+options = [
+    "It is slower",
+    "The store keeps a partial batch, so the log no longer matches anything the writer asked for, and a retry would double-apply event 0",
+    "TypeScript rejects early returns inside loops",
+    "It isn't worse: the error still names index 1",
+]
+answer_index = 1
+explanation = "A batch is one decision. Validate on a local copy, then commit all of it in one step, so failure leaves the store exactly as it was."
