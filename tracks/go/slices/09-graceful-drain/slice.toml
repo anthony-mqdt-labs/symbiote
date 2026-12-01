@@ -10,7 +10,7 @@ static_checks = [
     "go vet ./...",
     'test -z "$(gofmt -l . | tee /dev/stderr)"',
 ]
-hint = "End: under the lock, if draining && inflight == 0, close(d.idle). Drain: set draining once and close idle right away if nothing is in flight; then select on <-d.idle vs <-ctx.Done(). On timeout, report d.inflight (under the lock) and wrap ctx.Err() with %w."
+hint = "Who closes d.idle — and what if Drain starts when nothing is in flight, or End runs before draining began?"
 lesson = """
 Graceful drain = admission gate + in-flight count + deadline.
   Begin/End move inflight under one mutex, so "stop admitting" and
@@ -18,7 +18,9 @@ Graceful drain = admission gate + in-flight count + deadline.
   close(ch) is a broadcast: every waiter on <-ch wakes, now or later.
 select {
 case <-d.idle:     return 0, nil                        // all done
-case <-ctx.Done(): return d.inflight, fmt.Errorf("...: %w", ctx.Err())
+case <-ctx.Done():                                      // End may still be running:
+  d.mu.Lock(); n := d.inflight; d.mu.Unlock()           // read the count under the lock
+  return n, fmt.Errorf("...: %w", ctx.Err())
 }
 Close idle exactly once: the last End while draining, or Drain itself when idle.
 """
@@ -68,7 +70,7 @@ answer_index = 1
 explanation = "Wait blocks with no way to give up at a deadline, and calling Add while another goroutine may be in Wait at zero is a documented misuse. A closed channel can sit in a select next to ctx.Done()."
 
 [practice]
-question = "Drain's deadline expires with 2 jobs still running. What should a caller do with Drain's return values?"
+question = "A shutdown routine stops admitting work and waits with a deadline. The deadline expires with 2 jobs still running, and it reports that count. What should the caller do with it?"
 options = [
     "Ignore them: the jobs will finish on their own",
     "Log and alert on the abandoned count, since those jobs may be cut off and need redelivery",
@@ -76,4 +78,4 @@ options = [
     "Panic, because a drain must never time out",
 ]
 answer_index = 1
-explanation = "The count says exactly how much work shutdown cut short; with leases (slice 06) or the job log (slice 08) those jobs get redelivered, but the count is what tells you to look."
+explanation = "The count says exactly how much work shutdown cut short. Those jobs may need to be retried or redelivered; the count is what tells you to look."
