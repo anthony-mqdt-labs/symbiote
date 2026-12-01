@@ -7,7 +7,7 @@ target_files = [
 ]
 probe_cmd = "bun test src/store.test.ts"
 static_checks = ["tsc -p ."]
-hint = "First line of append: if expectedVersion !== this.version, return version_conflict with both numbers. Then validate the whole batch against a local running balance and only push + assign after every event passed. read() should return [...this.log], not the array itself."
+hint = "Where does append ever look at expectedVersion, and when does it touch this.log: before or after the whole batch has been checked?"
 lesson = """
 Check-then-act race: two writers read balance 100, both decide "80 fits",
 both withdraw. Optimistic concurrency closes it without a lock:

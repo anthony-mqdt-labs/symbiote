@@ -7,12 +7,13 @@ target_files = [
 ]
 probe_cmd = "bun test src/post.test.ts"
 static_checks = ["tsc -p ."]
-hint = "Read the failing test's numbers: what balance does the first \"rent\" post produce? Now evaluate `if (prior)` with that value. Map.get returns undefined for a missing key, so compare to undefined (or ask the map with has)."
+hint = "Read the failing test's numbers: what balance does the first \"rent\" post produce? Now evaluate the cache check with that value."
 lesson = """
 Read & Defend: "is it there?" and "is it truthy?" are different questions.
-  const prior = results.get(key);  // undefined when missing, 0 when stored 0
-  if (prior) return prior;          // 0 is falsy, so a stored 0 looks missing
-  if (prior !== undefined) ...      // asks the real question
+  const qty = stock[sku];   // undefined when unknown, 0 when sold out
+  if (!qty) reorder(sku);   // treats "sold out" and "never stocked" alike
+A truthiness test lumps 0, "" and NaN in with undefined. Ask the question
+you mean: does the entry exist, or is its value what you expect?
 Idempotency-key invariant: a key applies at most once, and every retry
 returns the first result. Retries happen whenever a response is lost.
 """
@@ -62,12 +63,12 @@ answer_index = 1
 explanation = "The condition tests the stored value, not whether the key is present. A stored 0 is falsy, so the retry is treated as a new post."
 
 [practice]
-question = "Which is a correct \"have we seen this key?\" check for a Map<string, number>?"
+question = "Which operation is idempotent: running it twice leaves the same state as running it once?"
 options = [
-    "if (m.get(key))",
-    "if (m.has(key))",
-    "if (m.get(key) > 0)",
-    "if (!!m.get(key))",
+    "balance += 100",
+    "log.push(event)",
+    "balance = 100",
+    "count++",
 ]
-answer_index = 1
-explanation = "has asks about the key. The others ask about the stored value, so a legitimate 0 (or a negative balance) reads as missing."
+answer_index = 2
+explanation = "Assigning a fixed value lands in the same state no matter how often it repeats. The others add again on every run, which is why a retried deposit needs a key to recognize it."
