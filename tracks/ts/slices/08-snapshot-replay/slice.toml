@@ -1,0 +1,71 @@
+id = "08-snapshot-replay"
+ring = 4
+goal = "replayFrom: resume from a snapshot and prove it equals a full replay at every version, without mutating the snapshot"
+target_files = [
+    "src/snapshot.ts",
+    "src/snapshot.test.ts",
+]
+probe_cmd = "bun test src/snapshot.test.ts"
+static_checks = ["tsc -p ."]
+hint = "Three bugs in replayFrom: it starts folding at event 0 instead of snap.version, it mutates snap.summary (copy balance and the overdrafts array), and it never checks snap.version > events.length. Loop i from snap.version so the pushed index is already absolute."
+lesson = """
+A snapshot is a cache of replay(log.slice(0, v)). It is only correct if
+  replayFrom(takeSnapshot(log, v), log)  deep-equals  replay(log)   for every v
+Three ways to break that:
+  fold from 0, not from v     -> the prefix is applied twice
+  push the local index        -> overdrafts point at the wrong events
+  mutate snap.summary         -> the next reader starts from the wrong state
+Test the invariant by looping v over 0..log.length, not with one example.
+"""
+trigger_words = [
+    "snapshotting",
+    "event sourcing",
+    "equivalence invariant",
+    "property-style test",
+]
+story_template = "Replaying the whole ledger on every read got slow, so we added snapshots, and the first version double-applied the prefix and corrupted the snapshot it read from. I made replayFrom resume at the snapshot's version on a copy of its state, and a test asserts it equals a full replay at every possible snapshot version."
+concepts = [
+    "event-sourcing-snapshots",
+    "equivalence-testing",
+]
+requires = ["04-replay-bug"]
+wire = []
+
+[[say_this_not_that]]
+avoid = "I cached the balance so replay is faster"
+say = "a snapshot is a cached prefix fold; replayFrom resumes at its version on a copy of its state, and a test pins the invariant that it equals a full replay at every version"
+
+[[glossary]]
+term = "Snapshot (event sourcing)"
+definition = "The folded state after the first N events, stored with N so a replay can resume from there instead of from event 0."
+avoid = ["backup", "checkpoint file"]
+
+[[glossary]]
+term = "Equivalence invariant"
+definition = "A rule that an optimized path must give exactly the same result as the simple one, for every input you can enumerate."
+avoid = ["regression test"]
+
+[tier0_drill]
+prompt = "In the fixed replayFrom, start the loop at 0 again and run the probe. Explain, using the word 'prefix', why only the v = 0 case still passes."
+
+[tier0_drill.quiz]
+question = "A snapshot at version 2 has balance -50. replayFrom folds events from index 0 instead of 2. What goes wrong?"
+options = [
+    "Nothing: apply is idempotent",
+    "Events 0 and 1 are applied a second time on top of a balance that already includes them",
+    "It throws, because the snapshot is readonly",
+    "Only the overdraft indexes are wrong; the balance is right",
+]
+answer_index = 1
+explanation = "The snapshot already contains the prefix. Folding it again double-counts it, so both the balance and the overdrafts drift."
+
+[practice]
+question = "Snapshot.summary is declared readonly. Why can replayFrom still corrupt it with `const s = snap.summary; s.overdrafts.push(i)`?"
+options = [
+    "readonly is only checked at runtime",
+    "readonly stops reassigning the summary property, not mutating the object or array it points to",
+    "push bypasses TypeScript",
+    "It can't: that line is a compile error",
+]
+answer_index = 1
+explanation = "readonly is shallow, like const. s aliases the same Summary and its overdrafts array, so copy them before folding."

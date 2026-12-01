@@ -1,0 +1,73 @@
+id = "06-idempotent-post"
+ring = 2
+goal = "src/post.test.ts is red: a retried post is applied twice. Find the broken idempotency invariant and fix it in one line"
+target_files = [
+    "src/post.ts",
+    "src/post.test.ts",
+]
+probe_cmd = "bun test src/post.test.ts"
+static_checks = ["tsc -p ."]
+hint = "Read the failing test's numbers: what balance does the first \"rent\" post produce? Now evaluate `if (prior)` with that value. Map.get returns undefined for a missing key, so compare to undefined (or ask the map with has)."
+lesson = """
+Read & Defend: "is it there?" and "is it truthy?" are different questions.
+  const prior = results.get(key);  // undefined when missing, 0 when stored 0
+  if (prior) return prior;          // 0 is falsy, so a stored 0 looks missing
+  if (prior !== undefined) ...      // asks the real question
+Idempotency-key invariant: a key applies at most once, and every retry
+returns the first result. Retries happen whenever a response is lost.
+"""
+trigger_words = [
+    "idempotency key",
+    "at-most-once apply",
+    "falsy values",
+    "safe retries",
+]
+story_template = "Clients retry posts when a response is lost, and one retry double-charged an account. I traced it to a truthiness check on the idempotency cache: a stored balance of 0 looked like a missing key. I made the check ask whether the key exists, with a regression test that retries a post whose result was exactly zero."
+concepts = [
+    "idempotency",
+    "truthiness",
+]
+requires = ["01-discriminated-union"]
+wire = []
+
+[[say_this_not_that]]
+avoid = "retries sometimes ran twice"
+say = "the idempotency check tested truthiness instead of presence, so a cached result of 0 was treated as a miss and the event was applied a second time"
+
+[[glossary]]
+term = "Idempotency key"
+definition = "A client-chosen id sent with a write so the server can recognize a retry and return the first result instead of applying the write again."
+avoid = [
+    "request id",
+    "dedupe id",
+]
+
+[[glossary]]
+term = "Falsy"
+definition = "A value that counts as false in a condition: false, 0, -0, 0n, \"\", null, undefined and NaN."
+avoid = ["empty"]
+
+[tier0_drill]
+prompt = "Say in one sentence why the retried \"rent\" post moved the balance to -100, using the word 'falsy'. Then re-run the probe."
+
+[tier0_drill.quiz]
+question = "results holds \"rent\" → 0. What does `if (results.get(\"rent\")) return ...` do when \"rent\" is retried?"
+options = [
+    "Returns 0, because the key is present",
+    "Falls through and applies the event again, because 0 is falsy",
+    "Throws, because get returned a number",
+    "Returns undefined",
+]
+answer_index = 1
+explanation = "The condition tests the stored value, not whether the key is present. A stored 0 is falsy, so the retry is treated as a new post."
+
+[practice]
+question = "Which is a correct \"have we seen this key?\" check for a Map<string, number>?"
+options = [
+    "if (m.get(key))",
+    "if (m.has(key))",
+    "if (m.get(key) > 0)",
+    "if (!!m.get(key))",
+]
+answer_index = 1
+explanation = "has asks about the key. The others ask about the stored value, so a legitimate 0 (or a negative balance) reads as missing."

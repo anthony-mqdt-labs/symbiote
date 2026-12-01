@@ -23,16 +23,25 @@ slices = [
 ring = 2
 slug = "read-defend"
 goal = "Read existing code, find the broken invariant, defend the fix"
-slices = ["04-replay-bug"]
+slices = [
+    "04-replay-bug",
+    "06-idempotent-post",
+]
 
 [[rings]]
 ring = 3
 slug = "break-harden"
-goal = "Hostile uploads: size limits, malformed JSON, prototype pollution"
-slices = ["05-import-harden"]
+goal = "Hostile uploads and amount bounds: size limits, malformed JSON, prototype pollution, typed limit errors"
+slices = [
+    "05-import-harden",
+    "07-amount-limits",
+]
 
 [[rings]]
 ring = 4
 slug = "architect"
-goal = "Pressure-test under /mock: event versioning, idempotency, schema evolution"
-slices = []
+goal = "Pressure-test under /mock: snapshots that equal a full replay, optimistic concurrency on append"
+slices = [
+    "08-snapshot-replay",
+    "09-expected-version",
+]

@@ -1,0 +1,71 @@
+id = "07-amount-limits"
+ring = 3
+goal = "checkAmount: refuse bad amounts with precise, typed errors (not_integer, non_positive, over_limit, insufficient_funds) and pass the boundary table"
+target_files = [
+    "src/limits.ts",
+    "src/limits.test.ts",
+]
+probe_cmd = "bun test src/limits.test.ts"
+static_checks = ["tsc -p ."]
+hint = "Check in the doc comment's order and return on the first failure. Number.isSafeInteger rejects fractions, NaN, Infinity and 2**53 in one call. Only a withdraw can be insufficient_funds; compare balance - cents < 0, so landing on exactly 0 is allowed."
+lesson = """
+Break & Harden: test the edges, not the middle.
+  limit 1_000_000  -> try 1_000_000 (ok) and 1_000_001 (refused)
+  balance 100      -> withdraw 100 (ok) and 101 (refused)
+  numbers          -> 0, -5, 10.5, NaN, Infinity, 2**53
+Typed errors beat strings: { code: "over_limit", cents, limit }
+lets the caller switch on code and show the limit, with no text parsing.
+A table test is a list of { input, want } rows plus one loop.
+"""
+trigger_words = [
+    "boundary value testing",
+    "table-driven test",
+    "typed error codes",
+    "off-by-one",
+]
+story_template = "Our only guard was cents > 0, so fractional amounts, NaN and a withdrawal past the balance all went through, and every refusal was the same vague string. I replaced it with a typed AmountError union, one code per rule with the numbers attached, and a table test that pins each boundary on both sides."
+concepts = [
+    "boundary-testing",
+    "typed-errors",
+]
+requires = ["02-parse-dont-validate"]
+wire = []
+
+[[say_this_not_that]]
+avoid = "I added more validation"
+say = "each rule returns a distinct typed error with the numbers attached, and a table test checks every boundary on both sides: exactly at the limit passes, one cent over is refused"
+
+[[glossary]]
+term = "Boundary value testing"
+definition = "Testing at a limit and one step past it on each side, where off-by-one bugs live."
+avoid = ["edge testing"]
+
+[[glossary]]
+term = "Table-driven test"
+definition = "A list of input/expected rows run through one loop, so adding a case is adding a row."
+avoid = ["parameterized test"]
+
+[tier0_drill]
+prompt = "Change `cents > MAX_CENTS` to `cents >= MAX_CENTS` and run the probe. Name the row that goes red and say what the off-by-one would have refused in production."
+
+[tier0_drill.quiz]
+question = "Which single check rejects 10.5, NaN, Infinity and 2 ** 53?"
+options = [
+    "cents > 0",
+    "Number.isSafeInteger(cents)",
+    "typeof cents === \"number\"",
+    "Number.isFinite(cents)",
+]
+answer_index = 1
+explanation = "isSafeInteger is false for fractions, NaN, ±Infinity and anything beyond 2**53 - 1. isFinite still accepts 10.5 and 2**53."
+
+[practice]
+question = "Why return { code: \"insufficient_funds\", balance, needed } instead of the string \"insufficient funds\"?"
+options = [
+    "Strings are slower to compare",
+    "The caller can switch on code and show the numbers without parsing text, and the compiler checks every code is handled",
+    "JSON can't serialize strings",
+    "So the error can be thrown",
+]
+answer_index = 1
+explanation = "A discriminated union of errors is a contract: callers branch on code, read typed fields, and get a compile error when a new code is added but not handled."
