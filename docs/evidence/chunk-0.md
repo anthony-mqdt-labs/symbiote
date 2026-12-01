@@ -43,3 +43,9 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - Finding: `--operator` / wire `source` let any same-user process claim operator and flip flags.
 - Fix: `ClientMsg::Control` has no `source`; the daemon treats every socket request as `agent`; `--operator` removed. Operator flips flags via the config file only. `config::validate` reasons now pass through (value-safe by contract).
 - RED (pre-fix code): `socket request claimed operator and was believed: {... "education":true ... "ok":true}`. GREEN: `control_reply_goes_to_requester_and_aid_needs_flag ... ok`.
+
+## T-hotreload — config hot-reload e2e (orchestrator; Chunk 0 exit criterion)
+- `config_hot_reload_and_bad_edit_keeps_previous`: characterization test, passed on first run — the behaviour landed in T0 (tick poll) + A (loader). RED N/A for that reason. Proves: file edit → `config_changed` within one tick; broken YAML → no broadcast, daemon alive, previous config still effective.
+
+## T-map/practice — daemon wiring for Chunks 2–3 (orchestrator)
+- `map_and_practice_are_flag_gated_ephemeral_aids` RED: `timed out waiting for map aid`. GREEN with `map_is_ignored_with_flag_off`. Tier 0 (no AI): map from `graph::build`, practice from the slice's authored `tier0_drill`; `events.jsonl` byte-identical before/after.

@@ -414,3 +414,80 @@ fn control_reply_goes_to_requester_and_aid_needs_flag() {
     }
     assert!(!root.join(".symbiote").read_dir().unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("aid")));
 }
+
+#[test]
+fn config_hot_reload_and_bad_edit_keeps_previous() {
+    let root = workspace("cfg");
+    let cfg = root.join("config.yaml");
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    let first = ui.until(5, "config on hello", |v| v["type"] == "config_changed");
+    assert_eq!(first["config"]["flags"]["education"], false);
+
+    // Operator edits the file: the daemon picks it up on its tick and broadcasts.
+    std::fs::write(&cfg, "# operator\nflags:\n  education: true\n").unwrap();
+    let changed = ui.until(12, "config_changed after edit", |v| v["type"] == "config_changed" && v["config"]["flags"]["education"] == true);
+    assert_eq!(changed["config"]["version"], 1);
+
+    // A broken edit is rejected: no broadcast, daemon alive, previous config still effective.
+    std::thread::sleep(Duration::from_millis(1100)); // distinct mtime
+    std::fs::write(&cfg, "flags: [this is: not valid\n").unwrap();
+    let t = Instant::now();
+    let mut line = String::new();
+    while t.elapsed() < Duration::from_secs(7) {
+        line.clear();
+        if ui.r.read_line(&mut line).is_ok_and(|n| n > 0) {
+            let v: Value = serde_json::from_str(&line).unwrap();
+            assert_ne!(v["type"], "config_changed", "bad config was applied: {v}");
+        }
+    }
+    ui.send(r#"{"type":"control","req_id":"g","op":{"op":"get"}}"#);
+    // The UI connection is also a valid requester; the reply comes to it.
+    let res = ui.until(5, "control_result after bad edit", |v| v["type"] == "control_result");
+    assert_eq!(res["config"]["flags"]["education"], true, "previous good config must stay live");
+}
+
+#[test]
+fn map_and_practice_are_flag_gated_ephemeral_aids() {
+    let root = workspace("map");
+    std::fs::write(root.join("config.yaml"), "flags: { architecture_map: true, education: true }\n").unwrap();
+    let _d = spawn(&root, "http://127.0.0.1:9/v1"); // Tier 0: both must work without AI
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "track picker", |v| v["type"] == "track_picker");
+    ui.send(r#"{"type":"start_track","track":"go"}"#);
+    ui.until(60, "slice 00", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    let events = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default();
+
+    ui.send(r#"{"type":"show_map"}"#);
+    let map = ui.until(10, "map aid", |v| v["type"] == "push_aid" && v["aid"]["id"] == "map");
+    assert_eq!(map["aid"]["kind"], "diagram");
+    let nodes: Vec<&str> = map["aid"]["payload"]["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+    assert!(nodes.contains(&"queue/validate.go"), "graph built from the learner's files: {nodes:?}");
+
+    ui.send(r#"{"type":"practice","topic":null}"#);
+    let p = ui.until(10, "practice aid", |v| v["type"] == "push_aid" && v["aid"]["kind"] == "drill");
+    assert!(p["aid"]["payload"]["options"].as_array().unwrap().len() >= 2);
+
+    // Ephemeral: nothing about aids lands in the control plane or the evidence log.
+    assert_eq!(std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default(), events);
+    assert!(!std::fs::read_to_string(root.join(".symbiote/state.json")).unwrap().contains("validate.go\",\"label"));
+}
+
+#[test]
+fn map_is_ignored_with_flag_off() {
+    let root = workspace("mapoff");
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "track picker", |v| v["type"] == "track_picker");
+    ui.send(r#"{"type":"show_map"}"#);
+    ui.send(r#"{"type":"practice","topic":null}"#);
+    let t = Instant::now();
+    let mut line = String::new();
+    while t.elapsed() < Duration::from_millis(1500) {
+        line.clear();
+        if ui.r.read_line(&mut line).is_ok_and(|n| n > 0) {
+            let v: Value = serde_json::from_str(&line).unwrap();
+            assert_ne!(v["type"], "push_aid", "aid pushed with flags off");
+        }
+    }
+}

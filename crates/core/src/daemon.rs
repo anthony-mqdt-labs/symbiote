@@ -95,6 +95,8 @@ pub enum Msg {
     Gate { slice_id: String, jit: bool, result: Result<GateReport, String> },
     Llm { epoch: u64, kind: LlmKind, result: Result<String, LlmError> },
     Health(Result<String, LlmError>),
+    /// Deterministic graph built off the actor thread for a "Map" request.
+    Map(Graph),
     Tick,
     Shutdown,
 }
@@ -451,6 +453,7 @@ impl Daemon {
             Msg::Gate { slice_id, jit, result } => self.on_gate(slice_id, jit, result),
             Msg::Llm { epoch, kind, result } => self.on_llm(epoch, kind, result),
             Msg::Health(r) => self.apply_health(r, "recovery"),
+            Msg::Map(g) => self.on_map(g),
             Msg::Tick => return self.on_tick(),
             Msg::Shutdown => return false,
         }
@@ -497,8 +500,8 @@ impl Daemon {
                 }
             }
             ClientMsg::Control { req_id, op } => self.on_control(id, req_id, ControlSource::Agent, op),
-            // Wired by the orchestrator after round 2 (map / education).
-            ClientMsg::ShowMap | ClientMsg::Practice { .. } => {}
+            ClientMsg::ShowMap => self.show_map(),
+            ClientMsg::Practice { topic } => self.practice(topic),
         }
     }
 
@@ -529,13 +532,54 @@ impl Daemon {
         self.send_ui(&UiMsg::ConfigChanged { config });
     }
 
-    /// Ephemeral: aids go to the UI only — no `.symbiote/` write, no evidence, no SRS.
+    /// Assistant/injected aids, gated on `generative_aids`.
     fn push_aid(&mut self, aid: Aid) -> Result<(), String> {
-        if !self.live.effective.flags.generative_aids {
-            return Err("generative_aids is off".into());
+        let on = self.live.effective.flags.generative_aids;
+        self.push_aid_if(aid, on, "generative_aids")
+    }
+
+    /// Ephemeral: aids go to the UI only — no `.symbiote/` write, no evidence, no SRS.
+    /// Each source passes the flag that gates it (map → architecture_map, practice → education).
+    fn push_aid_if(&mut self, aid: Aid, enabled: bool, flag: &str) -> Result<(), String> {
+        if !enabled {
+            return Err(format!("{flag} is off"));
         }
+        let kind = serde_json::to_value(&aid.body).ok().and_then(|v| v["kind"].as_str().map(str::to_string));
+        log("info", "aid_pushed", json!({"id": aid.id, "kind": kind, "flag": flag}));
         self.send_ui(&UiMsg::PushAid { aid });
         Ok(())
+    }
+
+    // ── map / practice (Chunks 2–3) ──
+
+    fn show_map(&mut self) {
+        if !self.live.effective.flags.architecture_map {
+            return log("info", "map_ignored", json!({"reason": "architecture_map off"}));
+        }
+        let root = self.root.clone();
+        self.spawn(move || Msg::Map(crate::graph::build(&root)));
+    }
+
+    fn on_map(&mut self, graph: Graph) {
+        let focus = self.slice().map(|s| s.target_files.join(", ")).filter(|f| !f.is_empty());
+        let title = match focus {
+            Some(f) => format!("Map — focus: {f}"),
+            None => "Map".into(),
+        };
+        let aid = Aid { id: "map".into(), title, body: AidBody::Diagram(graph) };
+        let on = self.live.effective.flags.architecture_map;
+        let _ = self.push_aid_if(aid, on, "architecture_map");
+    }
+
+    /// Practice only. Tier 0 offers the slice's authored drill; the answer never reaches us.
+    fn practice(&mut self, _topic: Option<String>) {
+        if !self.live.effective.flags.education {
+            return log("info", "practice_ignored", json!({"reason": "education off"}));
+        }
+        let Some(s) = self.slice() else { return };
+        let concept = s.concepts.first().cloned().unwrap_or_else(|| s.id.clone());
+        let aid = Aid { id: "practice".into(), title: format!("Practice: {concept}"), body: AidBody::Drill(s.tier0_drill.quiz.clone()) };
+        let _ = self.push_aid_if(aid, true, "education");
     }
 
     /// Poll the config file on tick. A bad edit keeps the previous good config live.
