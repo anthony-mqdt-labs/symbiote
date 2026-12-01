@@ -50,3 +50,17 @@ options = [
 ]
 answer_index = 1
 explanation = "0.1 has no exact binary representation; integer arithmetic below 2^53 is exact."
+
+[practice]
+question = '''With this formatting, what does formatCents(-5) return?
+const abs = Math.abs(c);
+const s = `${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+return (c < 0 ? "-$" : "$") + s;'''
+options = [
+    '"$-0.05"',
+    '"-$0.5"',
+    '"-$0.05"',
+    '"-$-1.95"',
+]
+answer_index = 2
+explanation = 'Working on the absolute value keeps both parts non-negative: floor(5/100) = 0 and "5".padStart(2, "0") = "05", then the sign goes in front.'

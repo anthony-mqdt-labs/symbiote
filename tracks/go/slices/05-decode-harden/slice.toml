@@ -63,3 +63,16 @@ options = [
 ]
 answer_index = 1
 explanation = "With N = limit+1, consuming it all (N == 0) can only happen when the input exceeds the limit."
+
+[practice]
+question = '''Without the trailing-data check, what does this do?
+dec := json.NewDecoder(strings.NewReader(`{"id":"a"} {"id":"b"}`))
+err := dec.Decode(&j)'''
+options = [
+    'err is nil and j.ID == "a"; the second object is silently left unread',
+    "err reports invalid character after top-level value",
+    'err is nil and j.ID == "b" — the last value wins',
+    "err is nil but j is left empty",
+]
+answer_index = 0
+explanation = "Decoder.Decode reads one value and stops; only json.Unmarshal rejects trailing data. That's why DecodeJob must check dec.Token() returns io.EOF."

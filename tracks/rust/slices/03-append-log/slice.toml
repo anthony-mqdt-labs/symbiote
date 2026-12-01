@@ -66,3 +66,14 @@ options = [
 ]
 answer_index = 1
 explanation = "Translating at the io boundary lets callers handle 'ended mid-record' the same way std does."
+
+[practice]
+question = "LogWriter<W: Write> is generic over std::io::Write. Which of these can NOT be passed to LogWriter::new?"
+options = [
+    "Vec<u8>",
+    "std::fs::File",
+    "&mut Vec<u8>",
+    "&[u8]",
+]
+answer_index = 3
+explanation = "&[u8] implements Read, not Write. Vec<u8>, File, and &mut W for any W: Write all implement Write."

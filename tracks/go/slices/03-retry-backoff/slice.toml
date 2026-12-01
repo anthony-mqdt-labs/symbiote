@@ -63,3 +63,17 @@ options = [
 ]
 answer_index = 1
 explanation = "Sleep can't be interrupted; selecting on ctx.Done() lets cancellation end the wait immediately."
+
+[practice]
+question = '''What goes wrong with this backoff for a large attempt n?
+d := base // time.Duration
+for i := 0; i < n; i++ { d *= 2 }
+if d > max { d = max }'''
+options = [
+    "Nothing — time.Duration saturates at its maximum",
+    "It panics with an integer overflow",
+    "d can wrap to a negative or zero value, which is not > max, so the retry stops waiting",
+    "The cap is applied too late, so it waits longer than max",
+]
+answer_index = 2
+explanation = "time.Duration is an int64 and Go signed overflow wraps silently; cap inside the loop (stop doubling once d >= max) so d can never overflow."

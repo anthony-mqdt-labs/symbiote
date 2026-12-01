@@ -64,3 +64,18 @@ options = [
 ]
 answer_index = 1
 explanation = "select picks a ready case; when no case is ready and default exists, default runs without blocking."
+
+[practice]
+question = '''What does this print?
+ch := make(chan int, 1)
+ch <- 1
+select { case ch <- 2: fmt.Println("sent"); default: fmt.Println("full") }
+fmt.Println(len(ch))'''
+options = [
+    "sent, then 2",
+    "full, then 1",
+    "nothing — it deadlocks on the second send",
+    "full, then 0",
+]
+answer_index = 1
+explanation = "The buffer of 1 is already holding 1, so the send case isn't ready and default runs; len(ch) still counts the one buffered element."

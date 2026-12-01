@@ -62,3 +62,19 @@ options = [
 ]
 answer_index = 1
 explanation = '"Job-1" is stored as "job-1" but looked up as "Job-1", so the second Admit misses and returns true.'
+
+[practice]
+question = '''Admit is:
+key := strings.ToLower(j.ID)
+if d.seen[j.ID] { return false }
+d.seen[key] = true
+return true
+Which one-line change restores "reads and writes use the same normalized key"?'''
+options = [
+    "if d.seen[key] { return false }",
+    "d.seen[j.ID] = true",
+    "Guard d.seen with a sync.Mutex",
+    "Initialize d.seen with make(map[string]bool) inside Admit",
+]
+answer_index = 0
+explanation = 'Looking up the normalized key makes read and write agree. Storing j.ID instead also makes them agree but drops normalization, so "Job-1" and "job-1" would both be admitted.'

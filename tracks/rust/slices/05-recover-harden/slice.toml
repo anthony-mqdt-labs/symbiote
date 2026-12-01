@@ -65,3 +65,14 @@ options = [
 ]
 answer_index = 1
 explanation = "A torn write can't produce an impossible length; that header was never valid, so it's corruption."
+
+[practice]
+question = "The last header is intact and claims a 20-byte value (well under MAX_RECORD), but the file ends 6 bytes later. What should recover report?"
+options = [
+    "corrupt = true — stop and flag the log",
+    "A torn write: keep every record before this header, valid prefix ends at it, corrupt = false",
+    "An error — the whole log is unreadable",
+    "Keep the partial record, padding the missing bytes with zeros",
+]
+answer_index = 1
+explanation = "A plausible length with missing bytes is what a crash mid-append looks like; truncate it and keep going. Only impossible lengths or invalid contents mean corruption."

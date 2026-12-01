@@ -66,3 +66,14 @@ options = [
 ]
 answer_index = 1
 explanation = "Receiving from a closed channel returns immediately, so the ctx.Done() case becomes ready the moment cancel runs."
+
+[practice]
+question = "The producer closed jobs and every buffered job has been received. What does the next j, ok := <-jobs do?"
+options = [
+    "Blocks until someone sends again",
+    "Panics: receive from closed channel",
+    "Returns immediately with the zero-value Job and ok == false",
+    "Returns the last job sent a second time",
+]
+answer_index = 2
+explanation = "Receiving from a closed, drained channel never blocks: it yields the zero value and ok == false, which is the worker's signal to return. Only sending on a closed channel panics."

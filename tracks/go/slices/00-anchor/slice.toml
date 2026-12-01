@@ -52,3 +52,14 @@ options = [
 ]
 answer_index = 0
 explanation = "%w records the wrapped error; errors.Is unwraps the chain until it finds an equal value."
+
+[practice]
+question = 'Validate returns fmt.Errorf("validate: %v", ErrMissingID) — %v, not %w. Does errors.Is still match the sentinel?'
+options = [
+    "Yes — the message still contains the sentinel's text",
+    "No — %v formats the error into plain text, so nothing is left in the chain to unwrap",
+    "Yes — errors.Is compares error messages",
+    "it doesn't compile; %v can't format an error",
+]
+answer_index = 1
+explanation = "Only %w records the wrapped error for Unwrap; %v just embeds its text, so errors.Is sees an unrelated new error."

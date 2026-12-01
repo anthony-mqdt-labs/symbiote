@@ -67,3 +67,18 @@ options = [
 ]
 answer_index = 1
 explanation = "or_insert only inserts when the key is absent; later (newer) indexes were ignored."
+
+[practice]
+question = '''What is m["a"] after this loop?
+let mut m = HashMap::new();
+for (i, k) in ["a", "b", "a"].into_iter().enumerate() {
+    m.insert(k, i);
+}'''
+options = [
+    "0 — the first insert is kept",
+    "2 — insert overwrites, so the last write wins",
+    "It panics on the duplicate key",
+    "1 — the number of duplicates",
+]
+answer_index = 1
+explanation = "HashMap::insert replaces an existing value, which is exactly the last-write-wins rule compaction must keep."

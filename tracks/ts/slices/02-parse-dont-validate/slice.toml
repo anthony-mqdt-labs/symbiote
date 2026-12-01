@@ -63,3 +63,18 @@ options = [
 ]
 answer_index = 1
 explanation = "any disables checking; unknown keeps it on until you prove the shape."
+
+[practice]
+question = '''Under strict mode, what does tsc say?
+function keys(input: unknown) {
+  if (typeof input === "object") return Object.keys(input);
+  return [];
+}'''
+options = [
+    "Nothing — typeof narrowed input to object",
+    'Error — input may still be null, because typeof null === "object"',
+    "Error — unknown can never be narrowed",
+    "Nothing at compile time; it only fails at runtime for arrays",
+]
+answer_index = 1
+explanation = "typeof narrows unknown to object | null; you also need input !== null before Object.keys accepts it."

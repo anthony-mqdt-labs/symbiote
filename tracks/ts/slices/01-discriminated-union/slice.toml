@@ -60,3 +60,14 @@ options = [
 ]
 answer_index = 1
 explanation = 'Control-flow narrowing on the discriminant leaves only the variant whose kind is "fee".'
+
+[practice]
+question = 'You add { kind: "refund"; cents: number } to LedgerEvent but no case for it. What happens?'
+options = [
+    "Nothing until a refund is applied at runtime",
+    'tsc errors at assertNever(e): e is the "refund" variant, not never',
+    "The switch silently returns undefined for refunds",
+    "TypeScript adds the missing case automatically",
+]
+answer_index = 1
+explanation = "In default, e is narrowed to whatever no case handled; with refund unhandled it isn't never, so passing it to assertNever(x: never) fails to compile."
