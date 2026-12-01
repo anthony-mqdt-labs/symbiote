@@ -11,6 +11,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use symbiote_core::daemon::sock_path;
 
+/// Waits that include a real toolchain run (git worktree gate + go/bun/tsc). Generous because a
+/// small CI runner runs all e2e tests in parallel; a passing wait returns as soon as it matches.
+const TOOLCHAIN_WAIT_S: u64 = 120;
+
 const BIN: &str = env!("CARGO_BIN_EXE_symbiote");
 
 struct Daemon {
@@ -150,14 +154,14 @@ fn tier0_terminal_event_to_ui_objects() {
     assert_eq!(p["message"], "No pre-built track for 'haskell' and LLM is offline. Start spark or set SYMBIOTE_LLM_URL.");
 
     ui.send(r#"{"type":"start_track","track":"ts"}"#);
-    let t = ui.until(30, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
+    let t = ui.until(TOOLCHAIN_WAIT_S, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
     assert!(t["lesson"].as_str().unwrap().contains("integer cents"), "Tier 0 shows the structured lesson");
     assert!(root.join("src/money.ts").exists() && root.join("src/money.test.ts").exists());
     assert!(root.join(".symbiote/slices/00-anchor.yaml").exists());
 
     // Same failure twice → stall → mentor hint + stderr pointer pinned to the Task List.
     emit(&root, "bun test src/money.test.ts", 1);
-    ui.until(30, "first red run", |v| tasks(v) && v["steps"][0]["done"] == true && v["probe_status"] == "red");
+    ui.until(TOOLCHAIN_WAIT_S, "first red run", |v| tasks(v) && v["steps"][0]["done"] == true && v["probe_status"] == "red");
     emit(&root, "bun test src/money.test.ts", 1);
     let stalled = ui.until(30, "stall hint", |v| tasks(v) && !v["hint"].is_null());
     assert!(stalled["hint"].as_str().unwrap().contains("Number.isInteger"));
@@ -206,7 +210,7 @@ fn tier0_terminal_event_to_ui_objects() {
     assert_eq!(before.matches(r#""event":"drill_pass""#).count(), after.matches(r#""event":"drill_pass""#).count());
 
     ui.send(r#"{"type":"advance"}"#);
-    ui.until(30, "slice 01 materialized", |v| tasks(v) && v["slice_id"] == "01-discriminated-union" && v["probe_status"] == "red");
+    ui.until(TOOLCHAIN_WAIT_S, "slice 01 materialized", |v| tasks(v) && v["slice_id"] == "01-discriminated-union" && v["probe_status"] == "red");
     assert!(std::fs::read_to_string(root.join(".symbiote/blueprint.json")).unwrap().contains(r#""status": "fog""#));
 
     // Logging contract: structured JSONL with the required fields.
@@ -227,7 +231,7 @@ fn static_checks_converge_after_save_without_reprobe() {
     let _d = spawn(&root, "http://127.0.0.1:9/v1");
     let mut ui = Ui::connect(&root);
     ui.send(r#"{"type":"start_track","track":"ts"}"#);
-    ui.until(30, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
+    ui.until(TOOLCHAIN_WAIT_S, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
     solve(&root, "00-anchor", "src/money.ts");
     std::fs::write(root.join("src/stray.ts"), "export const x: number = 'nope';\n").unwrap();
     emit(&root, "bun test src/money.test.ts", 0);
@@ -343,7 +347,7 @@ fn tier1_focus_then_mid_session_fallback() {
     assert_eq!(mode["label"], "tier1 · fake-model");
 
     ui.send(r#"{"type":"start_track","track":"ts"}"#);
-    let red = ui.until(30, "slice red", |v| tasks(v) && v["probe_status"] == "red");
+    let red = ui.until(TOOLCHAIN_WAIT_S, "slice red", |v| tasks(v) && v["probe_status"] == "red");
     assert!(red["lesson"].is_null(), "Tier 1 teaches in the Focus Region, not the Tier 0 lesson");
 
     ui.send(r#"{"type":"input","text":"/hint"}"#);
@@ -378,7 +382,7 @@ fn tier1_lsp_diag_and_auto_interviewer() {
     let mut ui = Ui::connect(&root);
     ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
     ui.send(r#"{"type":"start_track","track":"ts"}"#);
-    ui.until(30, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
+    ui.until(TOOLCHAIN_WAIT_S, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
 
     // What the Neovim shim sends (one line per connection).
     let mut nv = UnixStream::connect(sock_path(&root)).unwrap();
@@ -395,16 +399,16 @@ fn tier1_lsp_diag_and_auto_interviewer() {
     // Ring 0 anchor: green → supervisor review, not an interview.
     solve(&root, "00-anchor", "src/money.ts");
     emit(&root, "bun test src/money.test.ts", 0);
-    ui.until(30, "drill 00", |v| v["type"] == "push_quiz" && !v["quiz"].is_null());
+    ui.until(TOOLCHAIN_WAIT_S, "drill 00", |v| v["type"] == "push_quiz" && !v["quiz"].is_null());
     let state: Value = serde_json::from_str(&std::fs::read_to_string(root.join(".symbiote/state.json")).unwrap()).unwrap();
     assert_ne!(state["persona"], "interviewer", "never interview on the anchor slice");
     ui.send(r#"{"type":"advance"}"#);
-    ui.until(30, "slice 01 red", |v| tasks(v) && v["slice_id"] == "01-discriminated-union" && v["probe_status"] == "red");
+    ui.until(TOOLCHAIN_WAIT_S, "slice 01 red", |v| tasks(v) && v["slice_id"] == "01-discriminated-union" && v["probe_status"] == "red");
 
     // Ring 1, green on the first run → interviewer.
     solve(&root, "01-discriminated-union", "src/events.ts");
     emit(&root, "bun test src/events.test.ts", 0);
-    ui.until(30, "drill 01", |v| v["type"] == "push_quiz" && !v["quiz"].is_null());
+    ui.until(TOOLCHAIN_WAIT_S, "drill 01", |v| v["type"] == "push_quiz" && !v["quiz"].is_null());
     let t = Instant::now();
     loop {
         let state: Value = serde_json::from_str(&std::fs::read_to_string(root.join(".symbiote/state.json")).unwrap()).unwrap();
@@ -507,7 +511,7 @@ fn map_and_practice_are_flag_gated_ephemeral_aids() {
     let mut ui = Ui::connect(&root);
     ui.until(5, "track picker", |v| v["type"] == "track_picker");
     ui.send(r#"{"type":"start_track","track":"go"}"#);
-    ui.until(60, "slice 00", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    ui.until(TOOLCHAIN_WAIT_S, "slice 00", |v| tasks(v) && v["slice_id"] == "00-anchor");
     let events = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default();
 
     ui.send(r#"{"type":"show_map"}"#);
@@ -559,7 +563,7 @@ fn tier1_assistant_aid_is_stripped_and_flag_gated_and_drill_is_practice() {
     let mut ui = Ui::connect(&root);
     ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
     ui.send(r#"{"type":"start_track","track":"go"}"#);
-    ui.until(60, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    ui.until(TOOLCHAIN_WAIT_S, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
 
     // Flag off: the block is still stripped from the Focus text and nothing is pinned.
     ui.send(r#"{"type":"input","text":"aid-demo"}"#);
@@ -612,7 +616,7 @@ fn tier1_map_gets_a_commentary_note_beside_the_deterministic_diagram() {
     let mut ui = Ui::connect(&root);
     ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
     ui.send(r#"{"type":"start_track","track":"go"}"#);
-    ui.until(60, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    ui.until(TOOLCHAIN_WAIT_S, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
     ui.send(r#"{"type":"show_map"}"#);
     ui.until(10, "map diagram", |v| v["type"] == "push_aid" && v["aid"]["id"] == "map");
     let n = ui.until(20, "map notes", |v| v["type"] == "push_aid" && v["aid"]["id"] == "map-notes");
@@ -670,7 +674,7 @@ fn diagram_command_pins_an_education_diagram_only_with_flag() {
     let mut ui = Ui::connect(&root);
     ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
     ui.send(r#"{"type":"start_track","track":"go"}"#);
-    ui.until(60, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    ui.until(TOOLCHAIN_WAIT_S, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
     let events = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default();
     ui.send(r#"{"type":"input","text":"/diagram queues"}"#);
     let d = ui.until(20, "education diagram", |v| v["type"] == "push_aid" && v["aid"]["kind"] == "diagram");
@@ -690,7 +694,7 @@ fn side_requests_never_touch_the_focus_busy_state() {
     let mut ui = Ui::connect(&root);
     ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
     ui.send(r#"{"type":"start_track","track":"go"}"#);
-    ui.until(60, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    ui.until(TOOLCHAIN_WAIT_S, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
     std::thread::sleep(Duration::from_millis(1500)); // let kickoff traffic settle
     let mut line = String::new();
     while ui.r.read_line(&mut line).is_ok_and(|n| n > 0) { line.clear(); }
