@@ -10,7 +10,7 @@ static_checks = [
     "cargo clippy --quiet --all-targets -- -D warnings",
     "cargo fmt --check",
 ]
-hint = "Three more early returns, in the documented order. key.find('\\n') gives the byte offset for NewlineInKey. The size bound is key.len() + value.len() > MAX_RECORD — the same sum recover checks."
+hint = "The doc comment lists four rules in order: which three does check_put skip today — and does each measure in bytes or in chars?"
 lesson = """
 One enum variant per reason, carrying the data to fix it:
   enum PutError { EmptyKey, KeyTooLong { len: usize }, ... }
