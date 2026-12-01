@@ -54,7 +54,7 @@ pub struct WorkspaceView {
     settings_open: bool,
     /// Last "Create config file" / "Use" failure, shown on the card.
     settings_error: Option<String>,
-    /// `Mode.reason`: why Tier 1 is unavailable, for "Connect an LLM".
+    /// `Mode.reason`: why Tier 1 is unavailable, for the LLMs list.
     mode_reason: Option<String>,
     /// Last "Detect" result; `None` until the operator clicks Detect.
     presets: Option<Vec<crate::settings::Row>>,
@@ -314,7 +314,7 @@ impl WorkspaceView {
         let path = symbiote_core::config::path();
         let exists = path.exists();
         let mut c = card("Settings").child(row(div().text_color(rgb(DIM)).child("config file"), div().font_family(MONO).text_xs().child(path.display().to_string())));
-        for (label, value) in crate::settings::summary(&self.config, |name| std::env::var_os(name).is_some()) {
+        for (label, value) in crate::settings::summary(&self.config) {
             c = c.child(row(div().text_color(rgb(DIM)).child(label), value));
         }
         c = c.child(div().text_xs().text_color(rgb(DIM)).child("Flags are read-only here: edit the file to change. Saves apply within a few seconds."));
@@ -336,12 +336,46 @@ impl WorkspaceView {
         Some(c)
     }
 
-    /// "Connect an LLM": status, Detect (probes the fixed presets off-thread), Use (writes the
-    /// operator's own config file in-process; nothing goes over the daemon socket).
+    /// "LLMs": every configured endpoint with the live status on the selected one, then Detect
+    /// (probes the fixed presets off-thread). "Use" writes the operator's own config file
+    /// in-process (`llm.selected` is file-only; nothing goes over the daemon socket); the card
+    /// then updates itself from the daemon's `ConfigChanged`/`Mode` after the hot reload.
     fn connect_llm(&self, cx: &mut Context<Self>) -> Div {
-        let status = crate::settings::llm_status(self.offline, &self.mode_label, self.mode_reason.as_deref());
-        let mut s = div().flex().flex_col().gap_2().pt_2().border_t_1().border_color(rgb(BORDER)).child(card_title("Connect an LLM"));
-        s = s.child(row(div().text_color(rgb(DIM)).child("status"), div().text_color(rgb(if self.offline { AMBER } else { GREEN })).child(status)));
+        let live = crate::settings::LiveStatus { offline: self.offline, label: &self.mode_label, reason: self.mode_reason.as_deref() };
+        let mut s = div().flex().flex_col().gap_2().pt_2().border_t_1().border_color(rgb(BORDER)).child(card_title("LLMs"));
+        for (i, r) in crate::settings::endpoint_rows(&self.config, &live, |name| std::env::var_os(name).is_some()).into_iter().enumerate() {
+            let status_color = match (r.selected, self.offline) {
+                (false, _) => DIM,
+                (true, true) => AMBER,
+                (true, false) => GREEN,
+            };
+            let detail = [r.url, r.model, r.key].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+            let mut line = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .child(div().w(px(12.0)).flex_shrink_0().text_color(rgb(status_color)).child(if r.selected { "●" } else { "" }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_color(rgb(TEXT)).child(r.id.clone()))
+                        .child(div().font_family(MONO).text_color(rgb(DIM)).child(detail))
+                        .child(div().text_color(rgb(status_color)).child(r.status)),
+                );
+            if let Some(ep) = r.use_ep {
+                line = line.child(button(SharedString::from(format!("llm-use-ep-{i}")), "Use", ACCENT).on_click(cx.listener(move |this, _, _, cx| {
+                    let res = symbiote_core::config::use_endpoint(&symbiote_core::config::path(), &ep);
+                    symbiote_core::util::log(if res.is_ok() { "info" } else { "warn" }, "config_endpoint_selected", serde_json::json!({"endpoint": ep.id, "ok": res.is_ok()}));
+                    this.settings_error = res.err().map(|e| format!("Could not select {}: {e}", ep.id));
+                    cx.notify();
+                })));
+            }
+            s = s.child(line);
+        }
         let detect = button("llm-detect", if self.detecting { "Detecting…" } else { "Detect local servers" }, ACCENT).on_click(cx.listener(|this, _, _, cx| {
             if this.detecting {
                 return;

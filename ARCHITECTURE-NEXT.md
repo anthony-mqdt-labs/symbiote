@@ -105,9 +105,10 @@ endpoints = [
 ### Control trust model
 
 All sources hit one validator (`control::apply`). Writable keys: `flags.*` (**operator source
-only**), `llm.selected` (must name an allowlisted endpoint), `llm.compile_timeout_s`, `ui.font`.
-`llm.endpoints`, `version` and `log_level` (so no client can silence the audit log) are never
-writable at runtime — that is the
+only**), `llm.compile_timeout_s`, `ui.font`. `llm.endpoints`, `version`, `llm.selected`
+(file-only, operator decision 2026-12-01: no client can reroute prompts to another configured
+endpoint; the Settings card's "Use" edits the file in-process) and `log_level` (so no client can
+silence the audit log) are never writable at runtime — that is the
 "no new destination" guarantee. **The role is never taken from the request**: the wire message has
 no `source` field, and the daemon treats every socket request as `agent` (any same-user process can
 reach the 0600 socket, so a self-declared role would be spoofable — flagged by security review

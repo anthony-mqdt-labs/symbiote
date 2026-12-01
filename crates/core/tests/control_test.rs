@@ -30,16 +30,12 @@ fn allowlisted_set_applies() {
     assert_eq!(c.ui.font.as_deref(), Some("Iosevka"));
     // log_level is file-only: an agent must not be able to silence the audit log (audit M1).
     assert!(set(&mut live, Agent, "log_level", json!("error")).is_err());
-    set(&mut live, Assistant, "llm.selected", json!("a")).unwrap();
-    set(&mut live, Agent, "llm.compile_timeout_s", json!(60)).unwrap();
+    set(&mut live, Assistant, "llm.compile_timeout_s", json!(60)).unwrap();
     assert_eq!(live.effective.ui.font.as_deref(), Some("Iosevka"));
     assert_eq!(live.effective.log_level, "debug", "default unchanged");
-    assert_eq!(live.effective.llm.selected.as_deref(), Some("a"));
     assert_eq!(live.effective.llm.compile_timeout_s, Some(60));
     // The file base is untouched: overlay only, no persistence.
     assert_eq!(live.file, with_endpoints(&["a"]));
-    set(&mut live, Agent, "llm.selected", Value::Null).unwrap();
-    assert_eq!(live.effective.llm.selected, None);
 }
 
 #[test]
@@ -70,12 +66,21 @@ fn endpoints_version_and_unknown_keys_denied() {
     assert_eq!(live.effective, before);
 }
 
+/// Operator decision 2026-12-01: `llm.selected` is file-only (switch it with the Settings
+/// card's "Use", which edits the file). No source may set it over control, known id or not.
 #[test]
-fn selected_must_be_known_endpoint() {
-    let mut live = Live::new(with_endpoints(&["a"]));
-    let err = set(&mut live, Operator, "llm.selected", json!("ghost")).unwrap_err();
-    assert!(!err.contains("ghost"), "error echoes the value: {err}");
-    assert_eq!(live.effective.llm.selected, None);
+fn selected_is_file_only() {
+    let mut file = with_endpoints(&["a", "b"]);
+    file.llm.selected = Some("a".into());
+    let mut live = Live::new(file);
+    let before = live.effective.clone();
+    for src in [Agent, Assistant, Operator] {
+        for v in [json!("b"), json!("a"), json!("ghost"), Value::Null] {
+            let err = set(&mut live, src, "llm.selected", v).unwrap_err();
+            assert!(!err.contains("ghost"), "error echoes the value: {err}");
+        }
+    }
+    assert_eq!(live.effective, before);
 }
 
 #[test]
@@ -101,16 +106,16 @@ fn overlay_survives_reload_file() {
 }
 
 #[test]
-fn overlay_entry_invalidated_by_new_file_is_dropped() {
-    let mut live = Live::new(with_endpoints(&["a", "b"]));
-    set(&mut live, Agent, "llm.selected", json!("b")).unwrap();
+fn file_selection_follows_reload_under_overlay() {
+    let mut file = with_endpoints(&["a", "b"]);
+    file.llm.selected = Some("b".into());
+    let mut live = Live::new(file);
     set(&mut live, Agent, "ui.font", json!("Mono")).unwrap();
-    live.reload_file(with_endpoints(&["a"]));
-    assert_eq!(live.effective.llm.selected, None);
+    let mut next = with_endpoints(&["a"]);
+    next.llm.selected = Some("a".into());
+    live.reload_file(next);
+    assert_eq!(live.effective.llm.selected.as_deref(), Some("a"));
     assert_eq!(live.effective.ui.font.as_deref(), Some("Mono"));
-    // Dropped for good: restoring the endpoint does not resurrect the selection.
-    live.reload_file(with_endpoints(&["a", "b"]));
-    assert_eq!(live.effective.llm.selected, None);
 }
 
 #[test]

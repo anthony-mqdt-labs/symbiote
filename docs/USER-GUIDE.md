@@ -46,10 +46,19 @@ compilation, and role-shifting. It activates once an endpoint is configured and 
 
 ## Connect an LLM
 
-Easiest: open Settings (the gear in the workspace header) → Connect an LLM → Detect local servers.
-Each preset (Ollama, LM Studio, spark) shows reachable/not running; click Use on a reachable one.
-Symbiote adds it to your config.toml (keeping your comments), selects it, and switches to Tier 1
-within a few seconds. A model you pinned with `model = ...` is kept.
+Open Settings (the gear in the workspace header). The **LLMs** list shows every endpoint in your
+config: id, url, pinned model (or "auto"), and the key's env var name with set/unset (never the
+key). The selected one is marked ● with its live status — "in use · Tier 1 · <model>", or
+"selected · Tier 0 — <reason>" when it can't be reached. With nothing selected, "legacy env /
+default" is in use. Click **Use** on any other row to switch to it: Symbiote writes
+`llm.selected` in your config.toml (keeping its pinned model, key name and your comments), and
+the list updates within a few seconds. `llm.selected` can only be changed this way or by editing
+the file — never over `symbiote control`.
+
+No endpoint yet? Click **Detect local servers**. Each preset (Ollama, LM Studio, spark) shows
+reachable/not running; click Use on a reachable one. Symbiote adds it to your config.toml,
+selects it, and switches to Tier 1 within a few seconds. A model you pinned with `model = ...` is
+kept.
 
 Any OpenAI-compatible endpoint also works by hand. Edit `~/.config/symbiote/config.toml` (create it
 if absent), or use the Settings card's **Create config file** button:
