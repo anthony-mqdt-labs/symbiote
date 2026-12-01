@@ -1,11 +1,11 @@
 //! `symbiote` CLI: daemon, zsh hook emitter, `run` wrapper, and track self-verification.
 
 use serde_json::json;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use symbiote_core::daemon::{self, resolve_root, send_once};
-use symbiote_core::model::ClientMsg;
+use symbiote_core::model::{ClientMsg, ControlOp, ControlSource, UiMsg};
 use symbiote_core::util::{init_log, log, now_ms};
 use symbiote_core::{track, verify};
 
@@ -14,7 +14,10 @@ const USAGE: &str = "usage:
   symbiote emit cmd_end --exit N --duration MS [--pipestatus a,b] -- CMD...
   symbiote run -- CMD...            run through a pipe, report output to the daemon
   symbiote tracks                   list bundled tracks
-  symbiote verify-track <id|all> [--git] [--keep]";
+  symbiote verify-track <id|all> [--git] [--keep]
+  symbiote control get|reload [--root DIR] [--operator]
+  symbiote control set <key> <json-value> [--root DIR] [--operator]
+  symbiote control inject-aid <json-file> [--root DIR] [--operator]   (debug builds only)";
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
@@ -55,6 +58,7 @@ fn main() -> ExitCode {
             0
         }
         "verify-track" => verify_tracks(&args),
+        "control" => control(&args),
         _ => {
             eprintln!("{USAGE}");
             2
@@ -79,6 +83,83 @@ fn emit(args: &[String]) -> u8 {
         log("warn", "emit_failed", json!({"message": e.to_string()}));
     }
     0
+}
+
+/// `symbiote control …`: one typed request over the daemon socket; never spawns a daemon.
+fn control(args: &[String]) -> u8 {
+    let mut pos: Vec<&str> = vec![];
+    let mut it = args[2..].iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--root" => {
+                it.next();
+            }
+            "--operator" => {}
+            _ => pos.push(a),
+        }
+    }
+    let op = match pos.as_slice() {
+        ["get"] => ControlOp::Get,
+        ["reload"] => ControlOp::Reload,
+        ["set", key, value] => match serde_json::from_str(value) {
+            Ok(value) => ControlOp::Set { key: key.to_string(), value },
+            Err(e) => {
+                eprintln!("symbiote control: value is not JSON ({e}); quote strings, e.g. '\"Mono\"'");
+                return 2;
+            }
+        },
+        ["inject-aid", file] => match std::fs::read_to_string(file).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())) {
+            Ok(aid) => ControlOp::InjectAid { aid },
+            Err(e) => {
+                eprintln!("symbiote control: aid file: {e}");
+                return 2;
+            }
+        },
+        _ => {
+            eprintln!("{USAGE}");
+            return 2;
+        }
+    };
+    let source = if args.iter().any(|a| a == "--operator") { ControlSource::Operator } else { ControlSource::Agent };
+    let req_id = format!("cli-{}-{}", std::process::id(), now_ms());
+    let root = resolve_root(flag(args, "--root").map(PathBuf::from));
+    let sock = std::env::var_os("SYMBIOTE_SOCK").map(PathBuf::from).unwrap_or_else(|| daemon::sock_path(&root));
+    match control_roundtrip(&sock, ClientMsg::Control { req_id: req_id.clone(), source, op }, &req_id) {
+        Ok(reply) => {
+            println!("{}", serde_json::to_string_pretty(&reply).unwrap_or_default());
+            u8::from(!matches!(reply, UiMsg::ControlResult { ok: true, .. }))
+        }
+        Err(e) => {
+            eprintln!("symbiote control: {e} (is the daemon running at {}?)", root.display());
+            1
+        }
+    }
+}
+
+fn control_roundtrip(sock: &std::path::Path, msg: ClientMsg, req_id: &str) -> std::io::Result<UiMsg> {
+    let timeout = std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + timeout;
+    let mut s = std::os::unix::net::UnixStream::connect(sock)?;
+    s.set_write_timeout(Some(timeout))?;
+    s.write_all(format!("{}\n", serde_json::to_string(&msg)?).as_bytes())?;
+    let mut r = BufReader::new(s);
+    let mut line = String::new();
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "no reply within 5s"));
+        }
+        r.get_ref().set_read_timeout(Some(left))?;
+        line.clear();
+        if r.read_line(&mut line)? == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "daemon closed the connection"));
+        }
+        if let Ok(m @ UiMsg::ControlResult { .. }) = serde_json::from_str::<UiMsg>(&line) {
+            if matches!(&m, UiMsg::ControlResult { req_id: r, .. } if r == req_id) {
+                return Ok(m);
+            }
+        }
+    }
 }
 
 /// `symbiote run <cmd>`: tee output to the terminal and hand the daemon the captured head.
