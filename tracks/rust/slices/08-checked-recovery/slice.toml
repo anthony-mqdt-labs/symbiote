@@ -10,7 +10,7 @@ static_checks = [
     "cargo clippy --quiet --all-targets -- -D warnings",
     "cargo fmt --check",
 ]
-hint = "Only open changes. Read crc + both lengths from the 12-byte head yourself; cap key_len + val_len at MAX_RECORD before slicing. Compute end, take buf.get(start+CRC_LEN..end) (None = torn), compare crc32(body) with the stored crc. On mismatch: corrupt = end < buf.len()."
+hint = "Before open trusts a frame, what must it check about the frame's claimed lengths, its bytes, and whether anything comes after it?"
 lesson = """
 A length prefix tells you where a record ends; a checksum tells you if it's true.
   [crc32(body): u32][key_len][val_len][key][value]
@@ -76,9 +76,9 @@ explanation = "A crash mid-append can leave a last frame whose bytes are partly 
 question = "Why put the CRC over the whole record (header + key + value) instead of just the value?"
 options = [
     "It is faster to compute",
-    "A flipped bit in a length or key would otherwise pass the check and misframe or misroute the record",
+    "A flipped bit in the key would otherwise pass the check and file the value under the wrong key",
     "CRC-32 can only cover at most 8 bytes",
     "So the CRC can be skipped for tombstones",
 ]
 answer_index = 1
-explanation = "Every byte that decides what the record means must be covered; a corrupted length silently shifts every frame after it."
+explanation = "A flipped key bit would pass a value-only CRC and file the value under the wrong key."

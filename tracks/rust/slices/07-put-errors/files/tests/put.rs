@@ -6,6 +6,8 @@ use kvlog::recover::MAX_RECORD;
 fn put_limits_table() {
     let long_key = "k".repeat(MAX_KEY_LEN + 1);
     let max_key = "k".repeat(MAX_KEY_LEN);
+    // 'é' is 2 bytes in UTF-8: this key is over the limit in bytes but under it in chars.
+    let wide_key = "é".repeat(MAX_KEY_LEN / 2 + 1);
     let cases: Vec<(&str, &str, usize, Result<(), PutError>)> = vec![
         ("ok", "a", 1, Ok(())),
         ("empty key", "", 1, Err(PutError::EmptyKey)),
@@ -21,6 +23,20 @@ fn put_limits_table() {
         (
             "newline",
             "ab\ncd",
+            1,
+            Err(PutError::NewlineInKey { at: 2 }),
+        ),
+        (
+            "multibyte key over in bytes",
+            &wide_key,
+            0,
+            Err(PutError::KeyTooLong {
+                len: MAX_KEY_LEN + 2,
+            }),
+        ),
+        (
+            "newline offset is in bytes",
+            "é\n",
             1,
             Err(PutError::NewlineInKey { at: 2 }),
         ),
