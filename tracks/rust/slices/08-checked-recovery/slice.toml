@@ -1,0 +1,84 @@
+id = "08-checked-recovery"
+ring = 4
+goal = "Open a checksummed log by rebuilding the index from frames that verify: drop a damaged last frame, flag damage mid-log, cap lengths"
+target_files = [
+    "src/checked.rs",
+    "tests/checked.rs",
+]
+probe_cmd = "cargo test --test checked"
+static_checks = [
+    "cargo clippy --quiet --all-targets -- -D warnings",
+    "cargo fmt --check",
+]
+hint = "Only open changes. Read crc + both lengths from the 12-byte head yourself; cap key_len + val_len at MAX_RECORD before slicing. Compute end, take buf.get(start+CRC_LEN..end) (None = torn), compare crc32(body) with the stored crc. On mismatch: corrupt = end < buf.len()."
+lesson = """
+A length prefix tells you where a record ends; a checksum tells you if it's true.
+  [crc32(body): u32][key_len][val_len][key][value]
+Open = replay every verified frame into a fresh index. On a bad frame:
+  short / bad CRC, nothing after   -> torn last write: drop it
+  bad CRC, more bytes after        -> corruption: stop and flag
+  length > MAX_RECORD              -> corruption, before slicing
+Never apply a frame you haven't verified — a flipped bit becomes a value.
+"""
+trigger_words = [
+    "checksum",
+    "CRC-32",
+    "index rebuild",
+    "torn write vs corruption",
+]
+story_template = "Recovery trusted any frame that decoded, so a single flipped bit on disk became a silently wrong value after restart. I put a CRC-32 in front of every record and made open rebuild the index only from frames that verify — a damaged last frame is dropped as a torn write, damage mid-log stops and flags corruption — with tests that flip bytes in each position."
+concepts = [
+    "checksums",
+    "index-rebuild",
+    "crash-recovery",
+]
+requires = [
+    "02-borrowed-index",
+    "05-recover-harden",
+]
+
+[[say_this_not_that]]
+avoid = "it checks the file isn't broken"
+say = "open applies only frames whose CRC-32 matches; a bad last frame is a torn write and is truncated, a bad frame with data after it is corruption and stops recovery"
+
+[[glossary]]
+term = "Checksum (CRC-32)"
+definition = "A 32-bit fingerprint of a frame's bytes stored beside it; recomputing it on read detects bit flips and partial writes that still happen to decode."
+avoid = [
+    "hash",
+    "encryption",
+]
+
+[[glossary]]
+term = "Index rebuild"
+definition = "Reconstructing the in-memory key → value map on startup by replaying the log; the log is the source of truth, the index is derived."
+avoid = ["reload cache"]
+
+[[wire]]
+file = "src/lib.rs"
+line = "pub mod checked;"
+
+[tier0_drill]
+prompt = "Run the probe on the stub. Look at damaged_last_frame_is_a_torn_write: which value did the stub put in the index, and where did it come from?"
+
+[tier0_drill.quiz]
+question = "The last frame decodes fine but its CRC doesn't match, and no bytes follow it. What should open do?"
+options = [
+    "Apply it — it decoded, so it's valid",
+    "Drop it and report a torn write: valid_len ends before it, corrupt = false",
+    "Flag the whole log corrupt and return an empty index",
+    "Retry reading the frame",
+]
+answer_index = 1
+explanation = "A crash mid-append can leave a last frame whose bytes are partly old garbage. Nothing depends on it, so drop it; only damage with records after it is corruption."
+
+[practice]
+question = "Why put the CRC over the whole record (header + key + value) instead of just the value?"
+options = [
+    "It is faster to compute",
+    "A flipped bit in a length or key would otherwise pass the check and misframe or misroute the record",
+    "CRC-32 can only cover at most 8 bytes",
+    "So the CRC can be skipped for tombstones",
+]
+answer_index = 1
+explanation = "Every byte that decides what the record means must be covered; a corrupted length silently shifts every frame after it."

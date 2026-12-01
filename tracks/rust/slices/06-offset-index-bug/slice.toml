@@ -1,0 +1,85 @@
+id = "06-offset-index-bug"
+ring = 2
+goal = "tests/offsets.rs is red. Find the invariant build_offsets breaks and fix it by moving one line"
+target_files = [
+    "src/offsets.rs",
+    "tests/offsets.rs",
+]
+probe_cmd = "cargo test --test offsets"
+static_checks = [
+    "cargo clippy --quiet --all-targets -- -D warnings",
+    "cargo fmt --check",
+]
+hint = "Print pos next to each key while scanning. Is it the record's start or the byte just past it when the key is inserted?"
+lesson = """
+Read & Defend: an index is only as good as the invariant it promises.
+  offsets[k] == byte where k's newest record STARTS
+A cursor loop has two moments: before and after you advance.
+  let (rec, used) = decode(&log[pos..])?;
+  // pos is the start here
+  pos += used;
+  // pos is the start of the NEXT record here
+"""
+trigger_words = [
+    "offset index",
+    "loop invariant",
+    "off-by-one-record",
+    "hash index",
+]
+story_template = "Reads through the offset index were returning the wrong key's value, or nothing, for the last record. I traced it to the scan advancing the cursor before recording the offset, so every entry pointed one record late; I moved the insert above the advance and added a test that every offset decodes to its own key."
+concepts = [
+    "loop-invariants",
+    "offset-index",
+]
+requires = ["01-record-codec"]
+
+[[say_this_not_that]]
+avoid = "the offsets were a bit off"
+say = "build_offsets recorded pos after advancing, so each entry pointed at the next record; the invariant is that an offset is where its key's newest record starts"
+
+[[glossary]]
+term = "Offset index"
+definition = "A map from key to the byte position of its newest record, so a read decodes one record instead of keeping every value in memory (Bitcask's keydir)."
+avoid = [
+    "cache",
+    "pointer table",
+]
+
+[[glossary]]
+term = "Loop invariant"
+definition = "A fact that holds at a fixed point of every iteration — here, that pos is the start of an undecoded record at the top of the loop."
+avoid = ["assumption"]
+
+[[wire]]
+file = "src/lib.rs"
+line = "pub mod offsets;"
+
+[tier0_drill]
+prompt = "Before fixing, predict what offsets[\"a\"] is for a log holding only a=1 (key 1 byte, value 1 byte). Run the probe and check."
+
+[tier0_drill.quiz]
+question = "With the bug, what does the offset index store for the last record in the log?"
+options = [
+    "0 — the start of the log",
+    "log.len() — one past the end, so read_at decodes an empty slice and finds nothing",
+    "The offset of the record before it",
+    "It panics while building the index",
+]
+answer_index = 1
+explanation = "pos is advanced before the insert, so each key gets the start of the next record; the last record's next start is the end of the log."
+
+[practice]
+question = '''A log holds two records, each 10 bytes. What does this loop record for the second key?
+let mut pos = 0;
+for rec in records {
+    offsets.insert(rec.key, pos);
+    pos += 10;
+}'''
+options = [
+    "0",
+    "10 — the insert reads pos before the advance",
+    "20",
+    "It depends on HashMap ordering",
+]
+answer_index = 1
+explanation = "Insert-then-advance records each record's start: 0 for the first, 10 for the second. The bug swapped that order."

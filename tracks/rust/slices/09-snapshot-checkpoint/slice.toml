@@ -1,0 +1,84 @@
+id = "09-snapshot-checkpoint"
+ring = 4
+goal = "Bound log growth: checkpoint folds snapshot + log into a new snapshot and truncates the log, preserving the last write per key"
+target_files = [
+    "src/snapshot.rs",
+    "tests/snapshot.rs",
+]
+probe_cmd = "cargo test --test snapshot"
+static_checks = [
+    "cargo clippy --quiet --all-targets -- -D warnings",
+    "cargo fmt --check",
+]
+hint = "live() already computes exactly what a reader sees: snapshot, then log, through compact. The new snapshot is that, encoded."
+lesson = """
+A snapshot is a fold, not a copy of the log tail:
+  snapshot' = compact(snapshot ++ log)    // then log = []
+The checkpoint contract, testable without a disk:
+  live() before == live() after
+  one record per live key; no tombstones needed in the base
+On real files: write the new snapshot to a temp file, fsync, rename,
+THEN truncate the log — a crash in between replays a few writes twice,
+which last-write-wins makes harmless.
+"""
+trigger_words = [
+    "snapshot",
+    "checkpoint",
+    "log truncation",
+    "bounded growth",
+]
+story_template = "The log grew forever, so restart time grew with total writes, not live keys. I added a checkpoint that folds the previous snapshot and the log through compaction into a new snapshot and truncates the log; tests prove state is identical across checkpoints, deletes stay deleted, and the snapshot holds one record per live key."
+concepts = [
+    "snapshots",
+    "bounded-growth",
+]
+requires = [
+    "03-append-log",
+    "04-compact-bug",
+]
+
+[[say_this_not_that]]
+avoid = "checkpoint saves the log into a snapshot"
+say = "checkpoint folds the previous snapshot and the log through compaction into a new snapshot, then truncates the log; live state is unchanged"
+
+[[glossary]]
+term = "Checkpoint"
+definition = "Replacing a log prefix with a snapshot of the state it produced, so recovery replays only what came after."
+avoid = [
+    "backup",
+    "save",
+]
+
+[[glossary]]
+term = "Fold"
+definition = "Combining an accumulated state with new input to get the next state: new snapshot = old snapshot + log."
+avoid = ["merge"]
+
+[[wire]]
+file = "src/lib.rs"
+line = "pub mod snapshot;"
+
+[tier0_drill]
+prompt = "Before fixing, trace second_checkpoint_keeps_keys_from_the_first by hand: what does the snapshot hold after each checkpoint? Then run the probe."
+
+[tier0_drill.quiz]
+question = "With the stub, a is put, checkpointed, then b is put and checkpointed. What does get(\"a\") return?"
+options = [
+    "Some(\"1\") — snapshots accumulate",
+    "None — the second checkpoint rebuilt the snapshot from the log alone, dropping a",
+    "It panics on an empty log",
+    "Some(\"1\") but only until restart",
+]
+answer_index = 1
+explanation = "The stub overwrites the snapshot with compact(log). Keys that lived only in the old snapshot vanish."
+
+[practice]
+question = "The snapshot holds a=1. The log holds a tombstone for a. After a correct checkpoint, what does the new snapshot contain for a?"
+options = [
+    "a=1 — snapshots never lose data",
+    "A tombstone record for a",
+    "Nothing — compact drops a, and with no older base to shadow, no tombstone is needed",
+    "Both a=1 and the tombstone",
+]
+answer_index = 2
+explanation = "The snapshot is the base of everything; a deleted key simply isn't in it. Tombstones only matter in the log, where they shadow older records."
