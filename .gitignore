@@ -1,3 +1,5 @@
 target/
 logs/
 .symbiote/
+.claude/worktrees/
+dist/
