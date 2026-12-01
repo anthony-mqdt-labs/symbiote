@@ -52,8 +52,13 @@ pub struct WorkspaceView {
     config: Config,
     /// Settings card visibility (gear button). Hidden by default.
     settings_open: bool,
-    /// Last "Create config file" failure, shown on the card.
+    /// Last "Create config file" / "Use" failure, shown on the card.
     settings_error: Option<String>,
+    /// `Mode.reason`: why Tier 1 is unavailable, for "Connect an LLM".
+    mode_reason: Option<String>,
+    /// Last "Detect" result; `None` until the operator clicks Detect.
+    presets: Option<Vec<crate::settings::Row>>,
+    detecting: bool,
 }
 
 /// Fisher–Yates with a time-seeded xorshift. Not security-relevant; just unbiased placement.
@@ -191,14 +196,18 @@ impl WorkspaceView {
             config: Config::default(),
             settings_open: crate::settings::open_by_default(),
             settings_error: None,
+            mode_reason: None,
+            presets: None,
+            detecting: false,
         }
     }
 
     fn apply(&mut self, m: UiMsg, cx: &mut Context<Self>) {
         match m {
-            UiMsg::Mode { offline, label, .. } => {
+            UiMsg::Mode { offline, label, reason, .. } => {
                 self.offline = offline;
                 self.mode_label = label;
+                self.mode_reason = reason;
             }
             UiMsg::SetFocus { text, busy } => {
                 self.focus_text = text;
@@ -297,7 +306,7 @@ impl WorkspaceView {
             .child(div().flex().items_center().gap_2().child(pill(if self.offline { "Tier 0".to_string() } else { self.mode_label.clone() }, color)).child(gear))
     }
 
-    /// Read-only view of the live config; the file is the only way to change it.
+    /// Live config view. Values change only via the file, or the operator's own "Use" click.
     fn settings_card(&self, cx: &mut Context<Self>) -> Option<Div> {
         if !self.settings_open {
             return None;
@@ -320,10 +329,58 @@ impl WorkspaceView {
             }))
         };
         c = c.child(div().flex().child(action));
+        c = c.child(self.connect_llm(cx));
         if let Some(e) = &self.settings_error {
             c = c.child(div().text_xs().text_color(rgb(RED)).child(e.clone()));
         }
         Some(c)
+    }
+
+    /// "Connect an LLM": status, Detect (probes the fixed presets off-thread), Use (writes the
+    /// operator's own config file in-process; nothing goes over the daemon socket).
+    fn connect_llm(&self, cx: &mut Context<Self>) -> Div {
+        let status = crate::settings::llm_status(self.offline, &self.mode_label, self.mode_reason.as_deref());
+        let mut s = div().flex().flex_col().gap_2().pt_2().border_t_1().border_color(rgb(BORDER)).child(card_title("Connect an LLM"));
+        s = s.child(row(div().text_color(rgb(DIM)).child("status"), div().text_color(rgb(if self.offline { AMBER } else { GREEN })).child(status)));
+        let detect = button("llm-detect", if self.detecting { "Detecting…" } else { "Detect local servers" }, ACCENT).on_click(cx.listener(|this, _, _, cx| {
+            if this.detecting {
+                return;
+            }
+            this.detecting = true;
+            let task = cx.background_executor().spawn(async { crate::settings::detect() });
+            cx.spawn(async move |this, cx| {
+                let results = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.presets = Some(crate::settings::preset_rows(&results));
+                    this.detecting = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
+        }));
+        s = s.child(div().flex().child(detect));
+        for r in self.presets.iter().flatten() {
+            let mut line = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .child(div().w(px(72.0)).flex_shrink_0().text_color(rgb(TEXT)).child(r.label))
+                .child(div().flex_1().min_w_0().text_color(rgb(if r.usable { GREEN } else { DIM })).child(r.status.clone()));
+            if r.usable {
+                let (id, url) = (r.id, r.url);
+                line = line.child(button(SharedString::from(format!("llm-use-{id}")), "Use", ACCENT).on_click(cx.listener(move |this, _, _, cx| {
+                    let ep = Endpoint { id: id.into(), url: url.into(), model: None, key_env: None };
+                    let res = symbiote_core::config::use_endpoint(&symbiote_core::config::path(), &ep);
+                    symbiote_core::util::log(if res.is_ok() { "info" } else { "warn" }, "config_endpoint_selected", serde_json::json!({"endpoint": id, "ok": res.is_ok()}));
+                    this.settings_error = res.err().map(|e| format!("Could not select {id}: {e}"));
+                    cx.notify();
+                })));
+            }
+            s = s.child(line);
+        }
+        s
     }
 
     fn focus_region(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

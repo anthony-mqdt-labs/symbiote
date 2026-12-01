@@ -258,3 +258,124 @@ fn write_template_never_overwrites() {
     assert_eq!(std::fs::read(&p).unwrap(), before);
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
 }
+
+// ── use_endpoint (settings card "Use" button) ──────────────────────────────
+
+fn ep(id: &str, url: &str) -> symbiote_core::model::Endpoint {
+    symbiote_core::model::Endpoint { id: id.into(), url: url.into(), model: None, key_env: None }
+}
+
+const OPERATOR_FILE: &str = r#"# my own header comment
+version = 1
+log_level = "info"   # trailing comment on log_level
+
+[flags]
+# education is on for this machine
+education = true
+
+[llm]
+# pick the cloud one when travelling
+selected = "cloud"
+
+# the cloud endpoint; key lives in my shell profile
+[[llm.endpoints]]
+id = "cloud"
+url = "https://api.example.com/v1"
+model = "big"
+key_env = "CLOUD_API_KEY"
+
+# local ollama, pinned model
+[[llm.endpoints]]
+id = "ollama"
+url = "http://127.0.0.1:11434/v1"
+model = "qwen3.5"
+"#;
+
+#[test]
+fn use_endpoint_preserves_comments_and_appends() {
+    let p = tmp_file(Some(OPERATOR_FILE));
+    config::use_endpoint(&p, &ep("lmstudio", "http://127.0.0.1:1234/v1")).unwrap();
+    let out = std::fs::read_to_string(&p).unwrap();
+    for line in [
+        "# my own header comment",
+        "log_level = \"info\"   # trailing comment on log_level",
+        "# education is on for this machine",
+        "# pick the cloud one when travelling",
+        "# the cloud endpoint; key lives in my shell profile",
+        "# local ollama, pinned model",
+        "key_env = \"CLOUD_API_KEY\"",
+    ] {
+        assert!(out.lines().any(|l| l == line), "lost {line:?} in:\n{out}");
+    }
+    // Everything before `selected` is byte-identical.
+    let head = &OPERATOR_FILE[..OPERATOR_FILE.find("selected =").unwrap()];
+    assert!(out.starts_with(head), "head changed:\n{out}");
+    let c = config::load(&p).unwrap();
+    assert_eq!(c.llm.selected.as_deref(), Some("lmstudio"));
+    assert_eq!(c.llm.endpoints.len(), 3);
+    assert_eq!(c.llm.endpoints[2], ep("lmstudio", "http://127.0.0.1:1234/v1"));
+    assert!(c.flags.education && c.log_level == "info", "unrelated values kept");
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn use_endpoint_updates_existing_id_not_duplicate() {
+    let p = tmp_file(Some(OPERATOR_FILE));
+    config::use_endpoint(&p, &ep("ollama", "http://localhost:11434/v1")).unwrap();
+    let c = config::load(&p).unwrap();
+    assert_eq!(c.llm.endpoints.len(), 2);
+    assert_eq!(c.llm.selected.as_deref(), Some("ollama"));
+    // model = None means auto-pick: the pinned model is dropped, the url updated.
+    assert_eq!(c.llm.endpoints[1], ep("ollama", "http://localhost:11434/v1"));
+    assert_eq!(c.llm.endpoints[0].key_env.as_deref(), Some("CLOUD_API_KEY"));
+    let out = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(out.matches("id = \"ollama\"").count(), 1, "{out}");
+    assert!(out.contains("# local ollama, pinned model"), "{out}");
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn use_endpoint_handles_inline_endpoint_array() {
+    let p = tmp_file(Some("# inline style\n[llm]\nendpoints = [\n  { id = \"spark\", url = \"http://127.0.0.1:8102/v1\" }, # mine\n]\n"));
+    config::use_endpoint(&p, &ep("ollama", "http://127.0.0.1:11434/v1")).unwrap();
+    let out = std::fs::read_to_string(&p).unwrap();
+    assert!(out.contains("# inline style") && out.contains("# mine"), "{out}");
+    let c = config::load(&p).unwrap();
+    assert_eq!(c.llm.selected.as_deref(), Some("ollama"));
+    assert_eq!(c.llm.endpoints.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["spark", "ollama"]);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn use_endpoint_missing_file_starts_from_template() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp_file(None).parent().unwrap().to_path_buf();
+    let p = dir.join("nested").join("config.toml");
+    config::use_endpoint(&p, &ep("ollama", "http://127.0.0.1:11434/v1")).unwrap();
+    let out = std::fs::read_to_string(&p).unwrap();
+    assert!(out.starts_with("# Symbiote operator config."), "{out}");
+    assert!(out.contains("# If an endpoint needs an API key"), "template comments kept:\n{out}");
+    let c = config::load(&p).unwrap();
+    assert_eq!(c.llm.selected.as_deref(), Some("ollama"));
+    assert_eq!(c.llm.endpoints, vec![ep("ollama", "http://127.0.0.1:11434/v1")]);
+    assert!(!c.flags.generative_aids && !c.flags.architecture_map && !c.flags.education);
+    assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::read_dir(p.parent().unwrap()).unwrap().count(), 1, "no temp file left");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn use_endpoint_invalid_is_err_and_file_unchanged() {
+    let p = tmp_file(Some(OPERATOR_FILE));
+    let e = config::use_endpoint(&p, &ep("bad", "ftp://127.0.0.1/v1")).unwrap_err();
+    assert!(e.contains("http"), "{e}");
+    assert!(config::use_endpoint(&p, &ep("Bad Id", "http://127.0.0.1:1/v1")).is_err());
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), OPERATOR_FILE);
+    assert_eq!(std::fs::read_dir(p.parent().unwrap()).unwrap().count(), 1, "no temp file left");
+    // Missing file + invalid endpoint → still nothing written.
+    let q = tmp_file(None);
+    assert!(config::use_endpoint(&q, &ep("bad", "ftp://x/v1")).is_err());
+    assert!(!q.exists());
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    let _ = std::fs::remove_dir_all(q.parent().unwrap());
+}
