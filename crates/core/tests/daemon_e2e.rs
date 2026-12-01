@@ -570,3 +570,32 @@ fn tier1_map_gets_a_commentary_note_beside_the_deterministic_diagram() {
     assert_eq!(n["aid"]["kind"], "steps");
     assert!(n["aid"]["payload"][0].as_str().unwrap().contains("validate.go"));
 }
+
+#[test]
+fn aids_vanish_on_daemon_restart() {
+    let root = workspace("restart");
+    std::fs::write(root.join("config.yaml"), "flags: { generative_aids: true }\n").unwrap();
+    let mut d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "hello", |v| v["type"] == "config_changed");
+    ui.send(r#"{"type":"control","req_id":"i","op":{"op":"inject_aid","aid":{"id":"keep-me","title":"t","kind":"steps","payload":["x"]}}}"#);
+    ui.until(5, "aid pushed", |v| v["type"] == "push_aid" && v["aid"]["id"] == "keep-me");
+    let _ = d.child.kill();
+    let _ = d.child.wait();
+    std::mem::forget(d); // keep the workspace; the second daemon's guard cleans it up
+    let _d2 = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui2 = Ui::connect(&root);
+    ui2.until(5, "hello after restart", |v| v["type"] == "config_changed");
+    let t = Instant::now();
+    let mut line = String::new();
+    while t.elapsed() < Duration::from_millis(1500) {
+        line.clear();
+        if ui2.r.read_line(&mut line).is_ok_and(|n| n > 0) {
+            assert!(!line.contains("keep-me"), "aid survived a restart: {line}");
+        }
+    }
+    let dir = std::fs::read_dir(root.join(".symbiote")).unwrap();
+    for e in dir.flatten().filter(|e| e.path().is_file()) {
+        assert!(!std::fs::read_to_string(e.path()).unwrap_or_default().contains("keep-me"), "aid persisted in {:?}", e.path());
+    }
+}

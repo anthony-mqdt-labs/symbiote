@@ -82,3 +82,4 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 ## T-mapnotes — Chunk 2 AI annotation layer (orchestrator)
 - `tier1_map_gets_a_commentary_note_beside_the_deterministic_diagram` RED: `timed out waiting for map notes`. GREEN. Gate: workspace 110 passed / 0 failed, clippy clean, `SMOKE OK … (flags off)`.
 - The diagram is unchanged and deterministic; notes are a separate `map-notes` Steps card titled "(assistant)", gated on `architecture_map`, Tier 1 only.
+- `aids_vanish_on_daemon_restart`: characterization (passes by design: aids are in-memory only); closes the Chunk 1 restart criterion with evidence.

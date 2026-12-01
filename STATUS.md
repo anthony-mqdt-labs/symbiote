@@ -94,12 +94,12 @@ gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs
 | Chunk | State | Landed | Not yet |
 | :--- | :--- | :--- | :--- |
 | 0 Foundation | exit criteria met | YAML config + hot reload (bad edit keeps previous), typed control + `symbiote control`, runtime endpoint/timeout/font, release CI (deliberate-only) + `scripts/bundle-macos.sh`, `scripts/smoke.sh` | CI has never run (no remote) |
-| 1 Generative aids | core landed | aid cards (steps/drill/diagram), assistant `symbiote-aid` emission, flag-gated | restart behaviour only reasoned (in-memory), not e2e-tested |
+| 1 Generative aids | core landed | aid cards (steps/drill/diagram), assistant `symbiote-aid` emission, flag-gated | — (restart e2e: `aids_vanish_on_daemon_restart`) |
 | 2 Architecture map | core landed | deterministic Go file graph, Map button (works in Tier 0), Tier 1 seams note | other languages (add only once Go proves useful), visual diagram (text today) |
 | 3 Education | core landed | `/drill` + Practice (Tier 1, local-only answers), stall offer once per slice | education diagrams beyond assistant diagram aids; Tier 0 practice (decision below) |
 | 4 Productize | not started | — | blocked on distribution + Tier 1 decisions |
 
-Verification at fc7c36f: `cargo test --workspace` 110 passed / 0 failed; `verify-track all --git`
+Verification at fc7c36f: `cargo test --workspace` 111 passed / 0 failed; `verify-track all --git`
 18/18; clippy clean; launch smoke OK with flags off.
 
 ## Next-phase planning documents
