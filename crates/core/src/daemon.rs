@@ -77,6 +77,18 @@ fn ensure_private_parent(sock: &Path) -> io::Result<()> {
 }
 
 /// `--root`, else $SYMBIOTE_ROOT, else the nearest parent holding `.symbiote/`, else cwd.
+/// Project root for the desktop app. A Finder/Dock launch has cwd `/`, where nothing can be
+/// written; then the app uses `~/Symbiote` instead of failing. Explicit arg/env always win.
+pub fn app_root(arg: Option<PathBuf>, env_root: Option<PathBuf>, cwd: &Path, home: Option<&Path>) -> PathBuf {
+    if let Some(r) = arg.or(env_root) {
+        return r;
+    }
+    match home {
+        Some(h) if cwd == Path::new("/") => h.join("Symbiote"),
+        _ => cwd.to_path_buf(),
+    }
+}
+
 pub fn resolve_root(arg: Option<PathBuf>) -> PathBuf {
     if let Some(r) = arg.or_else(|| std::env::var_os("SYMBIOTE_ROOT").map(PathBuf::from)) {
         return fs::canonicalize(&r).unwrap_or(r);
@@ -1754,6 +1766,16 @@ pub fn send_once(root: &Path, msg: &ClientMsg) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finder_launch_uses_home_symbiote() {
+        let home = Path::new("/Users/u");
+        assert_eq!(app_root(None, None, Path::new("/"), Some(home)), PathBuf::from("/Users/u/Symbiote"));
+        assert_eq!(app_root(None, None, Path::new("/Users/u/code/p"), Some(home)), PathBuf::from("/Users/u/code/p"));
+        assert_eq!(app_root(Some("/x".into()), Some("/y".into()), Path::new("/"), Some(home)), PathBuf::from("/x"));
+        assert_eq!(app_root(None, Some("/y".into()), Path::new("/"), Some(home)), PathBuf::from("/y"));
+        assert_eq!(app_root(None, None, Path::new("/"), None), PathBuf::from("/"), "no HOME: nothing better to offer");
+    }
+
     use super::*;
 
     fn check(status: &str, out: &str) -> CheckStatus {
