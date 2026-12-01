@@ -62,7 +62,7 @@ User never edits or reads `.symbiote/` directly during normal sessions.
 | `stream.jsonl` | JSONL | Ephemeral raw telemetry (`file_saved`, `cmd_end`, `lsp_diag`, `stall_detected`). Rotates via rename at 5 MiB (daemon-serialized appends). |
 | `events.jsonl` | JSONL | Append-only learning evidence (`slice_pass`, `slice_parked`, `mock_grade`, `drill_pass`). Drives SRS & exit criteria. |
 | `blueprint.json` | JSON | 5-Ring Capstone Blueprint (generated JIT on track start; future rings remain fog-of-war). |
-| `slices/NN-slug.yaml` | YAML | Materialized slice contracts (including Tier 0 drills/quizzes). |
+| `slices/NN-slug.toml` | TOML | Materialized slice contracts (including Tier 0 drills/quizzes). Legacy `slices/NN-slug.yaml` from older projects is still read, never written. |
 | `glossary.md` | Markdown | Earned ubiquitous language (`**Term**: Definition` + `_Avoid_: aliases`). |
 | `artifacts/stories.md` | Markdown | Auto-captured 2-sentence Engineering Stories + Trigger Words per completed slice. |
 
@@ -104,27 +104,30 @@ User never edits or reads `.symbiote/` directly during normal sessions.
 }
 ```
 
-**`slices/NN-slug.yaml`** (Every slice MUST define a deterministic `probe_cmd` that fails before the slice starts)
-```yaml
-id: 02-worker-shutdown
-ring: 1
-goal: "Wire ctx.Done() into worker select loop for race-free shutdown"
-target_files: [internal/queue/worker.go, internal/queue/worker_test.go]
-probe_cmd: "go test -race -run TestShutdown ./..."
-static_checks: ["go vet ./..."]
-hint: "Select on <-ctx.Done() alongside your job channel and return after draining."
-trigger_words: ["context cancellation", "goroutine leak", "graceful drain"]
-say_this_not_that:
-  - avoid: "kill the background thread"
-    say: "propagate ctx.Done() to drain in-flight jobs"
-story_template: "In my Go job queue, I prevented goroutine leaks on shutdown by wiring ctx.Done() into the worker select loop. Verified zero races under go test -race."
-concepts: [context-cancellation, select-statement]
-tier0_drill:
-  prompt: "Break TestShutdown by removing ctx.Done(), observe the race/timeout, then restore it."
-  quiz:
-    question: "Why does closing a channel or cancelling ctx unblock select immediately?"
-    options: ["Closed channels and ctx.Done() always return zero-value immediately", "The runtime kills the goroutine", "Mutex unlocks automatically"]
-    answer_index: 0   # Shuffled at render time by Quiz Widget
+**`slices/NN-slug.toml`** (Every slice MUST define a deterministic `probe_cmd` that fails before the slice starts. Track sources use the same schema: `tracks/<id>/track.toml` + `slices/NN-slug/slice.toml`; legacy `track.yaml` / `slice.yaml` are read when no `.toml` is present.)
+```toml
+id = "02-worker-shutdown"
+ring = 1
+goal = "Wire ctx.Done() into worker select loop for race-free shutdown"
+target_files = ["internal/queue/worker.go", "internal/queue/worker_test.go"]
+probe_cmd = "go test -race -run TestShutdown ./..."
+static_checks = ["go vet ./..."]
+hint = "Select on <-ctx.Done() alongside your job channel and return after draining."
+trigger_words = ["context cancellation", "goroutine leak", "graceful drain"]
+story_template = "In my Go job queue, I prevented goroutine leaks on shutdown by wiring ctx.Done() into the worker select loop. Verified zero races under go test -race."
+concepts = ["context-cancellation", "select-statement"]
+
+[[say_this_not_that]]
+avoid = "kill the background thread"
+say = "propagate ctx.Done() to drain in-flight jobs"
+
+[tier0_drill]
+prompt = "Break TestShutdown by removing ctx.Done(), observe the race/timeout, then restore it."
+
+[tier0_drill.quiz]
+question = "Why does closing a channel or cancelling ctx unblock select immediately?"
+options = ["Closed channels and ctx.Done() always return zero-value immediately", "The runtime kills the goroutine", "Mutex unlocks automatically"]
+answer_index = 0   # Shuffled at render time by Quiz Widget
 ```
 
 **`stream.jsonl` & `events.jsonl` lines**
@@ -171,8 +174,8 @@ tier0_drill:
 ## 4. JIT Slice Compiler & `_verify/` Gate
 
 When generating a slice on the fly (Tier 1):
-1. Author `slices/NN-slug.yaml` (including `tier0_drill` fallback so the slice works offline later), target stub, and failing test (`_test.go` / `tests/`).
+1. Author `slices/NN-slug.toml` (including `tier0_drill` fallback so the slice works offline later), target stub, and failing test (`_test.go` / `tests/`).
 2. **Collision & Isolated Verification**: Check for file collisions against the user's workspace; spin up an isolated `git worktree add --detach /tmp/symbiote-verify-<id>` (copying any dirty/untracked workspace files) so the user's live working tree is **never** mutated during verification.
 3. **Red Gate**: Execute `probe_cmd` in the isolated worktree and assert **non-zero exit** from test execution/assertion or expected stub boundary (never from broken test-harness syntax).
 4. **Green Gate**: Apply the reference solution in the isolated worktree and assert `probe_cmd` and `static_checks` exit **zero**.
-5. **Cleanup & Commit to Workspace**: Remove `/tmp/symbiote-verify-<id>` (`git worktree remove --force`) and write only the verified **red** stub + test + `slices/NN-slug.yaml` to the user's workspace.
+5. **Cleanup & Commit to Workspace**: Remove `/tmp/symbiote-verify-<id>` (`git worktree remove --force`) and write only the verified **red** stub + test + `slices/NN-slug.toml` to the user's workspace.

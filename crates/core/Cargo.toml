@@ -20,5 +20,5 @@ regex = "=1.12.2"
 notify = { version = "=8.2.0", default-features = false, features = ["macos_fsevent"] }
 ureq = { version = "=3.4.2", default-features = false, features = ["json"] }
 libc = "=0.2.177"
-toml = { version = "=1.2.3", default-features = false, features = ["std", "serde", "parse"] }
+toml = { version = "=1.2.3", default-features = false, features = ["std", "serde", "parse", "display"] }
 toml_edit = { version = "=0.25.21", default-features = false, features = ["parse", "display"] }

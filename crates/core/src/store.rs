@@ -1,6 +1,6 @@
 //! The only writer of `.symbiote/`. Callers are serialized by the daemon actor.
 
-use crate::model::{Blueprint, Evidence, GlossaryEntry, State};
+use crate::model::{Blueprint, Evidence, GlossaryEntry, Slice, State};
 use crate::util::now_iso;
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
@@ -70,8 +70,10 @@ impl Store {
             .collect()
     }
 
-    pub fn save_slice_yaml(&self, id: &str, yaml: &str) -> io::Result<()> {
-        write_atomic(&self.dir.join("slices").join(format!("{id}.yaml")), yaml.as_bytes())
+    /// Record of the presented slice contract, `slices/NN-slug.toml`.
+    pub fn save_slice(&self, s: &Slice) -> io::Result<()> {
+        let text = crate::track::to_toml(s).map_err(io::Error::other)?;
+        write_atomic(&self.dir.join("slices").join(format!("{}.toml", s.id)), text.as_bytes())
     }
 
     pub fn load_glossary(&self) -> Vec<GlossaryEntry> {
