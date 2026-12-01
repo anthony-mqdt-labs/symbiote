@@ -9,7 +9,7 @@ mod workspace;
 use gpui::{div, prelude::*, px, relative, rgb, size, App, Application, Bounds, Context, Entity, TitlebarOptions, Window, WindowBounds, WindowOptions};
 use serde_json::json;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use symbiote_core::daemon::{resolve_root, sock_path};
 use symbiote_core::util::{init_log, log};
 use terminal::TerminalView;
@@ -21,9 +21,7 @@ struct Root {
 }
 
 impl Root {
-    fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let store = symbiote_core::store::Store::open(&root).expect("cannot create .symbiote/");
-        let shell_dir = symbiote_core::shell::install(&store.dir).expect("cannot write shell integration");
+    fn new(root: PathBuf, shell_dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let bin = client::daemon_bin();
         let user_zdotdir = std::env::var("ZDOTDIR").ok().filter(|z| !z.contains(".symbiote")).unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
         let env: HashMap<String, String> = [
@@ -62,6 +60,12 @@ impl Render for Root {
     }
 }
 
+/// Fail with a readable message instead of panicking inside the window builder.
+fn prepare(root: &Path) -> Result<PathBuf, String> {
+    let store = symbiote_core::store::Store::open(root).map_err(|e| format!("cannot create .symbiote/: {e}"))?;
+    symbiote_core::shell::install(&store.dir).map_err(|e| format!("cannot write shell integration: {e}"))
+}
+
 fn main() {
     init_log("symbiote-app");
     let started = std::time::Instant::now();
@@ -71,13 +75,21 @@ fn main() {
         std::process::exit(1);
     }
     let root = std::fs::canonicalize(&root).unwrap_or(root);
+    let shell_dir = match prepare(&root) {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("symbiote-app: {e}");
+            log("critical", "startup_failed", json!({"message": e}));
+            std::process::exit(1);
+        }
+    };
     log("info", "process_start", json!({"exe": std::env::args().next(), "ppid": unsafe { libc_getppid() }, "cwd": std::env::current_dir().ok(), "root": root}));
-    let title = format!("Symbiote — {}", root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+    let title = terminal::title_for_root(&root);
 
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
         let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }), ..Default::default() };
-        if let Err(e) = cx.open_window(opts, |window, cx| cx.new(|cx| Root::new(root.clone(), window, cx))) {
+        if let Err(e) = cx.open_window(opts, |window, cx| cx.new(|cx| Root::new(root.clone(), shell_dir.clone(), window, cx))) {
             log("critical", "window_open_failed", json!({"message": e.to_string()}));
             cx.quit();
         }
@@ -88,6 +100,18 @@ fn main() {
         .detach();
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn prepare_reports_a_bad_root_without_panicking() {
+        let f = std::env::temp_dir().join(format!("sym-app-bad-root-{}", std::process::id()));
+        std::fs::write(&f, b"not a directory").unwrap();
+        let err = super::prepare(&f).unwrap_err();
+        assert!(err.contains("cannot create .symbiote/"), "{err}");
+        std::fs::remove_file(&f).unwrap();
+    }
 }
 
 extern "C" {

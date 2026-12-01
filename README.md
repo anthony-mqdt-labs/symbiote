@@ -6,6 +6,10 @@ Symbiote pairs a complete embedded terminal (running `zsh`, Neovim/any editor, a
 
 ---
 
+> **Status:** Phase 1 is feature-complete and tested, but this is a developer preview, not a packaged consumer app. See [STATUS.md](STATUS.md) for verification evidence, productization gaps, and the open decisions for the next development discussion.
+
+---
+
 ## Core Objectives
 
 1. **Speed to Real Skill**: Acquire applicable engineering capability via red→green vertical slices in your actual toolchain.
@@ -31,7 +35,7 @@ Symbiote pairs a complete embedded terminal (running `zsh`, Neovim/any editor, a
 
 Workspace UI objects are implemented sequentially—each brought to production quality before starting the next:
 - **Phase 1 (Current Target)**: **Glossaries** (earned terms + Trigger Words + Say This/Not That), **Task/Todo Lists** (active slice steps, probe status, `due_items`), and **Quizzes / Drills** (render-time shuffled retrieval checks + Tier 0 learn-by-doing drills).
-- **Phase 2+ (Deferred)**: Interactive **Architectural**, **Flow**, and **Execution** Diagrams; inline diff review cards.
+- **Phase 2+ (Mostly deferred)**: Interactive **Architectural**, **Flow**, and **Execution** Diagrams; inline diff review cards. Exception: the live architecture map and education diagrams accepted on 2026-11-30 are planned behind flags; diff review cards and the broader diagram family remain out of scope. See [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -41,7 +45,7 @@ Workspace UI objects are implemented sequentially—each brought to production q
 | :--- | :--- | :--- |
 | `~/Repos/skills` | Frontier `grilling`, earned `GLOSSARY.md`, tracer-bullet TDD, tight red→green debugging, deep modules, two-axis review, `/retro`, `/wait-what`, primary-source grounding. | User-facing multi-file ceremony; `/teach` gaps (no baseline calibration `#725`, disconnected glossary `#559`, quiz slot-A bias `#335`, missing exit criteria). |
 | `teach--*` | ZPD pacing, storage vs. fluency strength, `_verify/` compile-checked snippets. | Passive HTML decks and unverified prose. |
-| `cellar`, `goforge`, `workbench` | Terminal-first single-project focus, red acceptance gates, read-and-defend drills, `FEEDBACK.md` guardrails (see [WORKFLOW.md](file:///Users/main/Repos/vibes/crashcourse/symbiote/WORKFLOW.md)). | 7+ redundant tracking files; cold-interviewer ambush (`workbench` Session 1). |
+| `cellar`, `goforge`, `workbench` | Terminal-first single-project focus, red acceptance gates, read-and-defend drills, `FEEDBACK.md` guardrails (see [WORKFLOW.md](WORKFLOW.md)). | 7+ redundant tracking files; cold-interviewer ambush (`workbench` Session 1). |
 | `sonny`, `bastion`, `artificer`, `keystone`, `bedrock` | Real-world domain rigor, Senior rubrics, structured JSONL observability. | Static lab progression without live observation. |
 | `meta-engine`, `atlas` | Sandboxed deterministic verification, embedded PTY (`Bun.Terminal` + `ghostty-web`), non-blocking concept graph, misconception-shape logging. | Heavy graph ceremony ahead of verifier coverage (2.5% gradeability cliff). |
 
@@ -49,10 +53,14 @@ Workspace UI objects are implemented sequentially—each brought to production q
 
 ## Document Map (For Implementors)
 
-- [ARCHITECTURE.md](file:///Users/main/Repos/vibes/crashcourse/symbiote/ARCHITECTURE.md) — Desktop split-pane topology, embedded PTY + `zsh`/`fsnotify` observer, Collaborative Workspace UI objects & mutations, `.symbiote/` schemas, Tier 1 (`spark`) vs. Tier 0 fallback, JIT Slice Compiler + `_verify/` contract.
-- [WORKFLOW.md](file:///Users/main/Repos/vibes/crashcourse/symbiote/WORKFLOW.md) — Adaptive 4-persona state machine, Speech & Engineering Story Coach, 5 Capability Rings, Cold Return Protocol, and user escape hatches.
-- [PROMPT.md](file:///Users/main/Repos/vibes/crashcourse/symbiote/PROMPT.md) — Drop-in `SYMBIOTE_PROMPT` for agentic collaborators (`AGENTS.md` / `CLAUDE.md`).
-- [IMPLEMENT.md](file:///Users/main/Repos/vibes/crashcourse/symbiote/IMPLEMENT.md) — Kickoff prompt to initiate an implementor agent for Phase 1.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Desktop split-pane topology, embedded PTY + `zsh`/`fsnotify` observer, Collaborative Workspace UI objects & mutations, `.symbiote/` schemas, Tier 1 (`spark`) vs. Tier 0 fallback, JIT Slice Compiler + `_verify/` contract.
+- [WORKFLOW.md](WORKFLOW.md) — Adaptive 4-persona state machine, Speech & Engineering Story Coach, 5 Capability Rings, Cold Return Protocol, and user escape hatches.
+- [PROMPT.md](PROMPT.md) — Drop-in `SYMBIOTE_PROMPT` for agentic collaborators (`AGENTS.md` / `CLAUDE.md`).
+- [STATUS.md](STATUS.md) — Current implementation status, verification evidence, productization gaps, and open decisions.
+- [BRAINSTORM-2026-11-29.md](BRAINSTORM-2026-11-29.md) — Working directions, potential features and guiding vision for Symbiote; no schema commitments until real use proves the need.
+- [ROADMAP.md](ROADMAP.md), [ARCHITECTURE-NEXT.md](ARCHITECTURE-NEXT.md), [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md) — proposed next phase: chunks, architecture and agent workflow.
+- `docs/agents/` — orchestrator, task-agent and chunk-audit prompts.
+- [IMPLEMENT.md](IMPLEMENT.md) — Historical kickoff prompt for the Phase 1 implementor agent (Phase 1 is now implemented).
 
 ---
 
@@ -78,6 +86,8 @@ Environment: `SYMBIOTE_LLM_URL` (default `http://127.0.0.1:8095/v1`, spark), `SY
 Tests: `cargo test --workspace` (unit + `crates/core/tests/daemon_e2e.rs`, which drives the real binary: hook event → daemon → UI objects, plus Tier 1 → Tier 0 fallback against a fake OpenAI server). Content check: `symbiote verify-track all --git`.
 
 Invariants as implemented: the zsh hooks load through a `ZDOTDIR` redirect (`.symbiote/shell/`) that sources your dotfiles without writing to them. Slice gates run in a detached `git worktree`, or in a temp copy when the repo has no commits. `.symbiote/` is mode 0700 and the socket is 0600. Messages on the socket never carry a command to execute; only `probe_cmd`/`static_checks` from the slice YAML run. Dependencies are pinned with `=` and no build script in the tree downloads anything.
+
+Resilience: outbound socket messages are queued while the daemon is unavailable and replayed on reconnect (typed `hello` first), and daemon failures appear in the Workspace pane instead of a permanent "starting…" banner. A fresh UI replays the last quiz together with its answer, so restarting the app cannot double-grade it. Static checks re-run on every green and after a debounced file save while a slice is incomplete, so a stray file can be removed without forcing a third probe. Cold-return warmups expire after 90 seconds. Focus-region `[text](url)` links open in the browser; terminal OSC titles update the window title and reset restores the project title. A failed PTY open shows a banner instead of crashing.
 
 Layer 2 (Neovim, optional): inside the Symbiote terminal, `nvim` is a shell function that adds `--cmd` to load `.symbiote/shell/symbiote.lua`. Your `init.lua` is never touched, and the function is skipped if you already define `nvim()`. The shim sends `{"type":"lsp_diag","path","errors"}` to `symbiote.sock` whenever a project buffer's LSP error count changes. The Task List shows the counts before you save or test. This is a push from inside Neovim rather than a client on the `$NVIM` RPC socket, which avoids writing a msgpack-RPC client.
 

@@ -4,7 +4,16 @@
 
 use crate::util::log;
 use serde_json::{json, Value};
+use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// Shared abort flag. Setting it makes an in-flight compile drop its response promptly.
+pub type Cancel = Arc<AtomicBool>;
+pub fn new_cancel() -> Cancel {
+    Arc::new(AtomicBool::new(false))
+}
 
 pub const HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -78,6 +87,10 @@ fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(timeout)).build().into()
 }
 
+fn cancelled() -> LlmError {
+    LlmError { timeout: true, transient: false, message: "cancelled: switched to Tier 0".into() }
+}
+
 fn classify(e: ureq::Error) -> LlmError {
     match e {
         ureq::Error::Timeout(_) => LlmError { timeout: true, transient: true, message: "timeout".into() },
@@ -106,13 +119,14 @@ pub fn health(cfg: &LlmConfig) -> Result<String, LlmError> {
         .ok_or(LlmError { timeout: false, transient: false, message: "no models served".into() })
 }
 
+#[derive(Debug)]
 pub struct ChatOut {
     pub text: String,
     pub completion_tokens: u64,
     pub total_ms: u64,
 }
 
-pub fn chat(cfg: &LlmConfig, model: &str, request_id: &str, budget: Budget, messages: &[(&str, String)]) -> Result<ChatOut, LlmError> {
+pub fn chat(cfg: &LlmConfig, model: &str, request_id: &str, budget: Budget, messages: &[(&str, String)], cancel: &Cancel) -> Result<ChatOut, LlmError> {
     let msgs: Vec<Value> = messages.iter().map(|(r, c)| json!({"role": r, "content": c})).collect();
     let prompt_chars: usize = messages.iter().map(|(_, c)| c.len()).sum();
     log("info", "inference_dispatched", json!({"request_id": request_id, "model": model, "prompt_tokens_est": prompt_chars / 4, "max_tokens": budget.max_tokens, "timeout_ms": budget.timeout.as_millis() as u64}));
@@ -121,10 +135,33 @@ pub fn chat(cfg: &LlmConfig, model: &str, request_id: &str, budget: Budget, mess
     if let Some(k) = &cfg.key {
         req = req.header("Authorization", format!("Bearer {k}"));
     }
+    // Read in chunks so a Tier 0 flip can abort a long compile between reads instead of
+    // leaving the HTTP request running until its (minutes-long) budget expires.
     let res = req
         .send_json(json!({"model": model, "messages": msgs, "temperature": 0.3, "max_tokens": budget.max_tokens}))
         .map_err(classify)
-        .and_then(|mut r| r.body_mut().read_json::<Value>().map_err(classify));
+        .and_then(|mut r| {
+            let mut reader = r.body_mut().as_reader();
+            let mut body = Vec::new();
+            let mut chunk = [0u8; 8192];
+            loop {
+                if cancel.load(Ordering::SeqCst) {
+                    return Err(cancelled());
+                }
+                match reader.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => body.extend_from_slice(&chunk[..n]),
+                    Err(e) => return Err(LlmError { timeout: false, transient: true, message: e.to_string() }),
+                }
+                if body.len() > 8 * 1024 * 1024 {
+                    return Err(LlmError { timeout: false, transient: false, message: "response too large".into() });
+                }
+            }
+            if cancel.load(Ordering::SeqCst) {
+                return Err(cancelled());
+            }
+            serde_json::from_slice::<Value>(&body).map_err(|e| LlmError { timeout: false, transient: false, message: e.to_string() })
+        });
     let total_ms = start.elapsed().as_millis() as u64;
     match res {
         Ok(body) => {
@@ -212,6 +249,37 @@ mod tests {
         assert!(compile.max_tokens > CHAT.max_tokens && compile.timeout > CHAT.timeout);
         // 8000 tokens at 15 tok/s + 60s headroom ≈ 10 minutes, not the old 180s.
         assert!(compile.timeout.as_secs() >= 594);
+    }
+
+    #[test]
+    fn cancel_aborts_an_in_flight_response() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut req = [0u8; 8192];
+            let _ = s.read(&mut req);
+            let full = br#"{"choices":[{"message":{"content":"late"}}],"usage":{"completion_tokens":1}}"#;
+            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\n\r\n", full.len()).as_bytes());
+            let _ = s.write_all(&full[..full.len() / 2]); // first half streams immediately
+            let _ = s.flush();
+            std::thread::sleep(Duration::from_millis(500)); // tail arrives after the caller cancels
+            let _ = s.write_all(&full[full.len() / 2..]);
+        });
+        let cfg = LlmConfig { url, model: Some("m".into()), key: None };
+        let cancel = new_cancel();
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let start = Instant::now();
+        let err = chat(&cfg, "m", "cancel-test", Budget { max_tokens: 100, timeout: Duration::from_secs(10) }, &[], &cancel).unwrap_err();
+        assert!(err.message.contains("cancelled"), "{}", err.message);
+        // Aborts at the first body boundary, not after the 594s compile budget.
+        assert!(start.elapsed() < Duration::from_secs(2), "abort took {:?}", start.elapsed());
     }
 
     #[test]

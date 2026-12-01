@@ -15,7 +15,7 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures::StreamExt;
 use gpui::{
-    canvas, div, fill, font, point, prelude::*, px, size, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle, Font, FontStyle, FontWeight, Hsla, KeyDownEvent,
+    canvas, div, fill, font, point, prelude::*, px, size, AnyWindowHandle, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle, Font, FontStyle, FontWeight, Hsla, KeyDownEvent,
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollWheelEvent, SharedString, TextRun, UTF16Selection, UnderlineStyle, Window,
 };
 use std::ops::Range;
@@ -33,6 +33,17 @@ const FONT_CANDIDATES: [&str; 4] = ["FiraCode Nerd Font", "JetBrainsMono Nerd Fo
 const FONT_SIZE: f32 = 13.0;
 const LINE_HEIGHT: f32 = 1.3;
 pub const BG: u32 = 0x14161b;
+
+/// Window title while no TUI program has set one, restored on ResetTitle.
+pub fn title_for_root(root: &Path) -> String {
+    format!("Symbiote — {}", root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+}
+
+/// A program's OSC title, suffixed so the app stays identifiable in window switchers.
+fn title_for_program(title: &str) -> String {
+    let t = title.trim();
+    if t.is_empty() { "Symbiote".into() } else { format!("{t} — Symbiote") }
+}
 const FG: u32 = 0xd8dce4;
 const CURSOR: u32 = 0x7aa2f7;
 const SELECTION: u32 = 0x33467c;
@@ -80,7 +91,8 @@ struct Metrics {
 
 pub struct TerminalView {
     term: Arc<FairMutex<Term<Listener>>>,
-    pty: EventLoopSender,
+    /// None when the PTY could not be opened; the pane shows a banner instead of crashing.
+    pty: Option<EventLoopSender>,
     metrics: Rc<Cell<Metrics>>,
     focus: FocusHandle,
     exited: Option<String>,
@@ -94,31 +106,53 @@ pub struct TerminalView {
     root: PathBuf,
     env: HashMap<String, String>,
     font_family: SharedString,
+    /// Restored on OSC 0/2 reset so TUI programs cannot hijack the window title permanently.
+    base_title: String,
+    handle: AnyWindowHandle,
 }
 
-type Started = (Arc<FairMutex<Term<Listener>>>, EventLoopSender, UnboundedReceiver<TermEvent>);
+struct Started {
+    term: Arc<FairMutex<Term<Listener>>>,
+    pty: Option<EventLoopSender>,
+    rx: UnboundedReceiver<TermEvent>,
+}
 
-fn start(root: &Path, env: &HashMap<String, String>, g: GridSize) -> std::io::Result<Started> {
+const PTY_ERROR: &str = "[cannot open PTY — check /bin/zsh and terminal limits]";
+
+fn start(root: &Path, env: &HashMap<String, String>, g: GridSize) -> Started {
     let (tx, rx) = unbounded();
     let listener = Listener(tx);
     let term = Arc::new(FairMutex::new(Term::new(Config::default(), &g, listener.clone())));
-    let opts = tty::Options {
-        shell: Some(tty::Shell::new("/bin/zsh".into(), vec!["-l".into()])),
-        working_directory: Some(root.to_path_buf()),
-        drain_on_exit: false,
-        env: env.clone(),
+    let opened = (|| -> std::io::Result<EventLoopSender> {
+        let opts = tty::Options {
+            shell: Some(tty::Shell::new("/bin/zsh".into(), vec!["-l".into()])),
+            working_directory: Some(root.to_path_buf()),
+            drain_on_exit: false,
+            env: env.clone(),
+        };
+        let pty = tty::new(&opts, WindowSize { num_lines: g.rows as u16, num_cols: g.cols as u16, cell_width: 8, cell_height: 17 }, 0)?;
+        let el = EventLoop::new(term.clone(), listener, pty, false, false)?;
+        let sender = el.channel();
+        el.spawn();
+        Ok(sender)
+    })();
+    let pty = match opened {
+        Ok(sender) => {
+            log("info", "worker_spawned", json!({"worker": "pty", "backend": "zsh", "cols": g.cols, "rows": g.rows}));
+            Some(sender)
+        }
+        Err(e) => {
+            log("critical", "worker_spawn_failed", json!({"worker": "pty", "message": e.to_string()}));
+            None
+        }
     };
-    let pty = tty::new(&opts, WindowSize { num_lines: g.rows as u16, num_cols: g.cols as u16, cell_width: 8, cell_height: 17 }, 0)?;
-    let el = EventLoop::new(term.clone(), listener, pty, false, false)?;
-    let sender = el.channel();
-    el.spawn();
-    log("info", "worker_spawned", json!({"worker": "pty", "backend": "zsh", "cols": g.cols, "rows": g.rows}));
-    Ok((term, sender, rx))
+    Started { term, pty, rx }
 }
 
 impl TerminalView {
     pub fn new(root: PathBuf, env: HashMap<String, String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (term, pty, rx) = start(&root, &env, GridSize { cols: 100, rows: 40 }).expect("failed to open a PTY");
+        let Started { term, pty, rx } = start(&root, &env, GridSize { cols: 100, rows: 40 });
+        let banner = pty.is_none().then(|| PTY_ERROR.to_string());
         let focus = cx.focus_handle();
         focus.focus(window);
         let installed = window.text_system().all_font_names();
@@ -130,14 +164,26 @@ impl TerminalView {
             .unwrap_or_else(|| "Menlo".into())
             .into();
         log("info", "font_selected", json!({"family": font_family.to_string()}));
-        let view = Self { term, pty, metrics: Rc::new(Cell::new(Metrics::default())), focus, exited: None, selecting: false, mouse_btn: None, last_mouse_cell: None, marked: None, scroll_acc: 0.0, root, env, font_family };
-        Self::pump(rx, cx);
+        let base_title = title_for_root(&root);
+        let handle = window.window_handle();
+        let view = Self { term, pty, metrics: Rc::new(Cell::new(Metrics::default())), focus, exited: banner, selecting: false, mouse_btn: None, last_mouse_cell: None, marked: None, scroll_acc: 0.0, root, env, font_family, base_title: base_title.clone(), handle };
+        Self::pump(rx, cx, base_title, handle);
         view
     }
 
-    fn pump(mut rx: UnboundedReceiver<TermEvent>, cx: &mut Context<Self>) {
+    fn pump(mut rx: UnboundedReceiver<TermEvent>, cx: &mut Context<Self>, base_title: String, handle: AnyWindowHandle) {
         cx.spawn(async move |this, cx| {
             while let Some(ev) = rx.next().await {
+                match &ev {
+                    TermEvent::Title(title) => {
+                        let title = title_for_program(title);
+                        let _ = cx.update_window(handle, |_, window, _| window.set_window_title(&title));
+                    }
+                    TermEvent::ResetTitle => {
+                        let _ = cx.update_window(handle, |_, window, _| window.set_window_title(&base_title));
+                    }
+                    _ => {}
+                }
                 if this.update(cx, |this, cx| this.on_term_event(ev, cx)).is_err() {
                     break;
                 }
@@ -147,7 +193,9 @@ impl TerminalView {
     }
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        let _ = self.pty.send(Msg::Input(bytes.into()));
+        if let Some(pty) = &self.pty {
+            let _ = pty.send(Msg::Input(bytes.into()));
+        }
     }
 
     /// Used by the Task List's "Run in terminal": types the probe like the learner would.
@@ -192,15 +240,12 @@ impl TerminalView {
 
     fn restart(&mut self, cx: &mut Context<Self>) {
         let g = self.metrics.get().size.unwrap_or(GridSize { cols: 100, rows: 40 });
-        match start(&self.root, &self.env, g) {
-            Ok((term, pty, rx)) => {
-                self.term = term;
-                self.pty = pty;
-                self.exited = None;
-                Self::pump(rx, cx);
-            }
-            Err(e) => log("error", "worker_spawn_failed", json!({"worker": "pty", "message": e.to_string()})),
-        }
+        let Started { term, pty, rx } = start(&self.root, &self.env, g);
+        self.exited = pty.is_none().then(|| PTY_ERROR.to_string());
+        self.term = term;
+        self.pty = pty;
+        let handle = self.handle;
+        Self::pump(rx, cx, self.base_title.clone(), handle);
         cx.notify();
     }
 
@@ -434,7 +479,9 @@ impl Render for TerminalView {
                         let mut m = metrics.get();
                         if m.size != Some(g) {
                             term.lock().resize(g);
-                            let _ = pty.send(Msg::Resize(WindowSize { num_lines: g.rows as u16, num_cols: g.cols as u16, cell_width: f32::from(cell_w) as u16, cell_height: f32::from(cell_h) as u16 }));
+                            if let Some(pty) = &pty {
+                                let _ = pty.send(Msg::Resize(WindowSize { num_lines: g.rows as u16, num_cols: g.cols as u16, cell_width: f32::from(cell_w) as u16, cell_height: f32::from(cell_h) as u16 }));
+                            }
                         }
                         m = Metrics { origin: bounds.origin, cell_w, cell_h, size: Some(g) };
                         metrics.set(m);
@@ -769,6 +816,14 @@ mod tests {
 
     fn ks(s: &str) -> Keystroke {
         Keystroke::parse(s).unwrap()
+    }
+
+    #[test]
+    fn osc_title_is_suffixed_and_reset_restores_the_root_title() {
+        let base = title_for_root(Path::new("/tmp/my-project"));
+        assert_eq!(base, "Symbiote — my-project");
+        assert_eq!(title_for_program("nvim ~/main.go"), "nvim ~/main.go — Symbiote");
+        assert_eq!(title_for_program("  "), "Symbiote");
     }
 
     #[test]

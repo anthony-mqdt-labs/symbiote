@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -112,6 +112,13 @@ pub fn err_hash(s: &str) -> String {
     digest.iter().take(4).map(|b| format!("{b:02x}")).collect()
 }
 
+/// Raw, un-normalized path identity. `err_hash` erases temp prefixes on purpose, so it
+/// must never be used to pick a per-project socket: every /var/folders root would collide.
+pub fn path_key(path: &Path) -> String {
+    let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
 // ── JSONL logging (vibes runtime logging contract) ─────────────────────────
 
 struct Logger {
@@ -129,6 +136,12 @@ pub fn log_dir() -> PathBuf {
     std::env::var_os("SYMBIOTE_LOG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../logs")))
+}
+
+/// The daemon's own JSONL writes must never be mistaken for user saves by the watcher.
+pub fn is_log_path(path: &Path) -> bool {
+    let (Ok(dir), Ok(p)) = (fs::canonicalize(log_dir()), fs::canonicalize(path)) else { return false };
+    p.starts_with(dir)
 }
 
 /// Initialize once per process. Prunes files older than 7 days, installs a panic hook.
@@ -205,6 +218,17 @@ pub fn peak_rss_bytes() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_key_distinguishes_temp_roots() {
+        let a = Path::new("/var/folders/aa/project-one");
+        let b = Path::new("/var/folders/aa/project-two");
+        assert_ne!(path_key(a), path_key(b), "temp roots must not share a socket");
+        assert_eq!(path_key(a), path_key(a));
+        assert_eq!(path_key(a).len(), 16);
+        // err_hash erases temp prefixes by design — proof it is the wrong key for sockets.
+        assert_eq!(err_hash(&a.to_string_lossy()), err_hash(&b.to_string_lossy()));
+    }
 
     #[test]
     fn iso_roundtrip() {

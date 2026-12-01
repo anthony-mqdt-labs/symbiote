@@ -22,7 +22,10 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.root);
+        // SYMBIOTE_E2E_KEEP=1 preserves the workspace for post-mortem inspection.
+        if std::env::var_os("SYMBIOTE_E2E_KEEP").is_none() {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
     }
 }
 
@@ -34,13 +37,16 @@ fn workspace(tag: &str) -> PathBuf {
 }
 
 fn spawn(root: &Path, llm_url: &str) -> Daemon {
-    let child = Command::new(BIN)
-        .args(["daemon", "--root"])
-        .arg(root)
-        .env("SYMBIOTE_LLM_URL", llm_url)
-        .env("SYMBIOTE_LOG_DIR", root.join("logs"))
-        .spawn()
-        .unwrap();
+    spawn_with(root, llm_url, &[])
+}
+
+fn spawn_with(root: &Path, llm_url: &str, extra: &[(&str, String)]) -> Daemon {
+    let mut cmd = Command::new(BIN);
+    cmd.args(["daemon", "--root"]).arg(root).env("SYMBIOTE_LLM_URL", llm_url).env("SYMBIOTE_LOG_DIR", root.join("logs"));
+    for (k, v) in extra {
+        cmd.env(k, v);
+    }
+    let child = cmd.spawn().unwrap();
     let d = Daemon { child, root: root.to_path_buf() };
     let t = Instant::now();
     while UnixStream::connect(sock_path(root)).is_err() {
@@ -164,6 +170,20 @@ fn tier0_terminal_event_to_ui_objects() {
     ui.send(&format!(r#"{{"type":"quiz_answer","quiz_id":"{id}","choice":1}}"#));
     let res = ui.until(5, "quiz result", |v| v["type"] == "quiz_result");
     assert_eq!(res["correct"], true);
+
+    // App restart: a fresh UI replays both the quiz and its answer, and a stale resend
+    // from the old UI cannot grade the same concept twice.
+    let before = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap();
+    let mut ui2 = Ui::connect(&root);
+    ui2.until(5, "replayed quiz", |v| v["type"] == "push_quiz" && v["quiz"]["id"].as_str() == Some(id.as_str()));
+    let replay = ui2.until(5, "replayed answer", |v| v["type"] == "quiz_result" && v["quiz_id"].as_str() == Some(id.as_str()));
+    assert_eq!(replay["correct"], true);
+    ui2.send(&format!(r#"{{"type":"quiz_answer","quiz_id":"{id}","choice":1}}"#));
+    ui2.until(5, "duplicate answer ignored", |v| v["type"] == "quiz_result" && v["quiz_id"].as_str() == Some(id.as_str()));
+    std::thread::sleep(Duration::from_millis(300));
+    let after = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap();
+    assert_eq!(before.matches(r#""event":"drill_pass""#).count(), after.matches(r#""event":"drill_pass""#).count());
+
     ui.send(r#"{"type":"advance"}"#);
     ui.until(30, "slice 01 materialized", |v| tasks(v) && v["slice_id"] == "01-discriminated-union" && v["probe_status"] == "red");
     assert!(std::fs::read_to_string(root.join(".symbiote/blueprint.json")).unwrap().contains(r#""status": "fog""#));
@@ -174,6 +194,58 @@ fn tier0_terminal_event_to_ui_objects() {
     for k in ["ts", "level", "component", "event", "session_id", "pid"] {
         assert!(!first[k].is_null(), "log line missing {k}");
     }
+}
+
+/// A check failing on an unrelated file must recover from the next save alone — no third probe.
+#[test]
+fn static_checks_converge_after_save_without_reprobe() {
+    let root = workspace("recheck");
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    ui.send(r#"{"type":"start_track","track":"ts"}"#);
+    ui.until(30, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
+    solve(&root, "00-anchor", "src/money.ts");
+    std::fs::write(root.join("src/stray.ts"), "export const x: number = 'nope';\n").unwrap();
+    emit(&root, "bun test src/money.test.ts", 0);
+    ui.until(30, "checks fail on stray file", |v| tasks(v) && v["probe_status"] == "green" && v["static_checks"].as_array().unwrap().iter().any(|c| c["status"] == "fail"));
+
+    // Only a file save: the debounced watcher marks a re-check pending, the tick runs it.
+    std::fs::remove_file(root.join("src/stray.ts")).unwrap();
+    ui.until(30, "checks pass after save", |v| v["type"] == "upsert_glossary" && !v["story"].is_null());
+    let state: Value = serde_json::from_str(&std::fs::read_to_string(root.join(".symbiote/state.json")).unwrap()).unwrap();
+    assert_eq!(state["slice_complete"], true);
+    assert!(state["static_status"].as_array().unwrap().iter().all(|c| c["status"] == "pass"));
+}
+
+/// Cold return offers one warmup drill, then drops it when the (overridden) 90s budget expires.
+#[test]
+fn cold_return_warmup_expires_after_budget() {
+    let root = workspace("warmup");
+    let track_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tracks/ts");
+    let stale = symbiote_core::util::iso(symbiote_core::util::now_ms() - 8 * 86_400_000);
+    let state = serde_json::json!({
+        "track": "ts",
+        "track_dir": track_dir.to_string_lossy(),
+        "capstone": "event-ledger",
+        "slice_id": "00-anchor",
+        "ring": 0,
+        "llm_mode": "tier0_offline",
+        "probe_status": "green",
+        "last_probe_ts": stale,
+        "probe_cmd": "bun test src/money.test.ts",
+        "last_green_probe_cmd": "bun test src/money.test.ts",
+        "passed_slices": ["00-anchor"],
+        "slice_complete": true,
+    });
+    std::fs::create_dir_all(root.join(".symbiote")).unwrap();
+    std::fs::write(root.join(".symbiote/state.json"), serde_json::to_string_pretty(&state).unwrap()).unwrap();
+    let _d = spawn_with(&root, "http://127.0.0.1:9/v1", &[("SYMBIOTE_WARMUP_TIMEOUT_S", "1".into())]);
+    let mut ui = Ui::connect(&root);
+    let warm = ui.until(30, "warmup drill", |v| v["type"] == "push_quiz" && v["quiz"]["kind"].as_str() == Some("warmup"));
+    assert_eq!(warm["quiz"]["id"], "00-anchor:warmup");
+    ui.until(30, "stale warmup cleared", |v| v["type"] == "push_quiz" && v["quiz"].is_null());
+    let stream = std::fs::read_to_string(root.join(".symbiote/stream.jsonl")).unwrap();
+    assert!(stream.contains(r#""event":"warmup_started""#) && stream.contains(r#""event":"warmup_expired""#));
 }
 
 /// Minimal OpenAI-compatible server. Flip `up` to false to simulate spark dying mid-session.

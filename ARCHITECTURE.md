@@ -32,22 +32,22 @@ Modeled on `atlas`'s embedded terminal architecture, Symbiote is a two-pane desk
 ```
 
 ### Desktop App & Control Plane Contract
-- **Embedded Terminal Pane**: Hosts a real PTY (`Bun.Terminal` + `ghostty-web` WASM, or equivalent) running `zsh` in `$SYMBIOTE_ROOT` with `SYMBIOTE_ACTIVE=1`. **Grading and `_verify/` never run through the PTY**—they run isolated in the daemon.
+- **Embedded Terminal Pane**: Hosts a real PTY (`Bun.Terminal` + `ghostty-web` WASM, or equivalent) running `zsh` in `$SYMBIOTE_ROOT` with `SYMBIOTE_ACTIVE=1`. **Grading and `_verify/` never run through the PTY**—they run isolated in the daemon. OSC title changes are reflected in the window title and `ResetTitle` restores `Symbiote — <root>`. A PTY that cannot open degrades to a banner instead of crashing the app; `.symbiote/` setup failures exit with a readable message.
 - **Collaborative Workspace Pane (Not a Chat Scroll)**:
-  - **Focus Region** *(Tier 1 only)*: Shows only the active 1-turn AI response and a single input bar (accepting free-form questions, `/mock` answers, or `/wait-what`, `/hint`, `/mock`, `/next`, `/retro`). In **Tier 0**, the chat input is hidden/disabled (`[offline: drill mode]`).
+  - **Focus Region** *(Tier 1 only)*: Shows only the active 1-turn AI response and a single input bar (accepting free-form questions, `/mock` answers, or `/wait-what`, `/hint`, `/mock`, `/next`, `/retro`). Markdown `[text](url)` links open in the system browser (optional primary sources). In **Tier 0**, the chat input is hidden/disabled (`[offline: drill mode]`).
   - **Pinned UI Object Dock** *(Phase 1 — complete before Phase 2)*:
     1. **Task / Todo List**: Active slice goal, `RED`/`GREEN` probe status, `static_checks`, and `due_items`.
     2. **Glossary & Speech Card**: Live-filtered `.symbiote/glossary.md` terms for the active slice, **Trigger Words**, **Say This / Not That** swaps, and latest **Engineering Story**.
     3. **Quiz / Drill Widget**: Interactive learn-by-doing drills and retrieval checks. **Must shuffle answer options at render time** (eliminating LLM slot-A bias from `teach` `#335`).
     - *(Phase 2+ deferred: interactive **Architectural**, **Flow**, and **Execution** diagrams; inline diff cards.)*
-- **Structured UI Mutations**: The `symbiote` daemon owns all writes to `.symbiote/*` and pushes typed UI state updates (`set_focus`, `set_tasks`, `upsert_glossary`, `push_quiz`) over `symbiote.sock` / desktop RPC so important items stay pinned in context rather than scrolling away.
+- **Structured UI Mutations**: The `symbiote` daemon owns all writes to `.symbiote/*` and pushes typed UI state updates (`set_focus`, `set_tasks`, `upsert_glossary`, `push_quiz`, `quiz_result`, `connection_status`) over `symbiote.sock` / desktop RPC so important items stay pinned in context rather than scrolling away. The app queues outbound messages while the socket is down and replays them (typed `hello` first) on reconnect; daemon failures surface in the Workspace pane. On a fresh UI connection the daemon replays the last quiz together with its answer, so an app restart cannot double-count an SRS grade. When the socket path exceeds `sun_path`, the fallback name uses a raw SHA-256 of the canonical root (`path_key`), never `err_hash` (which normalizes temp paths and would collide across projects).
 
 ### Observation Layers
 1. **Layer 1 (Default, Zero-Plugin)**: `zsh` `preexec`/`precmd` hook + `fsnotify` watcher. Zero Neovim config required.
    - `zsh` hook activates only when `SYMBIOTE_ACTIVE=1` (resolving `.symbiote/` via `$SYMBIOTE_ROOT` or parent walk); records `cmd`, `$?` (`$pipestatus`), and `duration_ms` via `$EPOCHREALTIME`. **Never** globally redirect `fd 2` (`stderr`) in `preexec`, as that breaks interactive TUIs (`nvim`, `fzf`, `less`).
    - `stderr_head` (`≤2 KiB`) is captured by having the daemon execute `probe_cmd` (or `symbiote run <cmd>`) via a pipe/PTY.
-   - `fsnotify` watcher ignores `.git/` and `.symbiote/`, debounces saves (`250ms`), emits `file_saved`, and updates `churn_sec` (seconds since last `probe_cmd` run).
-   - **`err_hash` Normalization & Stall Detection**: Strip ANSI escapes, timestamps/durations, hex addresses, and temp paths; collapse whitespace; take the first 8 hex chars of SHA-256 over the first 10 lines. Emit `stall_detected` when `consecutive_same_err >= 2` OR `churn_sec >= 180`.
+   - `fsnotify` watcher ignores `.git/`, `.symbiote/`, the daemon's own log directory and just-written scaffold files, **trailing-debounces** saves (`250ms`: one event for the last write of an editor burst), emits `file_saved`, and updates `churn_sec` (seconds since last `probe_cmd` run). A save or removal while a slice is green but checks fail schedules a re-check on the next tick.
+   - **`err_hash` Normalization & Stall Detection**: Strip ANSI escapes, timestamps/durations, hex addresses, and temp paths; collapse whitespace; take the first 8 hex chars of SHA-256 over the first 10 lines. Emit `stall_detected` when `consecutive_same_err >= 2` OR `churn_sec >= 180`; a churn stall has no stderr hash, so the event hashes the current `probe_cmd` instead (`err_hash` itself is never used for socket/path identity — it deliberately erases temp paths).
 2. **Layer 2 (Optional Enhancement)**: Neovim `--listen` RPC via `$NVIM` socket streaming `lsp_diag` (`{"ts","event":"lsp_diag","path","errors":N}`) prior to save/test.
 
 ---
@@ -85,7 +85,8 @@ User never edits or reads `.symbiote/` directly during normal sessions.
   "churn_sec": 42,
   "active_misconception": null,
   "parked_slices": [],
-  "llm_mode": "tier1_spark"
+  "llm_mode": "tier1_spark",
+   "last_quiz_result": null
 }
 ```
 *(Valid `persona`: `mentor | pair | supervisor | interviewer`. Valid `llm_mode`: `tier1_spark | tier0_offline`.)*
@@ -146,7 +147,7 @@ tier0_drill:
 - **Cold Return Protocol (`now - last_probe_ts >= 7 days`)**:
   1. Silently runs the last green `probe_cmd` to verify the toolchain still passes.
   2. Pins a 3-line Context Anchor (capstone goal + latest `artifacts/stories.md` entry + target file/line) in the Workspace Pane.
-  3. Runs 1 low-stakes warmup on previously completed code to recalibrate `persona` (`mentor` if rusty, `pair` if fluent).
+  3. Runs 1 low-stakes warmup on previously completed code to recalibrate `persona` (`mentor` if rusty, `pair` if fluent). The drill is bounded to 90 seconds (`SYMBIOTE_WARMUP_TIMEOUT_S` overrides); on expiry the daemon clears it and logs `warmup_expired` rather than leaving a stale quiz pinned.
   4. Caps re-entry review to **1–2** high-leverage due concepts and staggers remaining `due_at` timestamps over the next 3–7 days.
 
 ---
@@ -163,7 +164,7 @@ tier0_drill:
 
 ### `spark` Integration & Mid-Session Fallback Contract
 - Configured via `SYMBIOTE_LLM_URL` (defaulting to local `spark` OpenAI-compatible endpoint) and `SYMBIOTE_LLM_MODEL`.
-- **Boot & Mid-Session Resilience**: `GET /v1/models` (500ms timeout) on boot; per-request timeout `15s`. JIT compilation is a separate budget: 8000 output tokens at a conservative 15 tok/s plus 60s headroom (`~594s`), overridable with `SYMBIOTE_COMPILE_TIMEOUT_S`. On timeout or ≥2 consecutive 5xx/transport errors mid-session, the daemon flips `state.json` `llm_mode` to `tier0_offline`, disables the chat input bar, aborts any in-flight JIT compilation without touching the workspace, displays `[offline: drill mode]`, and probes `/v1/models` every `60s` for automatic recovery.
+- **Boot & Mid-Session Resilience**: `GET /v1/models` (500ms timeout) on boot; per-request timeout `15s`. JIT compilation is a separate budget: 8000 output tokens at a conservative 15 tok/s plus 60s headroom (`~594s`), overridable with `SYMBIOTE_COMPILE_TIMEOUT_S`. On timeout or ≥2 consecutive 5xx/transport errors mid-session, the daemon flips `state.json` `llm_mode` to `tier0_offline`, disables the chat input bar, sets a shared cancellation flag that in-flight JIT reads check between response chunks (so the HTTP request is dropped at the next body boundary rather than running to its minutes-long deadline), displays `[offline: drill mode]`, and probes `/v1/models` every `60s` for automatic recovery. Discarded LLM results carry the old epoch; new requests after recovery get a fresh flag.
 
 ---
 

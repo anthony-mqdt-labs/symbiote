@@ -41,6 +41,7 @@ pub struct WorkspaceView {
     glossary: GlossaryView,
     quiz: Option<QuizState>,
     connected: bool,
+    conn_error: Option<String>,
 }
 
 /// Fisher–Yates with a time-seeded xorshift. Not security-relevant; just unbiased placement.
@@ -106,11 +107,11 @@ impl WorkspaceView {
             glossary: GlossaryView::default(),
             quiz: None,
             connected: false,
+            conn_error: None,
         }
     }
 
     fn apply(&mut self, m: UiMsg, cx: &mut Context<Self>) {
-        self.connected = true;
         match m {
             UiMsg::Mode { offline, label, .. } => {
                 self.offline = offline;
@@ -129,6 +130,10 @@ impl WorkspaceView {
                 self.tasks = None;
             }
             UiMsg::UpsertGlossary(g) => self.glossary = g,
+            UiMsg::ConnectionStatus { connected, error } => {
+                self.connected = connected;
+                self.conn_error = error;
+            }
             UiMsg::PushQuiz { quiz } => {
                 self.quiz = match (quiz, self.quiz.take()) {
                     // Same quiz re-sent (e.g. reconnect): keep its order and answer state.
@@ -147,7 +152,7 @@ impl WorkspaceView {
     }
 
     fn send(&self, m: ClientMsg) {
-        self.client.send(&m);
+        self.client.send(m);
     }
 
     fn on_input_key(&mut self, ev: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
@@ -210,7 +215,7 @@ impl WorkspaceView {
                 .into_any_element();
         }
         let focused = self.input_focus.is_focused(window);
-        let mut body = crate::markdown::render(&self.focus_text, TEXT, DIM, mono_block);
+        let mut body = crate::markdown::render(&self.focus_text, TEXT, DIM, mono_block, cx);
         if self.focus_busy {
             body = body.child(div().text_color(rgb(DIM)).child("…"));
         }
@@ -293,6 +298,9 @@ impl WorkspaceView {
                     .child(div().flex_1().min_w_0().font_weight(FontWeight::BOLD).child(format!("{} · {}", t.slice_id, t.goal)))
                     .child(pill(label, color).flex_shrink_0()),
             );
+            if !t.target_files.is_empty() {
+                c = c.child(div().text_xs().text_color(rgb(DIM)).font_family(MONO).child(format!("files: {}", t.target_files.join(", "))));
+            }
             let probe = t.probe_cmd.clone();
             let term = self.terminal.clone();
             c = c.child(
@@ -390,6 +398,9 @@ impl WorkspaceView {
             _ => "Drill",
         };
         let mut c = card(title);
+        if !q.quiz.concept.is_empty() {
+            c = c.child(div().text_xs().text_color(rgb(DIM)).child(format!("concept · {}", q.quiz.concept)));
+        }
         if let Some(p) = &q.quiz.prompt {
             c = c.child(row(div().text_color(rgb(ACCENT)).child("Do:"), p.clone()));
         }
@@ -434,7 +445,8 @@ impl Render for WorkspaceView {
         let glossary = self.glossary_card();
         let mut root = div().id("workspace").flex().flex_col().size_full().gap_3().p_3().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_sm().overflow_y_scroll().child(self.header()).child(focus);
         if !self.connected {
-            root = root.child(div().text_color(rgb(DIM)).child("Starting the symbiote daemon…"));
+            let message = self.conn_error.clone().unwrap_or_else(|| "Starting the symbiote daemon…".into());
+            root = root.child(div().text_color(rgb(AMBER)).child(message));
         }
         // Spec order for the Phase 1 dock: Task List, Glossary & Speech, Quiz/Drill.
         root.children(picker).children(tasks).child(glossary).children(quiz)

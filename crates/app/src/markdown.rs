@@ -3,7 +3,7 @@
 //! Hand-rolled to avoid a parser dependency; anything else renders as plain text.
 // ponytail: no tables, nested emphasis inside code, or reference links; add when replies use them.
 
-use gpui::{div, prelude::*, px, rgb, Div, FontStyle, FontWeight, HighlightStyle, Hsla, StyledText};
+use gpui::{div, prelude::*, px, rgb, Context, Div, FontStyle, FontWeight, HighlightStyle, Hsla, SharedString, StyledText};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,25 +14,40 @@ pub enum Span {
     Link,
 }
 
-/// Strips inline markers; returns the visible text and byte ranges to style.
-pub fn inline(src: &str) -> (String, Vec<(Range<usize>, Span)>) {
-    let mut out = String::new();
-    let mut spans = vec![];
-    let b = src.as_bytes();
-    let mut i = 0;
-    let push_span = |out: &mut String, spans: &mut Vec<(Range<usize>, Span)>, inner: &str, kind: Span| {
+#[derive(Debug, PartialEq)]
+pub struct Inline {
+    pub text: String,
+    /// Byte ranges in `text` to style.
+    pub spans: Vec<(Range<usize>, Span)>,
+    /// Byte ranges in `text` paired with the URL they open (primary-source links).
+    pub links: Vec<(Range<usize>, String)>,
+}
+
+/// Strips inline markers; returns visible text, style ranges and clickable link ranges.
+pub fn inline(src: &str) -> Inline {
+    fn push(out: &mut String, spans: &mut Vec<(Range<usize>, Span)>, links: &mut Vec<(Range<usize>, String)>, inner: &str, kind: Span, url: Option<String>) {
         if kind == Span::Code {
             let start = out.len();
             out.push_str(inner);
             spans.push((start..out.len(), kind));
             return;
         }
-        let (text, inner_spans) = inline(inner);
+        let part = inline(inner);
         let start = out.len();
-        out.push_str(&text);
-        spans.extend(inner_spans.into_iter().map(|(r, k)| (r.start + start..r.end + start, k)));
+        out.push_str(&part.text);
+        spans.extend(part.spans.into_iter().map(|(r, k)| (r.start + start..r.end + start, k)));
+        links.extend(part.links.into_iter().map(|(r, u)| (r.start + start..r.end + start, u)));
+        if let Some(u) = url {
+            links.push((start..out.len(), u));
+        }
         spans.push((start..out.len(), kind));
-    };
+    }
+
+    let mut out = String::new();
+    let mut spans = vec![];
+    let mut links = vec![];
+    let b = src.as_bytes();
+    let mut i = 0;
     while i < b.len() {
         let rest = &src[i..];
         let found = if let Some(r) = rest.strip_prefix('`') {
@@ -55,7 +70,13 @@ pub fn inline(src: &str) -> (String, Vec<(Range<usize>, Span)>) {
         };
         match found {
             Some((open, close_at, close_len, kind)) => {
-                push_span(&mut out, &mut spans, &rest[open..close_at], kind);
+                let url = if kind == Span::Link {
+                    // close_at is ']'; close_len covers ']' '(' url ')'.
+                    Some(rest[close_at + 2..close_at + close_len - 1].to_string())
+                } else {
+                    None
+                };
+                push(&mut out, &mut spans, &mut links, &rest[open..close_at], kind, url);
                 i += close_at + close_len;
             }
             None => {
@@ -65,25 +86,61 @@ pub fn inline(src: &str) -> (String, Vec<(Range<usize>, Span)>) {
             }
         }
     }
-    (out, spans)
+    Inline { text: out, spans, links }
 }
 
-fn styled(src: &str, color: u32) -> Div {
-    let (text, spans) = inline(src);
-    let hl = spans.into_iter().map(|(r, k)| {
-        let s = match k {
-            Span::Bold => HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() },
-            Span::Italic => HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() },
-            Span::Code => HighlightStyle { color: Some(Hsla::from(rgb(0xe0af68))), background_color: Some(Hsla::from(rgb(0x171a20))), ..Default::default() },
-            Span::Link => HighlightStyle { color: Some(Hsla::from(rgb(0x7aa2f7))), ..Default::default() },
-        };
-        (r, s)
-    });
-    div().min_w_0().text_color(rgb(color)).child(StyledText::new(text).with_highlights(hl.collect::<Vec<_>>()))
+/// A styled slice of one line, with highlight ranges translated into slice-local coordinates.
+fn part(text: &str, hl: &[(Range<usize>, HighlightStyle)], offset: usize) -> Div {
+    let end = offset + text.len();
+    let shifted: Vec<(Range<usize>, HighlightStyle)> = hl
+        .iter()
+        .filter_map(|(r, s)| {
+            let (a, b) = (r.start.max(offset), r.end.min(end));
+            (a < b).then(|| ((a - offset)..(b - offset), *s))
+        })
+        .collect();
+    div().child(StyledText::new(text.to_string()).with_highlights(shifted))
 }
 
-fn list_item(indent: usize, lead: String, body: &str, text: u32, dim: u32) -> Div {
-    div().flex().gap_2().pl(px(indent as f32 * 6.0)).child(div().flex_none().text_color(rgb(dim)).child(lead)).child(styled(body, text).flex_1())
+fn styled<V: 'static>(src: &str, color: u32, cx: &Context<V>) -> Div {
+    let parsed = inline(src);
+    let hl: Vec<(Range<usize>, HighlightStyle)> = parsed
+        .spans
+        .into_iter()
+        .map(|(r, k)| {
+            let style = match k {
+                Span::Bold => HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() },
+                Span::Italic => HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() },
+                Span::Code => HighlightStyle { color: Some(Hsla::from(rgb(0xe0af68))), background_color: Some(Hsla::from(rgb(0x171a20))), ..Default::default() },
+                Span::Link => HighlightStyle { color: Some(Hsla::from(rgb(0x7aa2f7))), ..Default::default() },
+            };
+            (r, style)
+        })
+        .collect();
+    let mut line = div().min_w_0().flex().flex_wrap().text_color(rgb(color));
+    let mut pos = 0;
+    for (range, url) in parsed.links {
+        if range.start > pos {
+            line = line.child(part(&parsed.text[pos..range.start], &hl, pos));
+        }
+        line = line.child(
+            part(&parsed.text[range.clone()], &hl, range.start)
+                .id(SharedString::from(format!("md-link-{url}")))
+                .text_color(rgb(0x7aa2f7))
+                .underline()
+                .cursor_pointer()
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+        );
+        pos = range.end;
+    }
+    if pos < parsed.text.len() {
+        line = line.child(part(&parsed.text[pos..], &hl, pos));
+    }
+    line
+}
+
+fn list_item<V: 'static>(indent: usize, lead: String, body: &str, text: u32, dim: u32, cx: &Context<V>) -> Div {
+    div().flex().gap_2().pl(px(indent as f32 * 6.0)).child(div().flex_none().text_color(rgb(dim)).child(lead)).child(styled(body, text, cx).flex_1())
 }
 
 /// Ordered-list marker (`1.` / `1)`) and the text after it.
@@ -94,7 +151,8 @@ fn numbered(t: &str) -> Option<(&str, &str)> {
 }
 
 /// Renders a reply. `code_block` draws fenced code so it matches the rest of the pane.
-pub fn render(md: &str, text: u32, dim: u32, code_block: impl Fn(&str) -> Div) -> Div {
+/// Links from `[text](url)` open in the platform's default browser.
+pub fn render<V: 'static>(md: &str, text: u32, dim: u32, code_block: impl Fn(&str) -> Div, cx: &Context<V>) -> Div {
     let mut body = div().flex().flex_col().gap_1();
     let (mut in_code, mut code) = (false, String::new());
     for line in md.lines() {
@@ -112,17 +170,17 @@ pub fn render(md: &str, text: u32, dim: u32, code_block: impl Fn(&str) -> Div) -
         } else if t.is_empty() {
             body = body.child(div().h(px(4.0)));
         } else if let Some(h) = t.strip_prefix("# ").or_else(|| t.strip_prefix("## ")).or_else(|| t.strip_prefix("### ")).or_else(|| t.strip_prefix("#### ")) {
-            body = body.child(styled(h, text).font_weight(FontWeight::BOLD));
+            body = body.child(styled(h, text, cx).font_weight(FontWeight::BOLD));
         } else if matches!(t, "---" | "***" | "___") {
             body = body.child(div().h(px(1.0)).my_1().bg(rgb(0x2f3440)));
         } else if let Some(q) = t.strip_prefix("> ").or_else(|| t.strip_prefix('>').filter(|q| q.is_empty())) {
-            body = body.child(div().pl_2().border_l_2().border_color(rgb(0x2f3440)).child(styled(q, dim)));
+            body = body.child(div().pl_2().border_l_2().border_color(rgb(0x2f3440)).child(styled(q, dim, cx)));
         } else if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ ")) {
-            body = body.child(list_item(indent, "•".into(), item, text, dim));
+            body = body.child(list_item(indent, "•".into(), item, text, dim, cx));
         } else if let Some((n, item)) = numbered(t) {
-            body = body.child(list_item(indent, format!("{n}."), item, text, dim));
+            body = body.child(list_item(indent, format!("{n}."), item, text, dim, cx));
         } else {
-            body = body.child(styled(line, text));
+            body = body.child(styled(line, text, cx));
         }
     }
     if in_code && !code.is_empty() {
@@ -136,17 +194,28 @@ mod tests {
     use super::*;
 
     fn strip(s: &str) -> String {
-        inline(s).0
+        inline(s).text
     }
 
     #[test]
     fn inline_markers() {
-        let (t, spans) = inline("**Task:** run `go test` now");
+        let (t, spans) = {
+            let p = inline("**Task:** run `go test` now");
+            (p.text, p.spans)
+        };
         assert_eq!(t, "Task: run go test now");
         assert_eq!(spans, vec![(0..5, Span::Bold), (10..17, Span::Code)]);
         assert_eq!(strip("use *select* with `default`"), "use select with default");
         assert_eq!(strip("see [the docs](https://go.dev)"), "see the docs");
         assert_eq!(strip("**bold with `code`**"), "bold with code");
+    }
+
+    #[test]
+    fn links_are_extracted_in_stripped_coordinates() {
+        let p = inline("see [the docs](https://go.dev) now");
+        assert_eq!(p.text, "see the docs now");
+        assert_eq!(p.links, vec![(4..12, "https://go.dev".to_string())]);
+        assert!(inline("no links here").links.is_empty());
     }
 
     #[test]

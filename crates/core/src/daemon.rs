@@ -17,6 +17,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const STALL_CHURN_SEC: u64 = 180;
@@ -26,6 +27,18 @@ const TICK: Duration = Duration::from_secs(5);
 const COLD_RETURN_MS: i64 = 7 * 86_400_000;
 const IDLE_EXIT: Duration = Duration::from_secs(30);
 const SELF_WRITE_QUIET: Duration = Duration::from_secs(2);
+/// Cold-return warmup is one low-stakes drill; stale warmups must not linger.
+const WARMUP_DEFAULT_S: u64 = 90;
+
+fn warmup_budget() -> Duration {
+    Duration::from_secs(
+        std::env::var("SYMBIOTE_WARMUP_TIMEOUT_S")
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .filter(|&s| s >= 1)
+            .unwrap_or(WARMUP_DEFAULT_S),
+    )
+}
 const MAX_LINE: u64 = 256 * 1024;
 /// Green within this many probe runs, with no stall, counts as fluent enough for an interview question.
 const FLUENT_PROBE_RUNS: u32 = 3;
@@ -36,12 +49,15 @@ static SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(
 
 /// `.symbiote/symbiote.sock`, or a temp-dir fallback when the path exceeds sun_path (104 bytes).
 pub fn sock_path(root: &Path) -> PathBuf {
+    // Callers reach us with both canonical and unresolved paths (CLI --root, tests, hooks).
+    // Resolve here so they agree on one socket even when the path crosses sun_path limits.
+    let root = &fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let p = root.join(".symbiote").join("symbiote.sock");
     if p.as_os_str().len() < 100 {
         return p;
     }
     // Inside a per-user dir: $TMPDIR is per-user on macOS, but may fall back to shared /tmp.
-    std::env::temp_dir().join(format!("symbiote-{}", unsafe { libc::getuid() })).join(format!("{}.sock", err_hash(&root.to_string_lossy())))
+    std::env::temp_dir().join(format!("symbiote-{}", unsafe { libc::getuid() })).join(format!("{}.sock", crate::util::path_key(root)))
 }
 
 /// Creates the socket's parent if needed and refuses one another user could write into.
@@ -143,6 +159,14 @@ pub struct Daemon {
     jit_retried: bool,
     /// The watcher echoes the daemon's own scaffold/slice writes; ignore saves until then.
     quiet_until: Instant,
+    /// A green probe or a relevant save landed while checks were running: re-check when free.
+    check_pending: bool,
+    /// Files the daemon just wrote; their fsnotify echoes are not learner edits.
+    self_writes: HashMap<String, Instant>,
+    /// Aborts in-flight LLM reads when we flip to Tier 0.
+    cancel: llm::Cancel,
+    /// Deadline for the one cold-return warmup drill (WORKFLOW.md §7).
+    warmup_until: Option<Instant>,
 }
 
 // ── process entry ──────────────────────────────────────────────────────────
@@ -257,27 +281,32 @@ fn ignored(rel: &str) -> bool {
 fn spawn_watcher(root: &Path, tx: Sender<Msg>) -> Option<notify::RecommendedWatcher> {
     use notify::{EventKind, RecursiveMode, Watcher};
     let base = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let mut last: HashMap<PathBuf, Instant> = HashMap::new();
+    // Trailing debounce: an editor's write-then-rename burst emits exactly one save, for
+    // its LAST event. A leading throttle can drop the final edit and leave churn stale.
+    let last: Arc<Mutex<HashMap<PathBuf, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
     let b2 = base.clone();
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
-        if !matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_)) {
+        let removing = matches!(ev.kind, EventKind::Remove(_));
+        if !matches!(ev.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)) {
             return;
         }
         for p in ev.paths {
             let Ok(rel) = p.strip_prefix(&b2) else { continue };
             let rel_s = rel.to_string_lossy().to_string();
-            if rel_s.is_empty() || ignored(&rel_s) || !p.is_file() {
+            if rel_s.is_empty() || ignored(&rel_s) || crate::util::is_log_path(&p) || (!removing && !p.is_file()) {
                 continue;
             }
-            // ponytail: per-path 250ms throttle stands in for a trailing debounce; editors'
-            // write-then-rename bursts collapse to one event, which is all churn needs.
             let now = Instant::now();
-            if last.get(&p).is_some_and(|t| now.duration_since(*t) < Duration::from_millis(250)) {
-                continue;
-            }
-            last.insert(p.clone(), now);
-            let _ = tx.send(Msg::FileSaved(rel_s));
+            let tx = tx.clone();
+            let last = last.clone();
+            last.lock().unwrap().insert(p.clone(), now);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(250));
+                if last.lock().unwrap().get(&p).is_some_and(|t| *t == now) {
+                    let _ = tx.send(Msg::FileSaved(rel_s));
+                }
+            });
         }
     })
     .map_err(|e| log("error", "watcher_failed", json!({"message": e.to_string()})))
@@ -327,6 +356,10 @@ impl Daemon {
             jit_brief: None,
             jit_retried: false,
             quiet_until: Instant::now(),
+            check_pending: false,
+            self_writes: HashMap::new(),
+            cancel: llm::new_cancel(),
+            warmup_until: None,
         }
     }
 
@@ -355,6 +388,13 @@ impl Daemon {
         });
     }
 
+    fn note_self_writes(&mut self, rels: impl IntoIterator<Item = String>) {
+        let now = Instant::now();
+        for rel in rels {
+            self.self_writes.insert(rel, now);
+        }
+    }
+
     /// Returns false to stop the loop.
     pub fn handle(&mut self, msg: Msg) -> bool {
         match msg {
@@ -368,11 +408,16 @@ impl Daemon {
                 }
             }
             Msg::Client(id, m) => self.on_client(id, m),
-            Msg::FileSaved(_) if Instant::now() < self.quiet_until => {}
+            Msg::FileSaved(path) if self.self_writes.get(&path).is_some_and(|t| t.elapsed() < SELF_WRITE_QUIET) => {}
             Msg::FileSaved(path) => {
                 self.dirty = true;
                 let churn = self.last_probe_at.elapsed().as_secs();
                 self.stream(json!({"event": "file_saved", "path": path, "churn_sec": churn}));
+                // A failing check can be fixed by formatting/editing alone, without a new
+                // probe run. Let the next tick re-check once the editor has gone quiet.
+                if !self.st.slice_complete && self.st.probe_status == "green" && self.st.static_status.iter().any(|c| c.status == "fail") {
+                    self.check_pending = true;
+                }
             }
             Msg::Probe(r) => self.on_probe(r),
             Msg::Static(r) => self.on_static(r),
@@ -477,6 +522,24 @@ impl Daemon {
         self.send_ui(&UiMsg::UpsertGlossary(v));
     }
 
+    /// A new quiz invalidates the previous answer: never replay a stale result onto it.
+    fn set_quiz(&mut self, quiz: Option<QuizView>) {
+        if !quiz.as_ref().is_some_and(|q| q.kind == "warmup") {
+            self.warmup_until = None;
+        }
+        self.quiz = quiz;
+        self.st.last_quiz_result = None;
+    }
+
+    fn expire_warmup(&mut self) {
+        self.warmup_until = None;
+        self.stream(json!({"event": "warmup_expired"}));
+        if self.quiz.as_ref().is_some_and(|q| q.kind == "warmup") {
+            self.set_quiz(None);
+            self.push_quiz();
+        }
+    }
+
     fn push_quiz(&mut self) {
         let quiz = self.quiz.clone();
         self.send_ui(&UiMsg::PushQuiz { quiz });
@@ -494,6 +557,11 @@ impl Daemon {
         self.push_tasks();
         self.push_glossary();
         self.push_quiz();
+        // A freshly launched app replays the answer with the quiz, so it cannot be answered twice.
+        let replay = self.st.last_quiz_result.clone().filter(|r| self.quiz.as_ref().is_some_and(|q| q.id == r.quiz_id));
+        if let Some(r) = replay {
+            self.send_ui(&UiMsg::QuizResult { quiz_id: r.quiz_id, correct: r.correct, correct_index: r.correct_index, explanation: r.explanation });
+        }
         let m = UiMsg::SetFocus { text: self.focus.clone(), busy: self.focus_busy };
         self.send_ui(&m);
     }
@@ -582,6 +650,8 @@ impl Daemon {
         let changed = self.st.llm_mode != "tier0_offline";
         self.st.llm_mode = "tier0_offline".into();
         self.epoch += 1;
+        self.cancel.store(true, Ordering::SeqCst);
+        self.cancel = llm::new_cancel(); // future requests after recovery get a fresh flag
         self.mock_q = None;
         self.focus.clear();
         self.focus_busy = false;
@@ -603,6 +673,12 @@ impl Daemon {
             if self.st.churn_sec >= STALL_CHURN_SEC && !self.stall_emitted {
                 self.stall("churn_sec", self.st.churn_sec as u32);
             }
+        }
+        if self.check_pending && Instant::now() >= self.quiet_until && self.st.static_status.iter().all(|c| c.status != "running") {
+            self.run_checks();
+        }
+        if self.warmup_until.is_some_and(|d| Instant::now() >= d) {
+            self.expire_warmup();
         }
         if self.ui_gone_at.is_some_and(|t| t.elapsed() >= IDLE_EXIT) {
             log("info", "idle_exit", json!({"reason": "no ui clients"}));
@@ -650,7 +726,10 @@ impl Daemon {
         // Warmup on code already written: the most recent passed slice's drill.
         let warm = self.st.passed_slices.last().and_then(|id| self.track.as_ref()?.slice(id)).cloned();
         if let Some(w) = warm {
-            self.quiz = Some(quiz_view(&w, "warmup", &w.concepts[0]));
+            self.set_quiz(Some(quiz_view(&w, "warmup", &w.concepts[0])));
+            self.warmup_until = Some(Instant::now() + warmup_budget());
+            self.stream(json!({"event": "warmup_started", "slice_id": w.id}));
+            self.push_quiz();
         }
     }
 
@@ -684,6 +763,7 @@ impl Daemon {
             return self.fail_notice("scaffold_collision", &format!("These files already exist and differ from the track scaffold: {}", clash.join(", ")));
         }
         self.quiet_until = Instant::now() + SELF_WRITE_QUIET;
+        self.note_self_writes(track::tree(&scaffold).into_iter().map(|(rel, _)| rel.to_string_lossy().to_string()));
         if let Err(e) = track::copy_overlay(&scaffold, &self.root) {
             return self.fail_notice("scaffold_write_failed", &e);
         }
@@ -806,6 +886,7 @@ impl Daemon {
             return self.fail_notice("slice_collision", &format!("{id} would overwrite your files: {}", clash.join(", ")));
         }
         self.quiet_until = Instant::now() + SELF_WRITE_QUIET;
+        self.note_self_writes(slice.target_files.iter().cloned().chain(slice.wire.iter().map(|w| w.file.clone())));
         if let Err(e) = track::copy_overlay(&files, &self.root).and_then(|_| track::apply_wire(&slice, &self.root)) {
             return self.fail_notice("slice_write_failed", &e);
         }
@@ -824,7 +905,7 @@ impl Daemon {
         self.st.slice_complete = false;
         self.st.static_status = slice.static_checks.iter().map(|c| CheckStatus { cmd: c.clone(), status: "pending".into(), output_head: String::new() }).collect();
         self.st.persona = "mentor".into(); // new concept → mentor until the first probe run
-        self.quiz = None;
+        self.set_quiz(None);
         self.hint_on = false;
         self.excerpt = None;
         self.card = None;
@@ -895,11 +976,16 @@ impl Daemon {
             // Every green re-checks until the slice completes: a check that failed on an
             // unrelated file (e.g. an empty stray .go file) must be able to pass on a re-run.
             let checks_running = self.st.static_status.iter().any(|c| c.status == "running");
-            if !self.st.slice_complete && !checks_running {
+            if !self.st.slice_complete {
                 if prev != "green" {
                     self.st.persona = "supervisor".into();
                 }
-                self.run_checks();
+                if checks_running {
+                    // Don't lose this green: re-check as soon as the in-flight run reports.
+                    self.check_pending = true;
+                } else {
+                    self.run_checks();
+                }
             }
         } else {
             self.st.probe_status = "red".into();
@@ -919,7 +1005,7 @@ impl Daemon {
     fn stall(&mut self, reason: &str, count: u32) {
         self.stall_emitted = true;
         self.unprimed = true;
-        self.stream(json!({"event": "stall_detected", "reason": reason, "count": count, "err_hash": self.st.last_err_hash}));
+        self.stream(json!({"event": "stall_detected", "reason": reason, "count": count, "err_hash": stall_err_hash(&self.st, reason)}));
         log("info", "stall_detected", json!({"reason": reason, "count": count}));
         self.st.persona = "mentor".into();
         self.hint_on = true;
@@ -932,6 +1018,7 @@ impl Daemon {
 
     fn run_checks(&mut self) {
         let Some(checks) = self.slice().map(|s| s.static_checks.clone()) else { return };
+        self.check_pending = false;
         for c in &mut self.st.static_status {
             c.status = "running".into();
         }
@@ -959,6 +1046,10 @@ impl Daemon {
         } else if !ok && self.tier1() && self.static_review_key.as_ref() != Some(&key) {
             self.static_review_key = Some(key);
             self.ask(LlmKind::Review, "The probe is green but static checks fail (see context). Run the Two-Axis Review with the failing check as the Standards finding.".into());
+        }
+        // A green that landed mid-run (or a relevant save) gets its own fresh attempt.
+        if self.check_pending && !self.st.slice_complete {
+            self.run_checks();
         }
         self.save();
         self.push_tasks();
@@ -989,7 +1080,7 @@ impl Daemon {
         let _ = self.store.promote_terms(&s.glossary);
         let _ = self.store.append_story(&s.id, &s.story_template, &s.trigger_words);
         log("info", "slice_pass", json!({"slice_id": s.id, "probe_runs": self.st.slice_probe_runs}));
-        self.quiz = Some(quiz_view(&s, "drill", &s.concepts[0]));
+        self.set_quiz(Some(quiz_view(&s, "drill", &s.concepts[0])));
         self.save();
         self.push_glossary();
         self.push_quiz();
@@ -1015,7 +1106,7 @@ impl Daemon {
         let Some(t) = &self.track else { return false };
         for c in queue {
             if let Some(s) = t.slices.iter().find(|s| s.concepts.contains(c) && self.st.passed_slices.contains(&s.id)) {
-                self.quiz = Some(quiz_view(s, "review", c));
+                self.set_quiz(Some(quiz_view(s, "review", c)));
                 self.push_quiz();
                 return true;
             }
@@ -1032,6 +1123,15 @@ impl Daemon {
 
     fn on_quiz_answer(&mut self, quiz_id: &str, choice: usize) {
         let Some(q) = self.quiz.clone().filter(|q| q.id == quiz_id) else { return };
+        if q.kind == "warmup" && self.warmup_until.is_some_and(|d| Instant::now() >= d) {
+            self.expire_warmup(); // past the 90s budget: never retroactively grade a stale warmup
+            return;
+        }
+        // A stale UI can resend an answer after reconnect; grade it only once.
+        if let Some(r) = self.st.last_quiz_result.clone().filter(|r| r.quiz_id == quiz_id) {
+            self.send_ui(&UiMsg::QuizResult { quiz_id: r.quiz_id, correct: r.correct, correct_index: r.correct_index, explanation: r.explanation });
+            return;
+        }
         let slice_id = quiz_id.split(':').next().unwrap_or("");
         let Some(s) = self.track.as_ref().and_then(|t| t.slice(slice_id)).cloned() else { return };
         let quiz = &s.tier0_drill.quiz;
@@ -1042,8 +1142,15 @@ impl Daemon {
         let _ = self.store.append_event(&e);
         self.st.active_misconception = misconception;
         if q.kind == "warmup" {
+            self.warmup_until = None;
             self.st.persona = if correct { "pair" } else { "mentor" }.into();
         }
+        self.st.last_quiz_result = Some(QuizResultState {
+            quiz_id: q.id.clone(),
+            correct,
+            correct_index: quiz.answer_index,
+            explanation: quiz.explanation.clone(),
+        });
         self.save();
         self.send_ui(&UiMsg::QuizResult { quiz_id: q.id.clone(), correct, correct_index: quiz.answer_index, explanation: quiz.explanation.clone() });
         self.push_tasks();
@@ -1051,6 +1158,8 @@ impl Daemon {
 
     fn advance(&mut self) {
         let kind = self.quiz.take().map(|q| q.kind);
+        self.st.last_quiz_result = None;
+        self.save();
         self.push_quiz();
         match kind.as_deref() {
             Some("review") if self.review_pause => self.next_slice(),
@@ -1158,8 +1267,9 @@ impl Daemon {
         let request_id = format!("{}-{}", crate::util::session_id(), now_ms());
         let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. }) { llm::compile_budget() } else { llm::CHAT };
         self.set_focus(if self.focus.is_empty() { "…".to_string() } else { self.focus.clone() }, true);
+        let cancel = self.cancel.clone();
         self.spawn(move || {
-            let result = llm::chat(&cfg, &model, &request_id, budget, &[("system", system), ("user", prompt)]).map(|o| o.text);
+            let result = llm::chat(&cfg, &model, &request_id, budget, &[("system", system), ("user", prompt)], &cancel).map(|o| o.text);
             Msg::Llm { epoch, kind, result }
         });
     }
@@ -1302,6 +1412,12 @@ pub fn write_jit_track(symbiote_dir: &Path, text: &str) -> Result<PathBuf, Strin
 }
 
 /// What a check printed, or — for checks that fail silently — how to see why.
+/// A churn stall has no stderr hash; hash the stuck probe command so `stall_detected`
+/// still carries the same stable 8-hex identifier the schema uses for error stalls.
+fn stall_err_hash(st: &State, reason: &str) -> String {
+    st.last_err_hash.clone().unwrap_or_else(|| err_hash(st.probe_cmd.as_deref().unwrap_or(reason)))
+}
+
 fn check_output(cmd: &str, exit: i32, output: &str) -> String {
     match (exit, output.trim().is_empty()) {
         (0, _) => String::new(),
@@ -1378,6 +1494,17 @@ mod tests {
         assert_eq!(check_output("go vet ./...", 0, "noise"), "");
         assert!(check_output("test -z x", 1, "  \n").contains("run `test -z x`"));
         assert!(check_output("go vet ./...", 1, "a.go:1: bad").contains("a.go:1: bad"));
+    }
+
+    #[test]
+    fn churn_stall_carries_a_stable_hash() {
+        let mut st = State::default();
+        st.probe_cmd = Some("bun test src/money.test.ts".into());
+        let hash = stall_err_hash(&st, "churn_sec");
+        assert_eq!(hash.len(), 8);
+        assert_eq!(hash, stall_err_hash(&st, "churn_sec"), "same stall → same key");
+        st.last_err_hash = Some("deadbeef".into());
+        assert_eq!(stall_err_hash(&st, "consecutive_same_err"), "deadbeef", "a real error hash still wins");
     }
 
     #[test]

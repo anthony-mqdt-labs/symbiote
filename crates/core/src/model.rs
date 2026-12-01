@@ -30,6 +30,17 @@ pub struct State {
     pub slice_probe_runs: u32,
     pub slice_complete: bool,
     pub static_status: Vec<CheckStatus>,
+    /// Last answered quiz, replayed to a freshly connected UI so an answer is never double-counted.
+    #[serde(default)]
+    pub last_quiz_result: Option<QuizResultState>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct QuizResultState {
+    pub quiz_id: String,
+    pub correct: bool,
+    pub correct_index: usize,
+    pub explanation: Option<String>,
 }
 
 impl Default for State {
@@ -57,6 +68,7 @@ impl Default for State {
             slice_probe_runs: 0,
             slice_complete: false,
             static_status: vec![],
+            last_quiz_result: None,
         }
     }
 }
@@ -230,6 +242,8 @@ pub enum UiMsg {
     UpsertGlossary(GlossaryView),
     PushQuiz { quiz: Option<QuizView> },
     QuizResult { quiz_id: String, correct: bool, correct_index: usize, explanation: Option<String> },
+    /// Socket lifecycle. The daemon can be unavailable without sending any UI object.
+    ConnectionStatus { connected: bool, error: Option<String> },
     TrackPicker { tracks: Vec<TrackInfo>, allow_custom: bool, message: Option<String> },
 }
 

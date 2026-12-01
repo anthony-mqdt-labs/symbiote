@@ -1,5 +1,7 @@
 # Symbiote Implementation Kickoff Prompt
 
+> Historical document. Phase 1 was implemented from this prompt; see [STATUS.md](STATUS.md) for the current state and open development decisions.
+
 Use this prompt to initiate an engineering agent to implement Symbiote from the specification documents.
 
 ```markdown
