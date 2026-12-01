@@ -1,9 +1,8 @@
 //! Operator config file (ARCHITECTURE-NEXT §1): built-in defaults → YAML file → runtime overlay.
 //! A bad file is rejected and the caller keeps the previous good config.
-//!
-//! CONTRACT STUB — Agent A implements the bodies; signatures are fixed by the shared contract.
 
 use crate::model::Config;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -19,14 +18,115 @@ pub fn path() -> PathBuf {
     base.join("symbiote").join("config.yaml")
 }
 
+/// Larger files are rejected rather than read: an operator config is a few hundred bytes.
+const MAX_BYTES: u64 = 64 * 1024;
+
 /// Missing file → `Ok(Config::default())`. Unparseable or invalid → `Err(reason)`.
-pub fn load(_path: &Path) -> Result<Config, String> {
-    Ok(Config::default())
+pub fn load(path: &Path) -> Result<Config, String> {
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(e) => return Err(at(&e)),
+    };
+    let mut buf = Vec::new();
+    f.take(MAX_BYTES + 1).read_to_end(&mut buf).map_err(|e| at(&e))?;
+    if buf.len() as u64 > MAX_BYTES {
+        return Err(at(&format!("larger than {} KiB", MAX_BYTES / 1024)));
+    }
+    let text = String::from_utf8(buf).map_err(|_| at(&"not valid UTF-8"))?;
+    // An empty or comment-only file is a null document, which a struct can't deserialize from.
+    let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| at(&e))?;
+    if doc.is_null() {
+        return Ok(Config::default());
+    }
+    // Re-parse from text (not from `doc`) so errors keep their line/column.
+    let c: Config = serde_yaml::from_str(&text).map_err(|e| at(&e))?;
+    validate(&c)?;
+    Ok(c)
 }
 
 /// Schema/value checks shared by file load and control overlay.
-pub fn validate(_c: &Config) -> Result<(), String> {
+pub fn validate(c: &Config) -> Result<(), String> {
+    if c.version != 1 {
+        return Err(format!("version: unsupported {} (expected 1)", c.version));
+    }
+    if !matches!(c.log_level.as_str(), "debug" | "info" | "warn" | "error") {
+        return Err(format!("log_level: {:?} is not one of debug|info|warn|error", c.log_level));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (i, ep) in c.llm.endpoints.iter().enumerate() {
+        let at = format!("llm.endpoints[{i}]");
+        let id_ok = (1..=32).contains(&ep.id.len())
+            && ep.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+        if !id_ok {
+            return Err(format!("{at}.id: {:?} must be 1-32 chars of [a-z0-9_-]", ep.id));
+        }
+        if !seen.insert(ep.id.as_str()) {
+            return Err(format!("{at}.id: duplicate id {:?}", ep.id));
+        }
+        check_url(&ep.url).map_err(|why| format!("{at}.url: {why}"))?;
+        if ep.key_env.as_deref().is_some_and(|k| !valid_env_name(k)) {
+            // Don't echo the value: a key pasted here by mistake must not reach a log.
+            return Err(format!("{at}.key_env: must be an env var name matching [A-Z_][A-Z0-9_]{{0,63}}"));
+        }
+    }
+    if let Some(sel) = &c.llm.selected {
+        if !seen.contains(sel.as_str()) {
+            return Err(format!("llm.selected: {sel:?} is not an id in llm.endpoints"));
+        }
+    }
+    if let Some(t) = c.llm.compile_timeout_s {
+        if !(15..=3600).contains(&t) {
+            return Err(format!("llm.compile_timeout_s: {t} must be between 15 and 3600"));
+        }
+    }
+    if let Some(font) = &c.ui.font {
+        let n = font.chars().count();
+        if n == 0 || n > 128 || font.chars().any(char::is_control) {
+            return Err("ui.font: must be 1-128 chars with no control characters".into());
+        }
+    }
     Ok(())
+}
+
+/// http(s) only, a non-empty host, no userinfo, ≤ 512 bytes. Error text never echoes the URL,
+/// since a rejected one may carry a credential.
+fn check_url(url: &str) -> Result<(), &'static str> {
+    if url.len() > 512 {
+        return Err("longer than 512 bytes");
+    }
+    if url.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return Err("contains whitespace or control characters");
+    }
+    let lower = url.to_ascii_lowercase();
+    let rest = if lower.starts_with("http://") {
+        &url[7..]
+    } else if lower.starts_with("https://") {
+        &url[8..]
+    } else {
+        return Err("must start with http:// or https://");
+    };
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    if authority.contains('@') {
+        return Err("must not contain user:pass@ (put the key in an env var named by key_env)");
+    }
+    // Strip a port; keep bracketed IPv6 hosts whole.
+    let host = match authority.rfind(':') {
+        Some(i) if !authority[i..].contains(']') => &authority[..i],
+        _ => authority,
+    };
+    if host.is_empty() || host == "[]" {
+        return Err("missing host");
+    }
+    Ok(())
+}
+
+fn valid_env_name(k: &str) -> bool {
+    let b = k.as_bytes();
+    (1..=64).contains(&b.len())
+        && (b[0].is_ascii_uppercase() || b[0] == b'_')
+        && b.iter().all(|&x| x.is_ascii_uppercase() || x.is_ascii_digit() || x == b'_')
 }
 
 /// Change detector for the daemon tick; `None` when the file is absent.
