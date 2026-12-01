@@ -19,12 +19,20 @@ jobs:
     runs-on: macos-15
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Metal toolchain
         # GPUI compiles Metal shaders.
-        run: xcodebuild -downloadComponent MetalToolchain
+        # Xcode 16 ships `metal`; Xcode 26+ moved it to a downloadable component, and older
+        # xcodebuild has no -downloadComponent (exit 64, first CI run 2026-12-01).
+        run: |
+          xcodebuild -version
+          if xcrun --find metal >/dev/null 2>&1; then
+            echo "metal already available: $(xcrun --find metal)"
+          else
+            xcodebuild -downloadComponent MetalToolchain
+          fi
       - name: Install Rust toolchain
         # Version pinned for reproducible release builds (matches the local toolchain).
         run: rustup toolchain install 1.98.1 --profile minimal && rustup default 1.98.1
@@ -37,7 +45,7 @@ jobs:
       # workflow_dispatch downloads use this artifact; it also hands the zip to the
       # tag-only release-upload job below.
       - name: Upload bundle artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: symbiote-macos-arm64
           path: dist/*.zip
