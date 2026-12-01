@@ -7,7 +7,7 @@ target_files = [
 ]
 probe_cmd = "bun test src/limits.test.ts"
 static_checks = ["tsc -p ."]
-hint = "Check in the doc comment's order and return on the first failure. Number.isSafeInteger rejects fractions, NaN, Infinity and 2**53 in one call. Only a withdraw can be insufficient_funds; compare balance - cents < 0, so landing on exactly 0 is allowed."
+hint = "The doc comment lists four rules in order: which one does checkAmount enforce today, and which single Number method covers rule 1's whole family of bad values?"
 lesson = """
 Break & Harden: test the edges, not the middle.
   limit 1_000_000  -> try 1_000_000 (ok) and 1_000_001 (refused)

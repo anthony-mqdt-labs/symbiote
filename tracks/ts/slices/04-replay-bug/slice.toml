@@ -73,4 +73,4 @@ options = [
     "Compile error — overdrafts is readonly",
 ]
 answer_index = 1
-explanation = "Spread copies top-level properties only; nested arrays are still aliased. Build fresh state each call, e.g. { balance: 0, overdrafts: [] }."
+explanation = "Spread copies top-level properties only; nested arrays are still aliased."
