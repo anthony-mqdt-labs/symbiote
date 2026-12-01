@@ -122,6 +122,8 @@ pub enum LlmKind {
     Retro,
     JitTrack { brief: String, attempt: u32 },
     JitNext { attempt: u32 },
+    /// `/drill` / Practice in Tier 1: one Quiz JSON, pinned as a practice-only aid.
+    Drill,
 }
 
 pub struct Daemon {
@@ -175,6 +177,8 @@ pub struct Daemon {
     live: Live,
     config_path: PathBuf,
     config_mtime: Option<SystemTime>,
+    /// Slice id the practice offer was shown for; at most one offer per slice.
+    practice_offered: Option<String>,
 }
 
 // ── process entry ──────────────────────────────────────────────────────────
@@ -372,6 +376,7 @@ impl Daemon {
             live: Live::new(Config::default()),
             config_path: config::path(),
             config_mtime: None,
+            practice_offered: None,
         }
     }
 
@@ -382,6 +387,7 @@ impl Daemon {
             Ok(c) => {
                 log("info", "config_loaded", json!({"path": path, "flags": c.flags}));
                 self.live = Live::new(c);
+                self.apply_runtime_config();
             }
             Err(e) => log("warn", "config_rejected", json!({"path": path, "error": e})),
         }
@@ -390,6 +396,19 @@ impl Daemon {
 
     pub fn config(&self) -> &Config {
         &self.live.effective
+    }
+
+    /// Push the effective config into runtime knobs: LLM endpoint, log level. A changed endpoint
+    /// gets a fresh health probe, which (re)discovers the model or drops to Tier 0.
+    fn apply_runtime_config(&mut self) {
+        crate::util::set_log_level(&self.live.effective.log_level);
+        let cfg = llm::config_from(&self.live.effective.llm);
+        if cfg.describe() != self.cfg.describe() {
+            log("info", "llm_config", cfg.describe());
+            self.cfg = cfg.clone();
+            self.last_health = Instant::now();
+            self.spawn(move || Msg::Health(llm::health(&cfg)));
+        }
     }
 
     fn tier1(&self) -> bool {
@@ -523,6 +542,7 @@ impl Daemon {
         log("info", "control_applied", json!({"conn": id, "source": source, "op": op_name, "ok": matches!(reply, UiMsg::ControlResult { ok: true, .. })}));
         self.send_to(id, &reply);
         if self.live.effective != before {
+            self.apply_runtime_config();
             self.push_config();
         }
     }
@@ -552,6 +572,36 @@ impl Daemon {
 
     // ── map / practice (Chunks 2–3) ──
 
+    fn take_aid(&mut self, text: String) -> String {
+        let (clean, aid) = crate::aid_emit::extract(&text);
+        match aid {
+            Some(Ok(aid)) => {
+                if let Err(e) = self.push_aid(aid) {
+                    log("info", "aid_dropped", json!({"reason": e}));
+                }
+            }
+            Some(Err(e)) => log("warn", "aid_rejected", json!({"error": e})),
+            None => {}
+        }
+        clean
+    }
+
+    /// Practice only: a bad quiz falls back to the slice's authored drill.
+    fn on_drill(&mut self, text: &str) {
+        self.set_focus(self.focus.clone(), false);
+        match crate::aid_emit::parse_quiz(text) {
+            Ok(quiz) => {
+                let aid = Aid { id: "practice".into(), title: "Practice".into(), body: AidBody::Drill(quiz) };
+                let on = self.live.effective.flags.education;
+                let _ = self.push_aid_if(aid, on, "education");
+            }
+            Err(e) => {
+                log("warn", "drill_rejected", json!({"error": e}));
+                self.authored_practice();
+            }
+        }
+    }
+
     fn show_map(&mut self) {
         if !self.live.effective.flags.architecture_map {
             return log("info", "map_ignored", json!({"reason": "architecture_map off"}));
@@ -572,10 +622,20 @@ impl Daemon {
     }
 
     /// Practice only. Tier 0 offers the slice's authored drill; the answer never reaches us.
-    fn practice(&mut self, _topic: Option<String>) {
+    fn practice(&mut self, topic: Option<String>) {
         if !self.live.effective.flags.education {
             return log("info", "practice_ignored", json!({"reason": "education off"}));
         }
+        if self.tier1() {
+            let topic = topic.or_else(|| self.slice().and_then(|s| s.concepts.first().cloned()));
+            if let Some(t) = topic {
+                return self.ask(LlmKind::Drill, crate::aid_emit::drill_prompt(&t));
+            }
+        }
+        self.authored_practice();
+    }
+
+    fn authored_practice(&mut self) {
         let Some(s) = self.slice() else { return };
         let concept = s.concepts.first().cloned().unwrap_or_else(|| s.id.clone());
         let aid = Aid { id: "practice".into(), title: format!("Practice: {concept}"), body: AidBody::Drill(s.tier0_drill.quiz.clone()) };
@@ -595,6 +655,7 @@ impl Daemon {
                 self.live.reload_file(c);
                 log("info", "config_reloaded", json!({"path": self.config_path, "flags": self.live.effective.flags}));
                 if self.live.effective != before {
+                    self.apply_runtime_config();
                     self.push_config();
                 }
             }
@@ -1157,6 +1218,19 @@ impl Daemon {
         if self.tier1() {
             self.ask(LlmKind::Mentor, format!("Stall detected ({reason}). Show the exact shape in ≤10 lines of code, verify it is correct, then name ONE small edit. Do not solve the whole slice."));
         }
+        self.offer_practice();
+    }
+
+    /// Noticed struggle → one small offer per slice, never a forced drill (ARCHITECTURE-NEXT).
+    fn offer_practice(&mut self) {
+        let Some(s) = self.slice() else { return };
+        if !self.live.effective.flags.education || self.practice_offered.as_deref() == Some(s.id.as_str()) {
+            return;
+        }
+        let concept = s.concepts.first().cloned().unwrap_or_else(|| s.id.clone());
+        self.practice_offered = Some(s.id.clone());
+        let steps = vec![format!("A 2-minute practice drill on {concept} might help."), "Press Practice on the Task card when you want it. It never counts toward the slice.".to_string()];
+        let _ = self.push_aid_if(Aid { id: "practice-offer".into(), title: "Practice?".into(), body: AidBody::Steps(steps) }, true, "education");
     }
 
     fn run_checks(&mut self) {
@@ -1335,6 +1409,10 @@ impl Daemon {
                 self.ask(LlmKind::MockQuestion, "/mock — you are the Hiring Interviewer. Ask exactly ONE realistic interview question grounded in the learner's code below (failure modes, invariants, scaling, or tradeoffs). Output only the question.".into());
             }
             "/next" => self.park(),
+            "/drill" => {
+                let topic = text.split_once(' ').map(|(_, t)| t.trim().to_string()).filter(|t| !t.is_empty());
+                self.practice(topic);
+            }
             "/retro" => {
                 let stats = self.stream_stats();
                 self.ask(LlmKind::Retro, format!("/retro — propose ≤3 environment improvements (aliases, test flags, hooks) as copyable snippets. Never claim to apply them; dotfiles are the user's. Recent terminal stats: {stats}"));
@@ -1406,9 +1484,11 @@ impl Daemon {
         let Some(model) = self.model.clone() else { return };
         let epoch = self.epoch;
         let cfg = self.cfg.clone();
-        let system = format!("{}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());
+        // The aid addendum exists only while the flag is on, so flags-off Tier 1 is unchanged.
+        let addendum = if self.live.effective.flags.generative_aids { format!("\n\n{}", crate::aid_emit::AID_PROMPT_ADDENDUM) } else { String::new() };
+        let system = format!("{}{addendum}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());
         let request_id = format!("{}-{}", crate::util::session_id(), now_ms());
-        let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. }) { llm::compile_budget() } else { llm::CHAT };
+        let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. }) { llm::compile_budget_with(self.live.effective.llm.compile_timeout_s) } else { llm::CHAT };
         self.set_focus(if self.focus.is_empty() { "…".to_string() } else { self.focus.clone() }, true);
         let cancel = self.cancel.clone();
         self.spawn(move || {
@@ -1434,7 +1514,10 @@ impl Daemon {
                 return self.set_focus(format!("LLM request failed ({}). Ask again.", e.message), false);
             }
         };
+        // Prose replies may carry one `symbiote-aid` block: always stripped, pinned only when on.
+        let text = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. } | LlmKind::MockGrade { .. } | LlmKind::Drill) { text } else { self.take_aid(text) };
         match kind {
+            LlmKind::Drill => return self.on_drill(&text),
             LlmKind::MockQuestion => {
                 self.mock_q = Some(text.clone());
                 self.set_focus(text, false);

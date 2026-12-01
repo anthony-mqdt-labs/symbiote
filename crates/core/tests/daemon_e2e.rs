@@ -277,6 +277,12 @@ fn fake_llm(up: Arc<AtomicBool>) -> String {
                 ("503 Service Unavailable", "{}".to_string())
             } else if text.starts_with("GET /v1/models") {
                 ("200 OK", r#"{"data":[{"id":"fake-model"}]}"#.to_string())
+            } else if text.contains("aid-demo") {
+                let reply = "Pinned the shape for you.\n\n```symbiote-aid\n{\"id\":\"a9\",\"title\":\"Shape\",\"kind\":\"steps\",\"payload\":[\"guard first\"]}\n```\n";
+                ("200 OK", serde_json::json!({"choices":[{"message":{"content":reply}}],"usage":{"completion_tokens":20}}).to_string())
+            } else if text.contains("practice question on this topic: channels") {
+                let quiz = r#"{"question":"What does a send on a full buffered channel do?","options":["Blocks","Panics"],"answer_index":0,"explanation":"It waits for a receiver."}"#;
+                ("200 OK", serde_json::json!({"choices":[{"message":{"content":quiz}}],"usage":{"completion_tokens":30}}).to_string())
             } else if text.contains("Candidate answer") {
                 let grade = r#"{"grade":"solid","misconception_shape":"","feedback":"Correct: the never-typed default fails to compile.","trigger_words":["exhaustiveness check"],"avoid":"it catches stuff","say":"the compiler proves every variant is handled","story":"Events grew a variant. assertNever made the missing branch a compile error."}"#;
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":grade}}],"usage":{"completion_tokens":40}}).to_string())
@@ -490,4 +496,45 @@ fn map_is_ignored_with_flag_off() {
             assert_ne!(v["type"], "push_aid", "aid pushed with flags off");
         }
     }
+}
+
+#[test]
+fn tier1_assistant_aid_is_stripped_and_flag_gated_and_drill_is_practice() {
+    let root = workspace("aid1");
+    let cfg = root.join("config.yaml");
+    let up = Arc::new(AtomicBool::new(true));
+    let _d = spawn(&root, &fake_llm(up));
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
+    ui.send(r#"{"type":"start_track","track":"go"}"#);
+    ui.until(60, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+
+    // Flag off: the block is still stripped from the Focus text and nothing is pinned.
+    ui.send(r#"{"type":"input","text":"aid-demo"}"#);
+    let f = ui.until(20, "focus", |v| v["type"] == "set_focus" && v["busy"] == false && v["text"].as_str().unwrap_or("").contains("Pinned the shape"));
+    assert!(!f["text"].as_str().unwrap().contains("symbiote-aid"), "fence leaked into Focus: {f}");
+
+    std::fs::write(&cfg, "flags: { generative_aids: true, education: true }\n").unwrap();
+    ui.until(12, "flags on", |v| v["type"] == "config_changed" && v["config"]["flags"]["generative_aids"] == true);
+    ui.send(r#"{"type":"input","text":"aid-demo"}"#);
+    let a = ui.until(20, "assistant aid", |v| v["type"] == "push_aid" && v["aid"]["id"] == "a9");
+    assert_eq!(a["aid"]["kind"], "steps");
+
+    let events = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default();
+    ui.send(r#"{"type":"input","text":"/drill channels"}"#);
+    let d = ui.until(20, "practice drill", |v| v["type"] == "push_aid" && v["aid"]["kind"] == "drill");
+    assert_eq!(d["aid"]["payload"]["question"], "What does a send on a full buffered channel do?");
+    assert_eq!(std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default(), events, "practice wrote evidence");
+}
+
+#[test]
+fn selecting_an_allowlisted_endpoint_switches_tier_live() {
+    let root = workspace("sel");
+    let _d = spawn(&root, "http://127.0.0.1:9/v1"); // legacy env points nowhere: Tier 0
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "tier0", |v| v["type"] == "mode" && v["offline"] == true);
+    let url = fake_llm(Arc::new(AtomicBool::new(true)));
+    std::fs::write(root.join("config.yaml"), format!("llm:\n  endpoints:\n    - {{ id: fake, url: \"{url}\" }}\n  selected: fake\n")).unwrap();
+    let m = ui.until(15, "tier1 after selecting the endpoint", |v| v["type"] == "mode" && v["offline"] == false);
+    assert_eq!(m["label"], "tier1 · fake-model");
 }

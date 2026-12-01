@@ -253,13 +253,13 @@ pub struct Config {
     pub flags: Flags,
     pub llm: LlmSettings,
     pub ui: UiSettings,
-    /// `debug | info | warn | error`
+    /// `debug | info | warn | error`. Default `debug`: the vibes logging rule wants IPC events.
     pub log_level: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { version: 1, flags: Flags::default(), llm: LlmSettings::default(), ui: UiSettings::default(), log_level: "info".into() }
+        Self { version: 1, flags: Flags::default(), llm: LlmSettings::default(), ui: UiSettings::default(), log_level: "debug".into() }
     }
 }
 

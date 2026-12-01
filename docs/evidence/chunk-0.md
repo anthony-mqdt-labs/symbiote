@@ -49,3 +49,14 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 
 ## T-map/practice — daemon wiring for Chunks 2–3 (orchestrator)
 - `map_and_practice_are_flag_gated_ephemeral_aids` RED: `timed out waiting for map aid`. GREEN with `map_is_ignored_with_flag_off`. Tier 0 (no AI): map from `graph::build`, practice from the slice's authored `tier0_drill`; `events.jsonl` byte-identical before/after.
+
+## Round 2 merges
+- G (Agent G) live config font + Map/Practice buttons — RED 23/2 failed (`font_precedence…`, `task_buttons_follow_flags`), GREEN app 25 passed. Merged 510e96e.
+- F (Agent F) `llm::config_from`, `compile_budget_with`, log-level filter, redacted `Debug` for `LlmConfig` — RED 1/6, GREEN `runtime_config_test 7 passed`.
+- H (Agent H) `aid_emit::{extract, AID_PROMPT_ADDENDUM, parse_quiz, drill_prompt}` — RED 1/10, GREEN `aid_emit_test 11 passed`. Merged 92b5bb7.
+
+## T-wire2 — daemon wiring of F + H (orchestrator)
+- `tier1_assistant_aid_is_stripped_and_flag_gated_and_drill_is_practice` RED: `fence leaked into Focus: {… "```symbiote-aid …"}`. GREEN.
+- `selecting_an_allowlisted_endpoint_switches_tier_live` RED (apply disabled): `timed out waiting for tier1 after selecting the endpoint`. GREEN.
+- Stall → one practice offer per slice while `education` is on (aid `practice-offer`, Steps).
+- Default `log_level` is `debug` (not `info`) so the vibes runtime-logging rule's IPC events keep flowing.
