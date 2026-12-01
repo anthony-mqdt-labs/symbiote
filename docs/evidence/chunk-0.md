@@ -103,3 +103,5 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - Tier 1: any OpenAI-compatible endpoint + presets (operator) — presets in the TOML template; guided setup is the next task.
 - Distribution: local ad-hoc signing for now (operator).
 - T-reason: `UiMsg::Mode.reason` (contract) — `offline_mode_carries_the_health_reason` RED: `Tier 0 must say why: {… "label":"[offline: drill mode]" …}` (no reason field); GREEN.
+- W (Agent W) guided Tier 1 setup — `toml_edit =0.25.21` (no new lockfile crates, no build scripts). RED config 26/5, setup 0/2(+1 trivially passing), settings 0/2; GREEN config 31, setup 3, settings 6. Merged d4e0412.
+- Live check (orchestrator): `live_setup::probe_then_use_endpoint_reaches_tier1` (ignored by default) against real Ollama on :11555 → probe ok, `use_endpoint` wrote template-based TOML with `selected = "ollama"`, daemon hot-reloaded to Tier 1. `ok`.

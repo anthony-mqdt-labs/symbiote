@@ -58,14 +58,14 @@ these silently in an agent round.
 The brainstorm behind these points, including Symbiote's directions and the guardrail against
 premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-2026-11-29.md).
 
-- **Distribution detail (open)**: local `.app` bundle vs signed/notarized release. *Research
+- **Distribution detail — Resolved 2026-11-30 (operator): local ad-hoc bundle for now; notarize when others run it.**: local `.app` bundle vs signed/notarized release. *Research
   2026-11-30:* notarization needs a Developer ID certificate, i.e. a paid Apple Developer Program
   membership; since macOS 15 Sequoia, Control-click → Open no longer bypasses Gatekeeper for
   unnotarized apps (users must use System Settings → Open Anyway or `xattr`). Ad-hoc signing is
   fine for the operator's own machines; anything handed to other people wants notarization. The direction is
   already set: CI/CD exists from the start and builds deliberately (release / on demand), not per
   change. Detail affects Chunk 0 CI and Chunk 4.
-- **Tier 1 story (open)**: require users to run `spark`, ship a bundled provider config, or make
+- **Tier 1 story — Resolved 2026-11-30 (operator): any OpenAI-compatible endpoint with presets; built (Settings → Connect an LLM).**: require users to run `spark`, ship a bundled provider config, or make
   any OpenAI-compatible endpoint a first-class setup step? *Experiment 2026-11-30:* stock Ollama
   (`http://127.0.0.1:11434/v1`, no key) works through the config file alone — a real `/hint` reply
   in ~9 s with `qwen3.5:0.8b-mlx`, model auto-picked when `model:` is omitted. LM Studio serves the
@@ -110,7 +110,7 @@ gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs
 | 1 Generative aids | core landed | aid cards (steps/drill/diagram), assistant `symbiote-aid` emission, flag-gated | — (restart e2e: `aids_vanish_on_daemon_restart`) |
 | 2 Architecture map | core landed | deterministic Go file graph, Map button (works in Tier 0), Tier 1 seams note | other languages (add only once Go proves useful), visual diagram (text today) |
 | 3 Education | core landed | `/drill` + Practice (Tier 1, local-only answers), stall offer once per slice | education diagrams beyond assistant diagram aids; Tier 0 practice (decision below) |
-| 4 Productize | started | settings card (live config, create template, open file), Finder launch → `~/Symbiote`, user guide, bundle script + local release recipe | notarization, Tier 1 setup flow, config writes from UI — blocked on decisions 1–3 |
+| 4 Productize | core landed | settings card (live config, create template, open file, **guided Tier 1 setup**: detect Ollama/LM Studio/spark, one-click comment-preserving select, status with reason), node-link diagram view, Finder launch → `~/Symbiote`, user guide, bundle script + local release recipe | notarization (deferred by operator: local ad-hoc for now); first GitHub run of the release workflow (push pending a `workflow`-scoped token) |
 
 Verification at fc7c36f: `cargo test --workspace` 111 passed / 0 failed; `verify-track all --git`
 18/18; clippy clean; launch smoke OK with flags off.
