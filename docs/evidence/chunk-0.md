@@ -106,3 +106,10 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 - W (Agent W) guided Tier 1 setup — `toml_edit =0.25.21` (no new lockfile crates, no build scripts). RED config 26/5, setup 0/2(+1 trivially passing), settings 0/2; GREEN config 31, setup 3, settings 6. Merged d4e0412.
 - Live check (orchestrator): `live_setup::probe_then_use_endpoint_reaches_tier1` (ignored by default) against real Ollama on :11555 → probe ok, `use_endpoint` wrote template-based TOML with `selected = "ollama"`, daemon hot-reloaded to Tier 1. `ok`.
 - T-ediag (Chunk 3 education diagrams): `/diagram [topic]` → model Graph (≤12 nodes, edges must reference nodes) → `concept` Diagram aid gated on `education`, rendered by V's diagram view. RED: `parse_graph_accepts_small_concept_graphs_only … FAILED`, `diagram_command_pins_an_education_diagram_only_with_flag … timed out`. GREEN; `events.jsonl` unchanged. Gate green, smoke OK.
+
+## Delta audit (2ea751f..e63b72f): 0 critical/high, 3 medium, 6 low → fixes
+- M3 side requests flipped Focus busy: RED `side_requests_never_touch_the_focus_busy_state: a map request touched the learner's Focus/busy state: {"busy":true,…}`; GREEN. Drill/MapNotes/Diagram no longer set/clear busy, their failures log only (`side_request_failed`), one map-notes request in flight (slot freed on any outcome incl. stale/failed).
+- L3 every aid source now passes `check_aid` (plus node id ≤256 / label ≤120 / edge kind ≤24). L5 empty `HOME` → no Finder fallback (unit test extended).
+- M1, M2, L1, L2, L4 → Agent X (config/llm). L6 docs → opencode.
+- Evidence-gap corrections from the audit: V's RED had 6/7 tests effectively characterization (layout stub returned defaults that some assertions tolerated); W's `presets_are_the_three_local_servers` is characterization; 3c38a16 daemon log line has no dedicated test (helper is tested).
+- Observed flake: `tier1_lsp_diag_and_auto_interviewer` timed out once ("graded feedback", 20 s) during a workspace run while another agent was compiling; 3/3 isolated + 4/4 full e2e runs pass with and without this change. Not masked; watch for recurrence.

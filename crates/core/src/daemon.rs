@@ -80,7 +80,8 @@ fn ensure_private_parent(sock: &Path) -> io::Result<()> {
 /// A Finder/Dock launch has cwd `/`, where nothing can be written: the desktop app then uses
 /// `~/Symbiote`. Only consulted when no project dir was given (arg or `$SYMBIOTE_ROOT`).
 pub fn finder_fallback(cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    (cwd == Path::new("/")).then(|| home.map(|h| h.join("Symbiote"))).flatten()
+    // An empty HOME would yield the relative path "Symbiote": treat it as absent.
+    (cwd == Path::new("/")).then(|| home.filter(|h| h.is_absolute()).map(|h| h.join("Symbiote"))).flatten()
 }
 
 pub fn resolve_root(arg: Option<PathBuf>) -> PathBuf {
@@ -191,6 +192,8 @@ pub struct Daemon {
     practice_offered: Option<String>,
     /// Last health failure reason, cleared on success; shown by the Settings setup flow.
     health_reason: Option<String>,
+    /// At most one map-notes request in flight; ShowMap can be sent by any socket client.
+    map_notes_pending: bool,
 }
 
 // ── process entry ──────────────────────────────────────────────────────────
@@ -390,6 +393,7 @@ impl Daemon {
             config_mtime: None,
             practice_offered: None,
             health_reason: None,
+            map_notes_pending: false,
         }
     }
 
@@ -580,6 +584,8 @@ impl Daemon {
         if !enabled {
             return Err(format!("{flag} is off"));
         }
+        // Every source passes the same size limits, not only injected/emitted aids.
+        control::check_aid(&aid)?;
         let kind = serde_json::to_value(&aid.body).ok().and_then(|v| v["kind"].as_str().map(str::to_string));
         // Ids/titles can be model text: log shape only (PII rule).
         log("info", "aid_pushed", json!({"kind": kind, "id_len": aid.id.len(), "flag": flag}));
@@ -605,7 +611,6 @@ impl Daemon {
 
     /// Practice only: a bad quiz falls back to the slice's authored drill.
     fn on_drill(&mut self, text: &str) {
-        self.set_focus(self.focus.clone(), false);
         match crate::aid_emit::parse_quiz(text) {
             Ok(quiz) => {
                 let aid = Aid { id: "practice".into(), title: "Practice".into(), body: AidBody::Drill(quiz) };
@@ -647,7 +652,8 @@ impl Daemon {
         let targets = self.slice().map(|s| s.target_files.join(", ")).unwrap_or_default();
         let aid = Aid { id: "map".into(), title, body: AidBody::Diagram(graph) };
         let on = self.live.effective.flags.architecture_map;
-        if self.push_aid_if(aid, on, "architecture_map").is_ok() && self.tier1() && !edges.is_empty() {
+        if self.push_aid_if(aid, on, "architecture_map").is_ok() && self.tier1() && !edges.is_empty() && !self.map_notes_pending {
+            self.map_notes_pending = true;
             self.ask(LlmKind::MapNotes, format!(
                 "Annotate this code map for the learner, who is working on: {targets}.\nEdges (file -kind-> file):\n{}\n\nReply with at most 6 lines, each starting with \"- \": the seams and contracts between these files that matter for the current work. Describe, never grade or solve.",
                 edges.join("\n")
@@ -657,7 +663,6 @@ impl Daemon {
 
     /// Education diagram: explanation only — never evidence, never a verdict.
     fn on_concept_diagram(&mut self, text: &str) {
-        self.set_focus(self.focus.clone(), false);
         match crate::aid_emit::parse_graph(text) {
             Ok(g) => {
                 let on = self.live.effective.flags.education;
@@ -669,7 +674,7 @@ impl Daemon {
 
     /// The diagram stays deterministic; the note is a separate, clearly-labelled commentary card.
     fn on_map_notes(&mut self, text: &str) {
-        self.set_focus(self.focus.clone(), false);
+        self.map_notes_pending = false;
         let steps: Vec<String> = text
             .lines()
             .map(|l| l.trim().trim_start_matches(['-', '*', '•']).trim())
@@ -1572,7 +1577,11 @@ impl Daemon {
         let system = format!("{}{addendum}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());
         let request_id = format!("{}-{}", crate::util::session_id(), now_ms());
         let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. }) { llm::compile_budget_with(self.live.effective.llm.compile_timeout_s) } else { llm::CHAT };
-        self.set_focus(if self.focus.is_empty() { "…".to_string() } else { self.focus.clone() }, true);
+        // Side requests (practice, map notes, diagrams) pin cards; they never own the Focus region,
+        // so they must not flip its busy state under a learner's pending question.
+        if !matches!(kind, LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram) {
+            self.set_focus(if self.focus.is_empty() { "…".to_string() } else { self.focus.clone() }, true);
+        }
         let cancel = self.cancel.clone();
         self.spawn(move || {
             let result = llm::chat(&cfg, &model, &request_id, budget, &[("system", system), ("user", prompt)], &cancel).map(|o| o.text);
@@ -1581,6 +1590,9 @@ impl Daemon {
     }
 
     fn on_llm(&mut self, epoch: u64, kind: LlmKind, result: Result<String, LlmError>) {
+        if matches!(kind, LlmKind::MapNotes) {
+            self.map_notes_pending = false; // any outcome, including stale or failed, frees the slot
+        }
         if epoch != self.epoch {
             return; // abandoned when we went offline
         }
@@ -1593,6 +1605,9 @@ impl Daemon {
                 self.llm_errs += u32::from(e.transient);
                 if e.timeout || self.llm_errs >= 2 {
                     return self.go_offline(&e.message);
+                }
+                if matches!(kind, LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram) {
+                    return log("warn", "side_request_failed", json!({"error_class": if e.timeout { "timeout" } else { "backend" }}));
                 }
                 return self.set_focus(format!("LLM request failed ({}). Ask again.", e.message), false);
             }
@@ -1800,6 +1815,7 @@ mod tests {
         assert_eq!(finder_fallback(Path::new("/"), Some(home)), Some(PathBuf::from("/Users/u/Symbiote")));
         assert_eq!(finder_fallback(Path::new("/Users/u/code/p"), Some(home)), None, "terminal launch keeps cwd semantics");
         assert_eq!(finder_fallback(Path::new("/"), None), None, "no HOME: nothing better to offer");
+        assert_eq!(finder_fallback(Path::new("/"), Some(Path::new(""))), None, "empty HOME is not a home");
     }
 
     use super::*;

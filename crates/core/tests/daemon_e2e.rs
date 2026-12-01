@@ -629,3 +629,29 @@ fn diagram_command_pins_an_education_diagram_only_with_flag() {
     assert_eq!(d["aid"]["payload"]["nodes"].as_array().unwrap().len(), 3);
     assert_eq!(std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default(), events);
 }
+
+#[test]
+fn side_requests_never_touch_the_focus_busy_state() {
+    let root = workspace("side");
+    std::fs::write(root.join("config.toml"), "[flags]\narchitecture_map = true\n").unwrap();
+    let _d = spawn(&root, &fake_llm(Arc::new(AtomicBool::new(true))));
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
+    ui.send(r#"{"type":"start_track","track":"go"}"#);
+    ui.until(60, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    std::thread::sleep(Duration::from_millis(1500)); // let kickoff traffic settle
+    let mut line = String::new();
+    while ui.r.read_line(&mut line).is_ok_and(|n| n > 0) { line.clear(); }
+    ui.send(r#"{"type":"show_map"}"#);
+    let t = Instant::now();
+    let mut notes = false;
+    while t.elapsed() < Duration::from_secs(20) && !notes {
+        line.clear();
+        if ui.r.read_line(&mut line).is_ok_and(|n| n > 0) {
+            let v: Value = serde_json::from_str(&line).unwrap();
+            assert_ne!(v["type"], "set_focus", "a map request touched the learner's Focus/busy state: {v}");
+            notes = v["type"] == "push_aid" && v["aid"]["id"] == "map-notes";
+        }
+    }
+    assert!(notes, "map notes never arrived");
+}

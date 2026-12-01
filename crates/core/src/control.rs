@@ -105,6 +105,8 @@ pub fn check_aid(aid: &Aid) -> Result<(), String> {
         AidBody::Steps(s) if s.len() > 12 || s.iter().any(|x| len(x) > 400) => Err("aid: too many or too long steps".into()),
         AidBody::Drill(q) if !(2..=6).contains(&q.options.len()) || q.answer_index >= q.options.len() => Err("aid: drill needs 2-6 options and an in-range answer".into()),
         AidBody::Diagram(g) if g.nodes.len() > 200 || g.edges.len() > 400 => Err("aid: graph too large".into()),
+        // Map ids are root-relative paths, so ids get more room than labels.
+        AidBody::Diagram(g) if g.nodes.iter().any(|n| len(&n.id) > 256 || len(&n.label) > 120) || g.edges.iter().any(|e| len(&e.kind) > 24) => Err("aid: graph text too long".into()),
         _ => Ok(()),
     }
 }
