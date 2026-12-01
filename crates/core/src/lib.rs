@@ -1,6 +1,7 @@
 //! Symbiote core: the `.symbiote/` control plane, Tier 0 engine, and Tier 1 client.
 //! No UI code lives here; the GPUI app is a socket client of `daemon`.
 
+pub mod aid_emit;
 pub mod config;
 pub mod control;
 pub mod daemon;

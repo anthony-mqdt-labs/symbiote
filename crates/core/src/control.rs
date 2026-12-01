@@ -95,7 +95,7 @@ fn with_key(base: &Config, key: &str, value: Value) -> Result<Config, String> {
     Ok(c)
 }
 
-fn check_aid(aid: &Aid) -> Result<(), String> {
+pub fn check_aid(aid: &Aid) -> Result<(), String> {
     let len = |s: &str| s.chars().count();
     if len(&aid.id) > 64 || len(&aid.title) > 120 {
         return Err("aid: id or title too long".into());
