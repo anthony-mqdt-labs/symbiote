@@ -42,8 +42,8 @@ fn spawn(root: &Path, llm_url: &str) -> Daemon {
 
 fn spawn_with(root: &Path, llm_url: &str, extra: &[(&str, String)]) -> Daemon {
     let mut cmd = Command::new(BIN);
-    // Never read the operator's real ~/.config/symbiote/config.yaml from a test.
-    cmd.args(["daemon", "--root"]).arg(root).env("SYMBIOTE_LLM_URL", llm_url).env("SYMBIOTE_LOG_DIR", root.join("logs")).env("SYMBIOTE_CONFIG", root.join("config.yaml"));
+    // Never read the operator's real ~/.config/symbiote/config.toml from a test.
+    cmd.args(["daemon", "--root"]).arg(root).env("SYMBIOTE_LLM_URL", llm_url).env("SYMBIOTE_LOG_DIR", root.join("logs")).env("SYMBIOTE_CONFIG", root.join("config.toml"));
     for (k, v) in extra {
         cmd.env(k, v);
     }
@@ -427,20 +427,20 @@ fn control_reply_goes_to_requester_and_aid_needs_flag() {
 #[test]
 fn config_hot_reload_and_bad_edit_keeps_previous() {
     let root = workspace("cfg");
-    let cfg = root.join("config.yaml");
+    let cfg = root.join("config.toml");
     let _d = spawn(&root, "http://127.0.0.1:9/v1");
     let mut ui = Ui::connect(&root);
     let first = ui.until(5, "config on hello", |v| v["type"] == "config_changed");
     assert_eq!(first["config"]["flags"]["education"], false);
 
     // Operator edits the file: the daemon picks it up on its tick and broadcasts.
-    std::fs::write(&cfg, "# operator\nflags:\n  education: true\n").unwrap();
+    std::fs::write(&cfg, "# operator\n[flags]\neducation = true\n").unwrap();
     let changed = ui.until(12, "config_changed after edit", |v| v["type"] == "config_changed" && v["config"]["flags"]["education"] == true);
     assert_eq!(changed["config"]["version"], 1);
 
     // A broken edit is rejected: no broadcast, daemon alive, previous config still effective.
     std::thread::sleep(Duration::from_millis(1100)); // distinct mtime
-    std::fs::write(&cfg, "flags: [this is: not valid\n").unwrap();
+    std::fs::write(&cfg, "[flags\neducation = true\n").unwrap();
     let t = Instant::now();
     let mut line = String::new();
     while t.elapsed() < Duration::from_secs(7) {
@@ -459,7 +459,7 @@ fn config_hot_reload_and_bad_edit_keeps_previous() {
 #[test]
 fn map_and_practice_are_flag_gated_ephemeral_aids() {
     let root = workspace("map");
-    std::fs::write(root.join("config.yaml"), "flags: { architecture_map: true, education: true }\n").unwrap();
+    std::fs::write(root.join("config.toml"), "flags = { architecture_map = true, education = true }\n").unwrap();
     let _d = spawn(&root, "http://127.0.0.1:9/v1"); // Tier 0: both must work without AI
     let mut ui = Ui::connect(&root);
     ui.until(5, "track picker", |v| v["type"] == "track_picker");
@@ -507,7 +507,7 @@ fn map_is_ignored_with_flag_off() {
 #[test]
 fn tier1_assistant_aid_is_stripped_and_flag_gated_and_drill_is_practice() {
     let root = workspace("aid1");
-    let cfg = root.join("config.yaml");
+    let cfg = root.join("config.toml");
     let up = Arc::new(AtomicBool::new(true));
     let _d = spawn(&root, &fake_llm(up));
     let mut ui = Ui::connect(&root);
@@ -530,7 +530,7 @@ fn tier1_assistant_aid_is_stripped_and_flag_gated_and_drill_is_practice() {
     }
     assert!(!std::fs::read_to_string(root.join(".symbiote/state.json")).unwrap().contains("guard first"), "aid payload persisted");
 
-    std::fs::write(&cfg, "flags: { generative_aids: true, education: true }\n").unwrap();
+    std::fs::write(&cfg, "flags = { generative_aids = true, education = true }\n").unwrap();
     ui.until(12, "flags on", |v| v["type"] == "config_changed" && v["config"]["flags"]["generative_aids"] == true);
     ui.send(r#"{"type":"input","text":"aid-demo"}"#);
     let a = ui.until(20, "assistant aid", |v| v["type"] == "push_aid" && v["aid"]["id"] == "a9");
@@ -550,7 +550,7 @@ fn selecting_an_allowlisted_endpoint_switches_tier_live() {
     let mut ui = Ui::connect(&root);
     ui.until(5, "tier0", |v| v["type"] == "mode" && v["offline"] == true);
     let url = fake_llm(Arc::new(AtomicBool::new(true)));
-    std::fs::write(root.join("config.yaml"), format!("llm:\n  endpoints:\n    - {{ id: fake, url: \"{url}\" }}\n  selected: fake\n")).unwrap();
+    std::fs::write(root.join("config.toml"), format!("[llm]\nselected = \"fake\"\nendpoints = [{{ id = \"fake\", url = \"{url}\" }}]\n")).unwrap();
     let m = ui.until(15, "tier1 after selecting the endpoint", |v| v["type"] == "mode" && v["offline"] == false);
     assert_eq!(m["label"], "tier1 · fake-model");
 }
@@ -558,7 +558,7 @@ fn selecting_an_allowlisted_endpoint_switches_tier_live() {
 #[test]
 fn tier1_map_gets_a_commentary_note_beside_the_deterministic_diagram() {
     let root = workspace("mapnote");
-    std::fs::write(root.join("config.yaml"), "flags: { architecture_map: true }\n").unwrap();
+    std::fs::write(root.join("config.toml"), "flags = { architecture_map = true }\n").unwrap();
     let _d = spawn(&root, &fake_llm(Arc::new(AtomicBool::new(true))));
     let mut ui = Ui::connect(&root);
     ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
@@ -574,7 +574,7 @@ fn tier1_map_gets_a_commentary_note_beside_the_deterministic_diagram() {
 #[test]
 fn aids_vanish_on_daemon_restart() {
     let root = workspace("restart");
-    std::fs::write(root.join("config.yaml"), "flags: { generative_aids: true }\n").unwrap();
+    std::fs::write(root.join("config.toml"), "flags = { generative_aids = true }\n").unwrap();
     let mut d = spawn(&root, "http://127.0.0.1:9/v1");
     let mut ui = Ui::connect(&root);
     ui.until(5, "hello", |v| v["type"] == "config_changed");

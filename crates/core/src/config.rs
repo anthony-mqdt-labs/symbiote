@@ -1,4 +1,4 @@
-//! Operator config file (ARCHITECTURE-NEXT §1): built-in defaults → YAML file → runtime overlay.
+//! Operator config file (ARCHITECTURE-NEXT §1): built-in defaults → TOML file → runtime overlay.
 //! A bad file is rejected and the caller keeps the previous good config.
 
 use crate::model::Config;
@@ -6,8 +6,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// `$SYMBIOTE_CONFIG`, else `$XDG_CONFIG_HOME/symbiote/config.yaml`, else
-/// `~/.config/symbiote/config.yaml`.
+/// `$SYMBIOTE_CONFIG`, else `$XDG_CONFIG_HOME/symbiote/config.toml`, else
+/// `~/.config/symbiote/config.toml`.
 pub fn path() -> PathBuf {
     if let Some(p) = std::env::var_os("SYMBIOTE_CONFIG") {
         return PathBuf::from(p);
@@ -15,7 +15,7 @@ pub fn path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
-    base.join("symbiote").join("config.yaml")
+    base.join("symbiote").join("config.toml")
 }
 
 /// Larger files are rejected rather than read: an operator config is a few hundred bytes.
@@ -35,30 +35,53 @@ pub fn load(path: &Path) -> Result<Config, String> {
         return Err(at(&format!("larger than {} KiB", MAX_BYTES / 1024)));
     }
     let text = String::from_utf8(buf).map_err(|_| at(&"not valid UTF-8"))?;
-    // An empty or comment-only file is a null document, which a struct can't deserialize from.
-    let doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| at(&yaml_reason(&e)))?;
-    if doc.is_null() {
-        return Ok(Config::default());
-    }
-    // Re-parse from text (not from `doc`) so errors keep their line/column.
-    let c: Config = serde_yaml::from_str(&text).map_err(|e| at(&yaml_reason(&e)))?;
+    // Every struct is `serde(default)`, so an empty or comment-only file is `Config::default()`.
+    let c: Config = toml::from_str(&text).map_err(|e| at(&toml_reason(&e, &text)))?;
     validate(&c)?;
     Ok(c)
 }
 
-/// serde_yaml quotes the offending value in type errors ("invalid type: string \"sk-…\""), and
-/// any socket client can read load errors via `Reload`. Keep field + position, drop the value.
-/// Unknown-field errors name keys only, so they pass through (they are the useful typo hint).
-fn yaml_reason(e: &serde_yaml::Error) -> String {
-    let msg = e.to_string();
-    if msg.contains("unknown field") {
-        return msg;
+/// toml's `Display` prints the offending source line, and its messages can quote the value
+/// ("invalid type: string \"sk-…\""); any socket client can read load errors via `Reload`.
+/// Keep field + position, drop the value. Unknown-field errors name keys only, so they pass
+/// through (they are the useful typo hint).
+fn toml_reason(e: &toml::de::Error, text: &str) -> String {
+    if e.message().contains("unknown field") {
+        return e.message().to_string();
     }
-    let field = msg.split_once(": ").map(|(f, _)| f).filter(|f| !f.contains(' ')).unwrap_or("config");
-    match e.location() {
-        Some(l) => format!("{field}: invalid value at line {} column {}", l.line(), l.column()),
-        None => format!("{field}: invalid YAML"),
+    let Some(start) = e.span().map(|s| s.start.min(text.len())).filter(|&s| text.is_char_boundary(s)) else {
+        return "config: invalid TOML".into();
+    };
+    let before = &text[..start];
+    let line = before.matches('\n').count() + 1;
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let column = before[line_start..].chars().count() + 1;
+    format!("{}: invalid value at line {line} column {column}", field_at(text, line_start))
+}
+
+/// `table.key` for the bare `key = …` on the line at `line_start`, else `config`. Only bare
+/// keys are echoed: anything else might be the operator's value.
+fn field_at(text: &str, line_start: usize) -> String {
+    let bare = |k: &str| {
+        !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
+    };
+    let line = text[line_start..].lines().next().unwrap_or("");
+    let Some(key) = line.split_once('=').map(|(k, _)| k.trim()).filter(|k| bare(k)) else {
+        return "config".into();
+    };
+    let table = text[..line_start].lines().rev().map(str::trim).find(|l| l.starts_with('['));
+    match table.map(|t| t.trim_matches(['[', ']'])).filter(|t| bare(t)) {
+        Some(t) => format!("{t}.{key}"),
+        None => key.to_string(),
     }
+}
+
+/// The pre-TOML default was `config.yaml` beside `path`. It is never parsed; when it exists
+/// and `path` does not, the daemon can tell the operator to port it rather than silently
+/// running on defaults.
+pub fn legacy_yaml_hint(path: &Path) -> Option<PathBuf> {
+    let yaml = path.with_extension("yaml");
+    (yaml != path && !path.exists() && yaml.exists()).then_some(yaml)
 }
 
 /// Schema/value checks shared by file load and control overlay.
@@ -158,36 +181,42 @@ pub fn mtime(path: &Path) -> Option<SystemTime> {
 pub const TEMPLATE: &str = r#"# Symbiote operator config.
 # The daemon re-reads this file within a few seconds of a save. A bad edit is
 # logged (config_rejected) and the previous good config stays live.
-version: 1
+version = 1
+
+# debug | info | warn | error
+log_level = "debug"
 
 # Experimental features. All off by default. Only you, the operator, turn them
 # on, here, by editing this file: no app button, agent or socket client can.
-flags:
-  generative_aids: false
-  architecture_map: false
-  education: false
-
-llm:
-  # Allowlist of OpenAI-compatible endpoints. To use a preset, change
-  # `endpoints: []` to `endpoints:`, uncomment the preset, and set `selected`
-  # to its id. `model:` may be omitted: the first model the server serves is used.
-  # If an endpoint needs an API key, put the key in an environment variable and
-  # name that variable with `key_env: MY_API_KEY`. Never put the key in this file.
-  endpoints: []
-  #  - id: spark
-  #    url: http://127.0.0.1:8095/v1
-  #  - id: ollama
-  #    url: http://127.0.0.1:11434/v1
-  #  - id: lmstudio
-  #    url: http://127.0.0.1:1234/v1
-  # selected: ollama
+[flags]
+generative_aids = false
+architecture_map = false
+education = false
 
 # Terminal font (falls back to the built-in font if not installed).
-# ui:
-#   font: JetBrains Mono
+# [ui]
+# font = "JetBrains Mono"
 
-# debug | info | warn | error
-log_level: debug
+[llm]
+# Allowlist of OpenAI-compatible endpoints. To use a preset, uncomment its
+# [[llm.endpoints]] block below, and uncomment `selected` set to its id.
+# A block may add `model = "..."`; if omitted, the first model the server
+# serves is used.
+# If an endpoint needs an API key, put the key in an environment variable and
+# name that variable with `key_env = "MY_API_KEY"`. Never put the key in this file.
+# selected = "ollama"
+
+# [[llm.endpoints]]
+# id = "spark"
+# url = "http://127.0.0.1:8095/v1"
+
+# [[llm.endpoints]]
+# id = "ollama"
+# url = "http://127.0.0.1:11434/v1"
+
+# [[llm.endpoints]]
+# id = "lmstudio"
+# url = "http://127.0.0.1:1234/v1"
 "#;
 
 /// Writes `TEMPLATE` to `path` (creating parent dirs), mode 0600. Never overwrites: an

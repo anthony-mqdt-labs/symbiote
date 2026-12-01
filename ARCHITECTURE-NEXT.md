@@ -76,25 +76,30 @@ built-in defaults  →  config file  →  env override (legacy, migration only) 
 Concrete mechanics for the parts the proposal left open. Task-level detail only; none of these
 change an operator decision. Wire types landed in the Chunk 0 shared contract (`model.rs`).
 
-### Config file (provisional — operator to confirm)
+### Config file (decided 2026-11-30: TOML)
 
-YAML at `$SYMBIOTE_CONFIG` → `$XDG_CONFIG_HOME/symbiote/config.yaml` → `~/.config/symbiote/config.yaml`.
-Reason: `serde_yaml` is already pinned (zero new deps) and the file is operator-edited, so it needs
-comments. The daemon polls the file's mtime on its 5 s tick; a bad edit is logged
+TOML at `$SYMBIOTE_CONFIG` → `$XDG_CONFIG_HOME/symbiote/config.toml` → `~/.config/symbiote/config.toml`.
+Reason (operator decision): the file is operator-edited, so it needs comments, and `serde_yaml` is
+archived with its parser `unsafe-libyaml` flagged unmaintained (RUSTSEC-2024-0449). Parsed with
+the maintained `toml` crate (`=1.2.3`, features `std,serde,parse` only; no build scripts). A
+legacy `config.yaml` is never parsed; `config::legacy_yaml_hint` reports one so the daemon can
+warn. Tracks still use YAML (separate task). The daemon polls the file's mtime on its 5 s tick; a bad edit is logged
 (`config_rejected`) and the previous good config stays live. **Secrets never enter `Config`**:
 an endpoint names the env var holding its key (`key_env`), so config can be broadcast, dumped and
 logged safely.
 
-```yaml
-version: 1
-flags: { generative_aids: false, architecture_map: false, education: false }
-llm:
-  endpoints:
-    - { id: spark, url: "http://127.0.0.1:8102/v1" }
-    - { id: openrouter, url: "https://openrouter.ai/api/v1", model: "…", key_env: OPENROUTER_API_KEY }
-  selected: spark
-ui: { font: "JetBrains Mono" }
-log_level: info
+```toml
+version = 1
+log_level = "info"
+flags = { generative_aids = false, architecture_map = false, education = false }
+ui = { font = "JetBrains Mono" }
+
+[llm]
+selected = "spark"
+endpoints = [
+  { id = "spark", url = "http://127.0.0.1:8102/v1" },
+  { id = "openrouter", url = "https://openrouter.ai/api/v1", model = "…", key_env = "OPENROUTER_API_KEY" },
+]
 ```
 
 ### Control trust model

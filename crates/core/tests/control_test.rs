@@ -207,7 +207,7 @@ fn cli_control_get_and_denied_set() {
     let child = Command::new(BIN)
         .args(["daemon", "--root"])
         .arg(&root)
-        .env("SYMBIOTE_CONFIG", root.join("config.yaml"))
+        .env("SYMBIOTE_CONFIG", root.join("config.toml"))
         .env("SYMBIOTE_LOG_DIR", root.join("logs"))
         .env("SYMBIOTE_LLM_URL", "http://127.0.0.1:9/v1")
         .spawn()
