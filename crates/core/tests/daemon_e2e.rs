@@ -128,17 +128,22 @@ fn emit(root: &Path, cmd: &str, exit: i32) {
 /// CI release runners need not have Go/Bun: skip loudly there instead of timing out; every
 /// developer machine with the toolchain still runs them (2026-12-01 release run 46670457296).
 fn toolchain(track: &str) -> bool {
-    let (bin, arg) = match track {
-        "go" => ("go", "version"),
-        "ts" => ("bun", "--version"),
-        "rust" => ("cargo", "--version"),
+    // Every tool the track's probe AND static checks run: the gate also runs the static checks
+    // (the TS track needs `tsc`, not just `bun` — release run 46698092218).
+    let tools: &[(&str, &str)] = match track {
+        "go" => &[("go", "version")],
+        "ts" => &[("bun", "--version"), ("tsc", "--version")],
+        "rust" => &[("cargo", "--version")],
         _ => return true,
     };
-    let ok = Command::new(bin).arg(arg).env("PATH", symbiote_core::verify::augmented_path()).output().is_ok_and(|o| o.status.success());
-    if !ok {
-        eprintln!("SKIPPED: `{bin}` not on PATH — this test needs the {track} track toolchain");
+    for (bin, arg) in tools {
+        let ok = Command::new(bin).arg(arg).env("PATH", symbiote_core::verify::augmented_path()).output().is_ok_and(|o| o.status.success());
+        if !ok {
+            eprintln!("SKIPPED: `{bin}` not on PATH — this test needs the {track} track toolchain");
+            return false;
+        }
     }
-    ok
+    true
 }
 
 fn tasks(v: &Value) -> bool {

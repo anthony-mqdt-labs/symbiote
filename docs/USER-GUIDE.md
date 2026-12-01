@@ -21,7 +21,8 @@ Control-click → Open no longer works on Sequoia.
 
 - macOS 13 or later on Apple Silicon.
 - The toolchain for the track you pick must be on your `PATH`: Go (1.22+) for the Go track,
-  Rust via rustup for the Rust track, or Bun for the TypeScript track.
+  Rust via rustup for the Rust track, or Bun plus the TypeScript compiler (`tsc`, e.g.
+  `bun add -g typescript`) for the TypeScript track.
 - `git` (install the Xcode Command Line Tools with `xcode-select --install`).
 - Optional: a local LLM server (Ollama or LM Studio) for Tier 1.
 
