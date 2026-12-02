@@ -55,6 +55,7 @@ The order matters: capture before changing anything.
 
 0. **Drift checks and catalogue.** Catalogue with compiler exhaustiveness, generated
    `UX-STATES.md`, cross-reference check, and the T2 flag convention. Additive; no behaviour change.
+   Done: surface audit (crates/app/src/surface.rs), UX-STATES.md generated.
 1. **Baseline capture (T2, run once at the operator's request).**
    - Re-record journeys from the real daemon: Tier 0 and Tier 1 fake-LLM, each track, every
      catalogued state reachable.

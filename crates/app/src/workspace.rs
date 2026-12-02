@@ -519,7 +519,7 @@ impl WorkspaceView {
         if self.focus_busy {
             body = body.child(div().text_color(rgb(DIM)).child("…"));
         }
-        let placeholder = "Ask, or /hint /wait-what /mock /next /retro";
+        let placeholder = "Ask, or /hint /wait-what /mock /next /retro /drill /diagram";
         let input = div()
             .id("focus-input")
             .track_focus(&self.input_focus)
