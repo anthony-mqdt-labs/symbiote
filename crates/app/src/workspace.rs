@@ -1,14 +1,14 @@
 //! Collaborative Workspace pane: Focus Region (Tier 1) + the pinned Phase 1 UI objects.
 //! Not a chat log — every object is replaced in place by typed daemon messages.
 
-use crate::aid::{assistant_written, diagram_lines, is_practice, Aids, PracticeButton, ASSISTANT_NOTE, PRACTICE_NOTE, PRACTICE_WAIT};
+use crate::aid::{assistant_written, diagram_lines, is_practice, Aids, PinNotice, PracticeButton, ASSISTANT_NOTE, PIN_NOTICE_TTL, PRACTICE_NOTE, PRACTICE_WAIT};
 use crate::client::Client;
 use crate::diagram::{self, Layout};
 use crate::terminal::TerminalView;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
 use std::time::Instant;
-use gpui::{canvas, div, point, prelude::*, px, rgb, PathBuilder, AnyElement, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
+use gpui::{canvas, div, point, prelude::*, px, rgb, PathBuilder, AnyElement, ScrollHandle, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
 use symbiote_core::model::*;
 
 const PANEL: u32 = 0x1b1e25;
@@ -48,6 +48,11 @@ pub struct WorkspaceView {
     /// Ephemeral, flag-gated; empty (and unrendered) while `generative_aids` is off.
     aids: Aids,
     practice_btn: PracticeButton,
+    /// "Pinned: <title> ↓" on the Task card: new cards can land below the fold.
+    pin_notice: PinNotice,
+    /// Pane scroll; on a new pin, scrolled so the newest card is visible.
+    scroll: ScrollHandle,
+    scroll_to_aid: bool,
     /// From the last `ConfigChanged`; gates the Task-card trigger buttons.
     flags: Flags,
     /// Last `ConfigChanged` in full, for the Settings card.
@@ -146,7 +151,7 @@ fn diagram_view(l: &Layout) -> Div {
     .top_0()
     .size_full();
     let boxes = l.nodes.iter().map(|n| {
-        div().absolute().left(px(n.x)).top(px(n.y)).w(px(n.w)).h(px(n.h)).flex().items_center().justify_center().border_1().border_color(rgb(BORDER)).rounded_md().bg(rgb(CARD)).font_family(MONO).text_xs().child(n.label.clone())
+        div().absolute().left(px(n.x)).top(px(n.y)).w(px(n.w)).h(px(n.h)).flex().flex_col().items_center().justify_center().border_1().border_color(rgb(BORDER)).rounded_md().bg(rgb(CARD)).font_family(MONO).text_xs().line_height(px(diagram::LINE_H)).children(n.lines.iter().map(|l| div().child(l.clone())))
     });
     let legend = div().flex().gap_3().text_xs().children(diagram::legend_kinds(l).into_iter().map(|k| div().text_color(rgb(edge_color(k))).child(format!("── {k}"))));
     div().flex().flex_col().gap_2().p_2().bg(rgb(0x171a20)).rounded_md().child(div().relative().w(px(l.width)).h(px(l.height)).child(lines).children(boxes)).child(legend)
@@ -250,6 +255,9 @@ impl WorkspaceView {
             conn_error: None,
             aids: Aids::default(),
             practice_btn: PracticeButton::default(),
+            pin_notice: PinNotice::default(),
+            scroll: ScrollHandle::new(),
+            scroll_to_aid: false,
             flags: Flags::default(),
             config: Config::default(),
             settings_open: crate::settings::open_by_default(),
@@ -272,6 +280,7 @@ impl WorkspaceView {
                 self.focus_busy = busy;
             }
             UiMsg::SetTasks(t) => {
+                self.aids.on_slice(&t.slice_id);
                 self.tasks = Some(t);
                 self.picker = None;
             }
@@ -306,7 +315,17 @@ impl WorkspaceView {
             }
             UiMsg::PushAid { aid } => {
                 self.practice_btn.on_aid(&aid);
-                self.aids.push(aid);
+                let title = aid.title.clone();
+                if self.aids.push(aid) {
+                    self.pin_notice.pinned(&title, Instant::now());
+                    self.scroll_to_aid = true;
+                    // Repaint when the notice expires so it goes away on its own.
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(PIN_NOTICE_TTL).await;
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                }
             }
             UiMsg::ControlResult { .. } => {}
         }
@@ -321,6 +340,7 @@ impl WorkspaceView {
         if self.offline {
             return;
         }
+        self.pin_notice.clear();
         let k = &ev.keystroke;
         match k.key.as_str() {
             "enter" => {
@@ -557,6 +577,9 @@ impl WorkspaceView {
             _ => ("—", DIM),
         };
         let mut c = card("Task List");
+        if let Some(n) = self.pin_notice.line(Instant::now()) {
+            c = c.child(div().text_xs().text_color(rgb(ACCENT)).font_weight(FontWeight::BOLD).child(n.to_string()));
+        }
         if let Some(a) = &t.anchor {
             c = c.child(div().flex().flex_col().p_2().rounded_md().border_1().border_color(rgb(ACCENT)).text_xs().children(a.lines().map(|l| div().child(l.to_string()))));
         }
@@ -592,7 +615,7 @@ impl WorkspaceView {
             let next = t.steps.iter().position(|s| !s.done);
             for (i, s) in t.steps.iter().enumerate() {
                 let (mark, col) = if s.done { ("✓", GREEN) } else if Some(i) == next { ("▸", ACCENT) } else { ("○", DIM) };
-                c = c.child(row(div().text_color(rgb(col)).child(mark), div().text_color(rgb(if s.done { DIM } else { TEXT })).child(s.text.clone())));
+                c = c.child(row(div().text_color(rgb(col)).child(mark), crate::markdown::styled(&s.text, if s.done { DIM } else { TEXT }, cx)));
             }
             if !t.static_checks.is_empty() {
                 let mut checks = div().flex().flex_col().gap_1();
@@ -780,7 +803,7 @@ impl WorkspaceView {
             match &p.aid.body {
                 AidBody::Steps(steps) => {
                     for (n, s) in steps.iter().enumerate() {
-                        c = c.child(row(div().text_color(rgb(ACCENT)).child(format!("{}.", n + 1)), s.clone()));
+                        c = c.child(row(div().text_color(rgb(ACCENT)).child(format!("{}.", n + 1)), crate::markdown::styled(s, TEXT, cx)));
                     }
                 }
                 AidBody::Diagram(g) => {
@@ -833,20 +856,50 @@ impl Render for WorkspaceView {
         // The workspace is 40% of the window (main.rs); minus root, card and diagram padding.
         let diagram_w = (f32::from(window.viewport_size().width) * 0.4 - 80.0).max(160.0);
         let mut dock: Vec<AnyElement> = vec![];
+        let mut first_aid = None;
         for s in DOCK {
             match s {
                 Section::Tasks => dock.extend(self.picker_card(cx).into_iter().chain(self.task_card(cx))),
                 Section::Settings => dock.extend(self.settings_card(cx).map(IntoElement::into_any_element)),
                 // Empty while `generative_aids` is off.
-                Section::Aids => dock.extend(self.aid_cards(diagram_w, cx)),
+                Section::Aids => {
+                    first_aid = (!self.aids.pinned().is_empty()).then_some(dock.len());
+                    dock.extend(self.aid_cards(diagram_w, cx));
+                }
                 Section::Quiz => dock.extend(self.quiz_card(cx)),
                 Section::Glossary => dock.push(self.glossary_card()),
             }
         }
-        let mut root = div().id("workspace").flex().flex_col().size_full().gap_3().p_3().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_sm().overflow_y_scroll().child(self.header(cx)).child(focus);
+        let mut root = div()
+            .id("workspace")
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_3()
+            .p_3()
+            .bg(rgb(PANEL))
+            .text_color(rgb(TEXT))
+            .text_sm()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            // Any click in the pane is the "next user action" that retires the pin notice.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if this.pin_notice.clear() {
+                    cx.notify();
+                }
+            }))
+            .child(self.header(cx))
+            .child(focus);
+        // Root children before the dock: header, Focus, and the connection line when shown.
+        let mut before_dock = 2;
         if !self.connected {
             let message = self.conn_error.clone().unwrap_or_else(|| "Starting the symbiote daemon…".into());
             root = root.child(div().text_color(rgb(AMBER)).child(message));
+            before_dock += 1;
+        }
+        if let Some(i) = first_aid.filter(|_| std::mem::take(&mut self.scroll_to_aid)) {
+            // Newest card is first in the Aids section; scroll the minimum to show it.
+            self.scroll.scroll_to_item(before_dock + i);
         }
         root.children(dock)
     }

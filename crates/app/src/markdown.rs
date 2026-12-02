@@ -6,7 +6,7 @@
 use gpui::{div, prelude::*, px, rgb, Context, Div, FontStyle, FontWeight, HighlightStyle, Hsla, SharedString, StyledText};
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Span {
     Bold,
     Italic,
@@ -89,6 +89,40 @@ pub fn inline(src: &str) -> Inline {
     Inline { text: out, spans, links }
 }
 
+/// Splits nested spans (bold around `code`) into sorted, non-overlapping runs, each with every
+/// span covering it: `StyledText::with_highlights` needs non-overlapping ranges.
+pub fn runs(spans: &[(Range<usize>, Span)]) -> Vec<(Range<usize>, Vec<Span>)> {
+    let mut cuts: Vec<usize> = spans.iter().flat_map(|(r, _)| [r.start, r.end]).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .filter_map(|w| {
+            let mut kinds: Vec<Span> = spans.iter().filter(|(r, _)| r.start <= w[0] && w[1] <= r.end).map(|(_, k)| *k).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            (!kinds.is_empty()).then(|| (w[0]..w[1], kinds))
+        })
+        .collect()
+}
+
+/// Pieces of a line in order, each a plain run (`None`) or a link (`Some(url)`). A line without
+/// links is one piece, rendered as a single block of wrapping text.
+pub fn pieces(p: &Inline) -> Vec<(Range<usize>, Option<&str>)> {
+    let mut out = vec![];
+    let mut pos = 0;
+    for (r, url) in &p.links {
+        if r.start > pos {
+            out.push((pos..r.start, None));
+        }
+        out.push((r.clone(), Some(url.as_str())));
+        pos = r.end;
+    }
+    if pos < p.text.len() {
+        out.push((pos..p.text.len(), None));
+    }
+    out
+}
+
 /// A styled slice of one line, with highlight ranges translated into slice-local coordinates.
 fn part(text: &str, hl: &[(Range<usize>, HighlightStyle)], offset: usize) -> Div {
     let end = offset + text.len();
@@ -102,39 +136,35 @@ fn part(text: &str, hl: &[(Range<usize>, HighlightStyle)], offset: usize) -> Div
     div().child(StyledText::new(text.to_string()).with_highlights(shifted))
 }
 
-fn styled<V: 'static>(src: &str, color: u32, cx: &Context<V>) -> Div {
-    let parsed = inline(src);
-    let hl: Vec<(Range<usize>, HighlightStyle)> = parsed
-        .spans
-        .into_iter()
-        .map(|(r, k)| {
-            let style = match k {
-                Span::Bold => HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() },
-                Span::Italic => HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() },
-                Span::Code => HighlightStyle { color: Some(Hsla::from(rgb(0xe0af68))), background_color: Some(Hsla::from(rgb(0x171a20))), ..Default::default() },
-                Span::Link => HighlightStyle { color: Some(Hsla::from(rgb(0x7aa2f7))), ..Default::default() },
-            };
-            (r, style)
-        })
-        .collect();
-    let mut line = div().min_w_0().flex().flex_wrap().text_color(rgb(color));
-    let mut pos = 0;
-    for (range, url) in parsed.links {
-        if range.start > pos {
-            line = line.child(part(&parsed.text[pos..range.start], &hl, pos));
-        }
-        line = line.child(
-            part(&parsed.text[range.clone()], &hl, range.start)
-                .id(SharedString::from(format!("md-link-{url}")))
-                .text_color(rgb(0x7aa2f7))
-                .underline()
-                .cursor_pointer()
-                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
-        );
-        pos = range.end;
+fn style_of(k: Span) -> HighlightStyle {
+    match k {
+        Span::Bold => HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() },
+        Span::Italic => HighlightStyle { font_style: Some(FontStyle::Italic), ..Default::default() },
+        Span::Code => HighlightStyle { color: Some(Hsla::from(rgb(0xe0af68))), background_color: Some(Hsla::from(rgb(0x171a20))), ..Default::default() },
+        Span::Link => HighlightStyle { color: Some(Hsla::from(rgb(0x7aa2f7))), ..Default::default() },
     }
-    if pos < parsed.text.len() {
-        line = line.child(part(&parsed.text[pos..], &hl, pos));
+}
+
+/// One line of inline markdown that wraps within its parent's width. Also renders Task steps.
+pub fn styled<V: 'static>(src: &str, color: u32, cx: &Context<V>) -> Div {
+    let parsed = inline(src);
+    let hl: Vec<(Range<usize>, HighlightStyle)> = runs(&parsed.spans).into_iter().map(|(r, ks)| (r, ks.into_iter().map(style_of).fold(HighlightStyle::default(), HighlightStyle::highlight))).collect();
+    let pieces = pieces(&parsed);
+    // No links: one block of text, so it wraps like a paragraph. Flex items don't shrink below
+    // their content width by default, which is what ran long lines off the pane edge.
+    if pieces.iter().all(|(_, u)| u.is_none()) {
+        return part(&parsed.text, &hl, 0).min_w_0().text_color(rgb(color));
+    }
+    let mut line = div().min_w_0().flex().flex_wrap().text_color(rgb(color));
+    for (range, url) in pieces {
+        let p = part(&parsed.text[range.clone()], &hl, range.start).min_w_0().flex_shrink();
+        line = match url {
+            None => line.child(p),
+            Some(url) => {
+                let url = url.to_string();
+                line.child(p.id(SharedString::from(format!("md-link-{url}"))).text_color(rgb(0x7aa2f7)).underline().cursor_pointer().on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))))
+            }
+        }
     }
     line
 }
@@ -226,5 +256,30 @@ mod tests {
         assert_eq!(strip("ünïcödé → ok"), "ünïcödé → ok");
         assert_eq!(numbered("12. step"), Some(("12", "step")));
         assert_eq!(numbered("1.5 is a float"), None);
+    }
+
+    #[test]
+    fn bold_around_code_gives_non_overlapping_runs() {
+        use Span::*;
+        let p = inline("**Task: Return `X` directly**");
+        assert_eq!(p.text, "Task: Return X directly");
+        assert_eq!(runs(&p.spans), vec![(0..13, vec![Bold]), (13..14, vec![Bold, Code]), (14..23, vec![Bold])]);
+
+        let p = inline("**Standards — Keep `Validate`**");
+        let (k, v) = (p.text.find("Keep").unwrap(), p.text.find("Validate").unwrap());
+        assert_eq!(runs(&p.spans), vec![(0..v, vec![Bold]), (v..p.text.len(), vec![Bold, Code])]);
+        assert!(k < v);
+        // Disjoint spans pass through; gaps carry no run.
+        assert_eq!(runs(&inline("**a** b `c`").spans), vec![(0..1, vec![Bold]), (4..5, vec![Code])]);
+        assert!(runs(&[]).is_empty());
+    }
+
+    #[test]
+    fn link_free_line_is_one_wrapping_piece() {
+        let p = inline("Each call to `t.Run` starts a subtest, and a long reply line must wrap inside the pane");
+        assert_eq!(pieces(&p), vec![(0..p.text.len(), None)]);
+        let p = inline("see [the docs](https://go.dev) now");
+        assert_eq!(pieces(&p), vec![(0..4, None), (4..12, Some("https://go.dev")), (12..16, None)]);
+        assert!(pieces(&inline("")).is_empty());
     }
 }
