@@ -626,7 +626,9 @@ fn tier1_assistant_aid_is_stripped_and_flag_gated_and_drill_is_practice() {
     std::fs::write(&cfg, "flags = { generative_aids = true, education = true }\n").unwrap();
     ui.until(12, "flags on", |v| v["type"] == "config_changed" && v["config"]["flags"]["generative_aids"] == true);
     ui.send(r#"{"type":"input","text":"aid-demo"}"#);
-    let a = ui.until(20, "assistant aid", |v| v["type"] == "push_aid" && v["aid"]["id"] == "a9");
+    // Provenance: model-chosen ids/titles are marked so they can't pose as system cards.
+    let a = ui.until(20, "assistant aid", |v| v["type"] == "push_aid" && v["aid"]["id"] == "ai-a9");
+    assert!(a["aid"]["title"].as_str().unwrap().ends_with("(assistant)"), "{a}");
     assert_eq!(a["aid"]["kind"], "steps");
 
     let events = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default();

@@ -155,3 +155,10 @@ new crate. Reversible: only `config::path()` and `config::load()` know the forma
 
 ## education surfaced by the operator (2026-12-02)
 - Flip: `Flags::default().education = true` (generative_aids stays off); template; 6 tests that asserted education-off defaults (the RED) updated, hot-reload e2e now starts from explicit `education = false`; smoke wording; README/USER-GUIDE (Practice section, commands no longer "experimental"), ROADMAP/ARCHITECTURE-NEXT/STATUS. Real app with no config: flags {aids off, map on, education on}; Run probe · Show map · Practice; Practice shows the audited go/00 item with the amber "practice" pill and "doesn't count" line. Gate green.
+
+## generative_aids pre-surfacing review (2026-12-02) → fixes (flag stays opt-in pending operator decision)
+- Review recommendation: keep opt-in until a real-model session; fix B1/B2 regardless.
+- B2 the aid addendum is added only to learner-initiated prose requests (Answer, Hint, WaitWhat) — never to strict-JSON requests (/drill, /diagram, map notes, JIT, grading) it could break. S1 unsolicited replies (kickoff, mentor, review, interview) never pin cards. RED/GREEN `assistant_aids_only_on_learner_initiated_prose`.
+- B1 model-chosen ids/titles are marked (`ai-` id, "(assistant)" title) so they cannot overwrite or impersonate Map/Practice cards. RED/GREEN `assistant_aids_cannot_impersonate_system_cards`; e2e updated to `ai-a9`.
+- S1 over the 3-card cap the oldest assistant card is evicted first. RED (`left: ["practice","ai-1","ai-2"]`) / GREEN `assistant_cards_are_evicted_before_system_cards`.
+- S3 model-written drills (incl. education `/drill`, already on by default) show "Assistant-written — may be wrong."

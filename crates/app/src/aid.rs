@@ -57,7 +57,10 @@ impl Aids {
         }
         self.pinned.push(new);
         if self.pinned.len() > MAX_PINNED {
-            self.pinned.remove(0);
+            // Over the cap, the oldest assistant card goes first: a model card never evicts the
+            // map or a practice card the learner is in the middle of.
+            let victim = self.pinned.iter().position(|p| assistant_written(&p.aid)).unwrap_or(0);
+            self.pinned.remove(victim);
         }
     }
 
@@ -110,6 +113,14 @@ pub fn diagram_lines(g: &Graph) -> Vec<String> {
 }
 
 /// Dim line under a practice drill's question, so it never reads as the graded quiz.
+/// Shown on model-written drills (`/drill`, assistant cards): their marked answer can be wrong.
+pub const ASSISTANT_NOTE: &str = "Assistant-written — may be wrong.";
+
+/// Cards the assistant wrote (the daemon marks their titles); authored and system cards are not.
+pub fn assistant_written(aid: &Aid) -> bool {
+    aid.title.ends_with("(assistant)")
+}
+
 pub const PRACTICE_NOTE: &str = "Practice — doesn't count toward the slice.";
 
 /// Every drill aid is practice (graded drills come as `Quiz`, not as an aid): it gets the
@@ -179,6 +190,18 @@ mod tests {
 
     fn ids(a: &Aids) -> Vec<&str> {
         a.pinned().iter().map(|p| p.aid.id.as_str()).collect()
+    }
+
+    #[test]
+    fn assistant_cards_are_evicted_before_system_cards() {
+        let mut a = Aids::default();
+        a.apply_config(&on());
+        a.push(steps("map", "Map"));
+        a.push(steps("practice", "Practice: x"));
+        a.push(steps("ai-1", "One (assistant)"));
+        a.push(steps("ai-2", "Two (assistant)"));
+        assert_eq!(ids(&a), ["map", "practice", "ai-2"], "the oldest assistant card goes, not the map");
+        assert!(assistant_written(&a.pinned()[2].aid) && !assistant_written(&a.pinned()[0].aid));
     }
 
     #[test]

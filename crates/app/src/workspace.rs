@@ -1,7 +1,7 @@
 //! Collaborative Workspace pane: Focus Region (Tier 1) + the pinned Phase 1 UI objects.
 //! Not a chat log — every object is replaced in place by typed daemon messages.
 
-use crate::aid::{diagram_lines, is_practice, Aids, PracticeButton, PRACTICE_NOTE, PRACTICE_WAIT};
+use crate::aid::{assistant_written, diagram_lines, is_practice, Aids, PracticeButton, ASSISTANT_NOTE, PRACTICE_NOTE, PRACTICE_WAIT};
 use crate::client::Client;
 use crate::diagram::{self, Layout};
 use crate::terminal::TerminalView;
@@ -792,6 +792,9 @@ impl WorkspaceView {
                     c = c.child(div().font_weight(FontWeight::BOLD).child(q.question.clone()));
                     if is_practice(&p.aid.body) {
                         c = c.child(div().text_xs().text_color(rgb(DIM)).child(PRACTICE_NOTE));
+                    }
+                    if assistant_written(&p.aid) {
+                        c = c.child(div().text_xs().text_color(rgb(AMBER)).child(ASSISTANT_NOTE));
                     }
                     for (pos, &orig) in p.order.iter().enumerate() {
                         let mut opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(q.options[orig].clone());

@@ -616,11 +616,12 @@ impl Daemon {
 
     // ── map / practice (Chunks 2–3) ──
 
-    fn take_aid(&mut self, text: String) -> String {
+    fn take_aid(&mut self, text: String, may_pin: bool) -> String {
         let (clean, aid) = crate::aid_emit::extract(&text);
         match aid {
+            Some(Ok(_)) if !may_pin => log("info", "aid_dropped", json!({"reason": "unsolicited reply"})),
             Some(Ok(aid)) => {
-                if let Err(e) = self.push_aid(aid) {
+                if let Err(e) = self.push_aid(mark_assistant(aid)) {
                     log("info", "aid_dropped", json!({"reason": e}));
                 }
             }
@@ -1655,7 +1656,7 @@ impl Daemon {
         let epoch = self.epoch;
         let cfg = self.cfg.clone();
         // The aid addendum exists only while the flag is on, so flags-off Tier 1 is unchanged.
-        let addendum = if self.live.effective.flags.generative_aids { format!("\n\n{}", crate::aid_emit::AID_PROMPT_ADDENDUM) } else { String::new() };
+        let addendum = if self.live.effective.flags.generative_aids && aid_eligible(&kind) { format!("\n\n{}", crate::aid_emit::AID_PROMPT_ADDENDUM) } else { String::new() };
         let system = format!("{}{addendum}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());
         let request_id = format!("{}-{}", crate::util::session_id(), now_ms());
         let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. }) { llm::compile_budget_with(self.live.effective.llm.compile_timeout_s) } else { llm::CHAT };
@@ -1704,7 +1705,8 @@ impl Daemon {
             }
         };
         // Prose replies may carry one `symbiote-aid` block: always stripped, pinned only when on.
-        let text = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. } | LlmKind::MockGrade { .. } | LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram) { text } else { self.take_aid(text) };
+        // Prose replies always lose a stray symbiote-aid block; only learner-asked ones may pin it.
+        let text = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. } | LlmKind::MockGrade { .. } | LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram) { text } else { self.take_aid(text, aid_eligible(&kind)) };
         match kind {
             LlmKind::Drill => return self.on_drill(&text),
             LlmKind::MapNotes => return self.on_map_notes(&text),
@@ -1840,6 +1842,23 @@ pub fn write_jit_track(symbiote_dir: &Path, text: &str) -> Result<PathBuf, Strin
 /// What a check printed, or — for checks that fail silently — how to see why.
 /// A churn stall has no stderr hash; hash the stuck probe command so `stall_detected`
 /// still carries the same stable 8-hex identifier the schema uses for error stalls.
+/// Assistant cards only on replies the learner asked for (no pinning on kickoff, stall, review or
+/// interview turns), and never on strict-JSON requests, which the aid addendum would break.
+fn aid_eligible(k: &LlmKind) -> bool {
+    matches!(k, LlmKind::Answer | LlmKind::Hint | LlmKind::WaitWhat)
+}
+
+/// Model-chosen ids/titles can't impersonate or overwrite system cards ("map", "practice").
+fn mark_assistant(mut a: Aid) -> Aid {
+    let id: String = a.id.chars().take(61).collect();
+    a.id = format!("ai-{id}");
+    if !a.title.ends_with("(assistant)") {
+        let t: String = a.title.chars().take(120 - " (assistant)".len()).collect();
+        a.title = format!("{t} (assistant)");
+    }
+    a
+}
+
 fn stall_err_hash(st: &State, reason: &str) -> String {
     st.last_err_hash.clone().unwrap_or_else(|| err_hash(st.probe_cmd.as_deref().unwrap_or(reason)))
 }
@@ -1910,6 +1929,28 @@ pub fn send_once(root: &Path, msg: &ClientMsg) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn assistant_aids_only_on_learner_initiated_prose() {
+        // B2/S1: strict-JSON requests never get the addendum; unsolicited replies never pin cards.
+        for k in [LlmKind::Answer, LlmKind::Hint, LlmKind::WaitWhat] {
+            assert!(aid_eligible(&k), "{k:?}");
+        }
+        for k in [LlmKind::Drill, LlmKind::Diagram, LlmKind::MapNotes, LlmKind::Kickoff, LlmKind::Mentor, LlmKind::Review, LlmKind::MockQuestion, LlmKind::Retro, LlmKind::MockGrade { question: "q".into() }, LlmKind::JitTrack { brief: "b".into(), attempt: 0 }, LlmKind::JitNext { attempt: 0 }] {
+            assert!(!aid_eligible(&k), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn assistant_aids_cannot_impersonate_system_cards() {
+        // B1: the model must not reuse "map"/"practice" ids or titles.
+        let a = Aid { id: "map".into(), title: "Practice".into(), body: AidBody::Steps(vec!["x".into()]) };
+        let a = mark_assistant(a);
+        assert_eq!(a.id, "ai-map");
+        assert!(a.title.ends_with("(assistant)"), "{}", a.title);
+        let b = mark_assistant(Aid { id: "x".repeat(64), title: "t".repeat(120), body: AidBody::Steps(vec!["x".into()]) });
+        assert!(crate::control::check_aid(&b).is_ok(), "marking keeps the aid within limits");
+    }
+
     #[test]
     fn finder_launch_uses_home_symbiote() {
         let home = Path::new("/Users/u");
