@@ -150,9 +150,9 @@ drills, `generative_aids` for assistant-emitted ones.
 
 ### Education triggers (Chunk 3)
 
-- Asked: `/drill [topic]` (Tier 1) → the model returns one `Quiz` JSON for the topic (default:
-  the current slice's first concept) → pushed as a practice `Drill` aid. Tier 0: the button offers
-  the slice's authored `tier0_drill` as a practice aid.
+- Asked: the Practice button shows the slice's authored, audited `[practice]` quiz (never the graded
+  `tier0_drill`, which would reveal a graded answer) in every tier. `/drill <topic>` (Tier 1) asks
+  the model for one `Quiz` JSON on that topic → a practice `Drill` aid titled "Practice (assistant)".
 - Noticed: when the existing stall detector fires and `education` is on, the daemon pushes one
   small offer card ("Practice drill on <concept>? `/drill`") — offered, never forced, at most once
   per slice, and never during a cold return (the `unprimed` rule).

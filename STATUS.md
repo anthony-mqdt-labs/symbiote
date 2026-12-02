@@ -86,9 +86,8 @@ premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-
   the three accepted generative-UI features are built behind default-off flags. Operator-only
   surfacing after chunk audit is settled; which view earns surfacing first, and on what evidence,
   is not.
-- **Tier 0 practice — Resolved 2026-12-01 (operator): authored practice-only items per slice (done, checked by verify-track).**: every authored quiz is graded somewhere, so offline
-  Practice currently explains that drills need Tier 1. Options: keep that, or author separate
-  practice-only items per slice (content work).
+- **Tier 0 practice — Resolved 2026-12-01 (operator): authored practice-only items per slice (done
+  for all 30 slices, checked by verify-track).**
 - **Agent-writable `llm.selected` (open, from audit)**: agents may switch between endpoints *you*
   listed. If any listed endpoint is remote, that routes learner context there. Keep, or make it
   file-only like flags and `log_level`?
@@ -110,7 +109,7 @@ gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs
 | 0 Foundation | exit criteria met | TOML config + hot reload (bad edit keeps previous), typed control + `symbiote control`, runtime endpoint/timeout/font, release CI (deliberate-only) + `scripts/bundle-macos.sh`, `scripts/smoke.sh` | CI has never run (no remote) |
 | 1 Generative aids | core landed | aid cards (steps/drill/diagram), assistant `symbiote-aid` emission, flag-gated | — (restart e2e: `aids_vanish_on_daemon_restart`) |
 | 2 Architecture map | core landed | deterministic file graph for Go, Rust and TypeScript, Map button (works in Tier 0), node-link diagram view, Tier 1 seams note | — |
-| 3 Education | core landed | `/drill` + Practice (Tier 1, local-only answers), stall offer once per slice | education diagrams beyond assistant diagram aids; Tier 0 practice (decision below) |
+| 3 Education | core landed | Practice (authored items, all tiers, local-only answers), `/drill`, `/diagram`, stall offer once per slice | surfacing decision (pre-surfacing review done 2026-12-01; hardening in progress) |
 | 4 Productize | exit criteria met | settings card (live config, create template, open file, **guided Tier 1 setup**: detect Ollama/LM Studio/spark, one-click comment-preserving select, status with reason), node-link diagram view, Finder launch → `~/Symbiote`, user guide, bundle script + local release recipe | notarization (deferred by operator: local ad-hoc for now); release workflow green (run 46712875412; zip downloaded and run end-to-end) |
 
 Verification at fc7c36f: `cargo test --workspace` 111 passed / 0 failed; `verify-track all --git`
