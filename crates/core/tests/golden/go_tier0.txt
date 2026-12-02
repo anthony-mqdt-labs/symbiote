@@ -1,0 +1,131 @@
+## step 0: connect
+  received: config_changed×1, mode×1, push_quiz×1, set_focus×1, track_picker×1, upsert_glossary×1
+  mode.label = "No assistant connected — drills and probes still work. Connect one in Settings ⚙"
+  mode.llm_mode = "tier0_offline"
+  mode.offline = true
+  mode.reason = "Nothing is listening at 127.0.0.1:<port>"
+  focus.busy = false
+  focus.text = ""
+  tasks = null
+  track_picker.allow_custom = false
+  track_picker.message = null
+  track_picker.tracks[0].capstone_goal = "A job queue with bounded backpressure, race-free shutdown, retries, and hardened input."
+  track_picker.tracks[0].id = "go"
+  track_picker.tracks[0].recommended = true
+  track_picker.tracks[0].title = "Go · Durable Job Queue"
+  track_picker.tracks[1].capstone_goal = "A crash-safe, append-only key-value log: panic-free framing, borrowed reads, recovery from torn writes."
+  track_picker.tracks[1].id = "rust"
+  track_picker.tracks[1].recommended = false
+  track_picker.tracks[1].title = "Rust · kvlog (log-structured KV store)"
+  track_picker.tracks[2].capstone_goal = "An event-sourced money ledger where the type system rejects invalid states and untrusted input is parsed, not trusted."
+  track_picker.tracks[2].id = "ts"
+  track_picker.tracks[2].recommended = false
+  track_picker.tracks[2].title = "TypeScript · Typed Event Ledger"
+  quiz = null
+  quiz_result = null
+  glossary.say_this_not_that = []
+  glossary.story = null
+  glossary.terms = []
+  glossary.trigger_words = []
+  aids.order = []
+  aids = {}
+  flags.architecture_map = true
+  flags.education = true
+  flags.generative_aids = true
+  other = {}
+## step 1: start_track go
+  received: push_quiz×1, set_tasks×2, upsert_glossary×1
+  tasks.anchor = null
+  tasks.capstone = "A job queue with bounded backpressure, race-free shutdown, retries, and hardened input."
+  tasks.due_items = 0
+  tasks.goal = "Make Job.Validate reject empty and whitespace-only IDs"
+  tasks.hint = null
+  tasks.lesson = "A sentinel error is a package-level value callers compare against:\n  var ErrMissingID = errors.New(\"job: missing id\")\n  if errors.Is(err, ErrMissingID) { ... }\nerrors.Is still matches after the error is wrapped with %w.\n"
+  tasks.lsp_errors = []
+  tasks.notice = null
+  tasks.open_misconceptions = 0
+  tasks.probe_cmd = "go test -run TestValidate ./queue/"
+  tasks.probe_status = "red"
+  tasks.ring = 0
+  tasks.ring_name = "anchor"
+  tasks.slice_id = "00-anchor"
+  tasks.static_checks[0].cmd = "go vet ./..."
+  tasks.static_checks[0].output_head = ""
+  tasks.static_checks[0].status = "pending"
+  tasks.static_checks[1].cmd = "test -z \"$(gofmt -l . | tee /dev/stderr)\""
+  tasks.static_checks[1].output_head = ""
+  tasks.static_checks[1].status = "pending"
+  tasks.stderr_pointer = null
+  tasks.steps[0].done = false
+  tasks.steps[0].text = "Run `go test -run TestValidate ./queue/` and read the red"
+  tasks.steps[1].done = false
+  tasks.steps[1].text = "Edit queue/validate.go until the probe is green"
+  tasks.steps[2].done = false
+  tasks.steps[2].text = "Static checks clean"
+  tasks.target_files = ["queue/validate.go","queue/validate_test.go"]
+  glossary.say_this_not_that[0].avoid = "it checks if the string is bad"
+  glossary.say_this_not_that[0].say = "Validate returns the ErrMissingID sentinel, so callers branch with errors.Is instead of string matching"
+  glossary.trigger_words = ["sentinel error","errors.Is","input validation"]
+## step 2: run_probe
+  received: set_tasks×2
+  tasks.stderr_pointer = "validate_test.go:21: Validate(\"\") = <nil>, want job: missing id\n--- FAIL: TestValidate (<t>)\n--- FAIL: TestValidate/empty (<t>)\n--- FAIL: TestValidate/whitespace (<t>)"
+  tasks.steps[0].done = true
+## step 3: input /hint
+  received: nothing
+  (no change)
+## step 4: solve 00-anchor
+  received: nothing
+  (no change)
+## step 5: run_probe
+  received: push_quiz×1, set_tasks×3, upsert_glossary×1
+  tasks.lesson = null
+  tasks.probe_status = "green"
+  tasks.static_checks[0].status = "pass"
+  tasks.static_checks[1].status = "pass"
+  tasks.stderr_pointer = null
+  tasks.steps[1].done = true
+  tasks.steps[2].done = true
+  tasks.steps[3].done = false
+  tasks.steps[3].text = "Drill: Wrap the error as fmt.Errorf(\"validate: %w\", ErrMissingID) and re-run the probe. It stays green — see why."
+  quiz.concept = "sentinel-errors"
+  quiz.id = "00-anchor:drill"
+  quiz.kind = "drill"
+  quiz.options = ["true — %w keeps ErrMissingID in the chain errors.Is walks","false — the wrapped error is a different value","true, but only if the messages are identical","it panics because err is not comparable"]
+  quiz.prompt = "Wrap the error as fmt.Errorf(\"validate: %w\", ErrMissingID) and re-run the probe. It stays green — see why."
+  quiz.question = "Validate now returns fmt.Errorf(\"validate: %w\", ErrMissingID). What does errors.Is(err, ErrMissingID) report?"
+  glossary.story = "Jobs with blank IDs could slip into the queue and collide downstream. I added a Validate method returning a sentinel error, verified with a table-driven test that errors.Is matches it."
+  glossary.terms[0].avoid = ["error string","error code"]
+  glossary.terms[0].definition = "A package-level error value (var ErrX = errors.New(...)) that callers match with errors.Is."
+  glossary.terms[0].term = "Sentinel error"
+## step 6: quiz_answer 0
+  received: quiz_result×1, set_tasks×1
+  tasks.steps[3].done = true
+  quiz_result.correct = true
+  quiz_result.correct_index = 0
+  quiz_result.explanation = "%w records the wrapped error; errors.Is unwraps the chain until it finds an equal value."
+  quiz_result.quiz_id = "00-anchor:drill"
+## step 7: advance
+  received: push_quiz×2, set_tasks×2, upsert_glossary×1
+  tasks.goal = "Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity"
+  tasks.lesson = "select {\ncase ch <- v:      // room in the buffer: sent\n    return nil\ndefault:           // buffer full: don't wait\n    return ErrFull\n}\nlen(ch) is the number of buffered elements right now.\n"
+  tasks.notice = "Slice 00-anchor done ✓ — next: Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity"
+  tasks.probe_cmd = "go test -race -run TestEnqueue ./queue/"
+  tasks.probe_status = "red"
+  tasks.ring = 1
+  tasks.ring_name = "tracer-bullets"
+  tasks.slice_id = "01-bounded-enqueue"
+  tasks.static_checks[0].status = "pending"
+  tasks.static_checks[1].status = "pending"
+  tasks.steps[0].done = false
+  tasks.steps[0].text = "Run `go test -race -run TestEnqueue ./queue/` and read the red"
+  tasks.steps[1].done = false
+  tasks.steps[1].text = "Edit queue/queue.go until the probe is green"
+  tasks.steps[2].done = false
+  tasks.target_files = ["queue/queue.go","queue/queue_test.go"]
+  quiz = null
+  quiz_result = null
+  glossary.say_this_not_that[0].avoid = "the queue just gets full sometimes"
+  glossary.say_this_not_that[0].say = "the queue applies backpressure: at capacity TryEnqueue fails fast with ErrFull so producers can shed or retry"
+  glossary.trigger_words = ["backpressure","bounded buffer","non-blocking send","load shedding"]
+  tasks.steps[3].done = <removed>
+  tasks.steps[3].text = <removed>
