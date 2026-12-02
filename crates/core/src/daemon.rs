@@ -171,8 +171,9 @@ pub struct Daemon {
     /// Latest Neovim LSP error count per root-relative path (Layer 2).
     lsp: BTreeMap<String, u32>,
     hint_on: bool,
-    /// The authored hint card (often the whole fix) is the last rung: second /hint, a stall, or
-    /// any /hint in Tier 0 where nothing else can help. Until then the slice rule stays on.
+    /// The authored hint card (often the whole fix) is the last rung: second /hint or a stall.
+    /// Tier 0 has no input bar, so there a stall is the only way in. Until then the slice rule
+    /// stays on.
     hint_card: bool,
     /// Slice that already got its one assistant card (in memory: a restart may allow one more).
     assistant_card_slice: Option<String>,
@@ -1583,7 +1584,7 @@ impl Daemon {
                 self.ask(LlmKind::WaitWhat, format!("/wait-what — drop all jargon. Re-explain the current obstacle in plain English, using only these glossary terms: {}.", terms.join(", ")));
             }
             "/hint" => {
-                self.hint_card |= self.hint_on || !self.tier1();
+                self.hint_card |= self.hint_on;
                 self.hint_on = true;
                 self.push_tasks();
                 self.ask(LlmKind::Hint, "/hint — give the smallest unblocking nudge, or a ≤3-line example. Do not solve the slice.".into());

@@ -135,7 +135,8 @@ Change them by editing this file; only the operator should do so.
 
 - `/hint`: the smallest unblocking nudge. With an assistant connected, the first `/hint` is its
   nudge, and a second `/hint` (or getting stuck) adds the slice's own hint, which is usually the
-  fix itself. Without an assistant, `/hint` shows the slice's hint right away.
+  fix itself. Without an assistant there is no input bar: the slice's hint appears when you
+  get stuck.
 
 Saving a file doesn't run the probe; you run it (Run probe, or the command in your terminal).
 - `/wait-what` — re-explain the current obstacle in plain English, using only your glossary terms.
