@@ -198,16 +198,17 @@ mod tests {
         let rows = summary(&Config::default());
         assert_eq!(get(&rows, "terminal font"), "default");
         assert_eq!(get(&rows, "log level"), "debug");
-        // Map (2026-12-01) and education (2026-12-02) surfaced by the operator; aids stay off.
-        assert_eq!(get(&rows, "Architecture map"), "on");
-        assert_eq!(get(&rows, "Education"), "on");
-        assert_eq!(get(&rows, "Generative aids"), "off");
+        // All three surfaced by the operator (map 2026-12-01; education and aids 2026-12-02).
+        for f in ["Architecture map", "Education", "Generative aids"] {
+            assert_eq!(get(&rows, f), "on", "{f}");
+        }
     }
 
     #[test]
     fn flags_and_font_reflect_config() {
         let mut c = Config::default();
         c.flags.education = true;
+        c.flags.generative_aids = false;
         c.ui.font = Some("JetBrains Mono".into());
         c.log_level = "info".into();
         let rows = summary(&c);

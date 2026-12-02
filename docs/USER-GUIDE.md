@@ -114,11 +114,17 @@ for a small concept diagram (both labelled "(assistant)"). If you get stuck on t
 Symbiote may offer practice once per slice; it never does right after you return from a long break.
 Practice is on by default.
 
-Generative aids are experimental and **off by default**:
+**Assistant cards** (Tier 1 only): when you ask a question, `/hint` or `/wait-what`, the
+assistant may pin a small card — steps, a practice question or a diagram — beside its answer.
+These cards are titled "(assistant)", never replace the map or practice cards, and are the first
+to go when the dock is full. Model-written practice questions say "Assistant-written — may be
+wrong." Nothing the assistant pins counts toward the slice. On by default.
+
+All three are on by default; set any of them to `false` to hide it:
 
 ```toml
 [flags]
-generative_aids = false   # the assistant may pin step/drill/diagram cards
+generative_aids = true    # assistant cards (Tier 1 only)
 architecture_map = true   # Show map (on by default; set false to hide it)
 education = true          # Practice, /drill and /diagram (on by default)
 ```

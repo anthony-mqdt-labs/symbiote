@@ -469,6 +469,8 @@ fn tier1_lsp_diag_and_auto_interviewer() {
 #[test]
 fn control_reply_goes_to_requester_and_aid_needs_flag() {
     let root = workspace("ctl");
+    // Aids default on now: the operator turns them off explicitly for this test.
+    std::fs::write(root.join("config.toml"), "[flags]\ngenerative_aids = false\n").unwrap();
     let _d = spawn(&root, "http://127.0.0.1:9/v1");
     let mut ui = Ui::connect(&root);
     let cfg = ui.until(5, "config_changed on hello", |v| v["type"] == "config_changed");
@@ -489,7 +491,7 @@ fn control_reply_goes_to_requester_and_aid_needs_flag() {
     let res = agent.until(5, "control_result r3", |v| v["type"] == "control_result" && v["req_id"] == "r3");
     assert_eq!(res["ok"], false, "socket request claimed operator and was believed: {res}");
 
-    // generative_aids defaults off: an injected aid is refused and never reaches the UI.
+    // generative_aids is off in this test's config: an injected aid is refused and never reaches the UI.
     agent.send(r#"{"type":"control","req_id":"r2","source":"agent","op":{"op":"inject_aid","aid":{"id":"a1","title":"t","kind":"steps","payload":["x"]}}}"#);
     let res = agent.until(5, "control_result r2", |v| v["type"] == "control_result" && v["req_id"] == "r2");
     assert_eq!(res["ok"], false);
@@ -601,6 +603,8 @@ fn tier1_assistant_aid_is_stripped_and_flag_gated_and_drill_is_practice() {
     }
     let root = workspace("aid1");
     let cfg = root.join("config.toml");
+    // Start with aids explicitly off (they default on now); the test turns them on mid-run.
+    std::fs::write(&cfg, "[flags]\ngenerative_aids = false\n").unwrap();
     let up = Arc::new(AtomicBool::new(true));
     let _d = spawn(&root, &fake_llm(up));
     let mut ui = Ui::connect(&root);

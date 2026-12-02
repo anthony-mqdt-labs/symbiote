@@ -378,7 +378,7 @@ impl WorkspaceView {
         for (label, value) in crate::settings::summary(&self.config) {
             c = c.child(row(div().text_color(rgb(DIM)).child(label), value));
         }
-        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Generative aids are experimental. Features are read-only here: edit the file to change them; saves apply within a few seconds."));
+        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Features are read-only here: edit the file to change them; saves apply within a few seconds."));
         let action = if exists {
             button("config-open", "Open config file", ACCENT).on_click(cx.listener(|_, _, _, _| crate::settings::open_in_editor(&symbiote_core::config::path())))
         } else {

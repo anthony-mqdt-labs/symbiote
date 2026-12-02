@@ -49,8 +49,8 @@ built in the chunks below, and may be dropped if a chunk audit or real use shows
 - Typed control channel over `symbiote.sock`: validate, apply overlay, broadcast to the UI. A thin
   CLI (`symbiote control …`) gives external agents the same validated path.
 - Feature flags in config, default off: `generative_aids`, `architecture_map`, `education`.
-  (The operator surfaced `architecture_map` on 2026-12-01 and `education` on 2026-12-02 after their
-  reviews; both now default on. `generative_aids` stays off.)
+  (The operator surfaced all three after their reviews — `architecture_map` on 2026-12-01,
+  `education` and `generative_aids` on 2026-12-02 — so they now default on.)
 - CI/CD pipeline that builds an installable app on demand / on release, not per commit.
 - Red/green harness and evidence log set up for all later chunks.
 

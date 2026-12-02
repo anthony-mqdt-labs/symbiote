@@ -99,9 +99,9 @@ version = 1
 log_level = "debug"
 
 [flags]
-generative_aids = false
-architecture_map = false
-education = false
+generative_aids = true
+architecture_map = true
+education = true
 
 [llm]
 selected = "spark"
@@ -123,7 +123,7 @@ font = "JetBrains Mono"
 Secrets never go in the file: `key_env` names an environment variable holding the key, and logs
 only report a key as set/unset. The flags `generative_aids`, `architecture_map`, and `education`
 are operator-controlled in this file. The architecture map (Show map) and education (Practice,
-`/drill`, `/diagram`) are on by default; `generative_aids` is experimental and off by default.
+`/drill`, `/diagram`) are on by default, and so are assistant cards (`generative_aids`, Tier 1 only).
 
 `symbiote control` is a thin CLI over the daemon socket (`[--root DIR]` is accepted by each form):
 

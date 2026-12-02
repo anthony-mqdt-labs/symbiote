@@ -46,8 +46,8 @@ fn flags_are_operator_only() {
         assert!(set(&mut live, Assistant, key, json!(true)).is_err(), "{key} by assistant");
     }
     assert_eq!(live.effective.flags, Flags::default());
-    let c = set(&mut live, Operator, "flags.education", json!(true)).unwrap();
-    assert!(c.flags.education && !c.flags.generative_aids);
+    let c = set(&mut live, Operator, "flags.generative_aids", json!(false)).unwrap();
+    assert!(!c.flags.generative_aids && c.flags.education, "operator change applied, others untouched");
 }
 
 #[test]

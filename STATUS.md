@@ -99,9 +99,9 @@ premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-
 
 ## Next-phase progress (2026-11-30)
 
-Everything below is merged on `main`. The architecture map (2026-12-01) and education (2026-12-02)
-are **on by default** (surfaced by the operator); generative aids stay **behind a default-off flag** — nothing else is
-surfaced until the operator flips a flag in the config file. Evidence (RED/GREEN per task, merge
+Everything below is merged on `main`. All three next-phase features are **on by default**, each
+surfaced by the operator after its review: the architecture map (2026-12-01), education and
+generative aids (2026-12-02). New features still start behind a default-off flag. Evidence (RED/GREEN per task, merge
 gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs/evidence/chunk-0.md).
 
 | Chunk | State | Landed | Not yet |

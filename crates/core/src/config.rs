@@ -254,10 +254,10 @@ log_level = "debug"
 
 # Features. Only you, the operator, change these, here, by editing this file:
 # no app button, agent or socket client can.
-# The architecture map (Show map) and education (Practice, /drill, /diagram)
-# are on by default. Generative aids are experimental and off by default.
+# All on by default: assistant cards (generative_aids, Tier 1 only), the
+# architecture map (Show map) and education (Practice, /drill, /diagram).
 [flags]
-generative_aids = false
+generative_aids = true
 architecture_map = true
 education = true
 

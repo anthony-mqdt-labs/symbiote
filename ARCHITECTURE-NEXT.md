@@ -23,8 +23,8 @@ built-in defaults  →  config file  →  env override (legacy, migration only) 
 - Bad config is rejected and the previous good config keeps running — no crash.
 - A watcher reloads the config file; the daemon broadcasts a typed change to the app.
 - Feature flags live here (`generative_aids`, `architecture_map`, `education`). New features start
-  off; the operator surfaced `architecture_map` (2026-12-01) and `education` (2026-12-02), so
-  both now default on.
+  off; the operator surfaced `architecture_map` (2026-12-01), `education` and `generative_aids`
+  (2026-12-02) after their reviews, so all three now default on.
   They are app configuration, not learner data.
 - Operator-owned allowlist of LLM endpoints and models. The AI may choose from the list; it may
   not add a destination. Key **values** are never logged anywhere; logs record presence only
@@ -93,7 +93,7 @@ logged safely.
 ```toml
 version = 1
 log_level = "info"
-flags = { generative_aids = false, architecture_map = false, education = false }
+flags = { generative_aids = true, architecture_map = true, education = true }
 ui = { font = "JetBrains Mono" }
 
 [llm]

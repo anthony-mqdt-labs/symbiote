@@ -1,5 +1,5 @@
 #!/bin/sh
-# Launch smoke (AGENT-WORKFLOW.md): the built app starts with the default flags (map + education on, generative aids off), its daemon
+# Launch smoke (AGENT-WORKFLOW.md): the built app starts with the default flags (all features on), its daemon
 # comes up on the socket, and the app is still alive after a few seconds. Opens a window briefly.
 # Uses a throwaway project dir and config path, so a running Symbiote session is never touched.
 set -eu

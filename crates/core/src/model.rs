@@ -267,9 +267,8 @@ impl Default for Config {
     }
 }
 
-/// Only the operator flips these (ROADMAP principle 11). The operator surfaced `architecture_map`
-/// (2026-12-01) and `education` (2026-12-02) after their reviews; `generative_aids` stays
-/// experimental (off).
+/// Only the operator flips these (ROADMAP principle 11). The operator surfaced all three after
+/// their reviews: `architecture_map` (2026-12-01), `education` and `generative_aids` (2026-12-02).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Flags {
@@ -280,7 +279,7 @@ pub struct Flags {
 
 impl Default for Flags {
     fn default() -> Self {
-        Self { generative_aids: false, architecture_map: true, education: true }
+        Self { generative_aids: true, architecture_map: true, education: true }
     }
 }
 
