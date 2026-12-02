@@ -42,10 +42,14 @@ impl Aids {
         }
     }
 
-    /// Cards belong to the slice they were asked on: a different slice id drops them all.
-    pub fn on_slice(&mut self, slice_id: &str) {
+    /// Cards belong to the slice they were asked on: a different slice id drops them all. A green
+    /// probe also drops the daemon's stall-time "Practice?" offer: the learner is unstuck.
+    pub fn on_slice(&mut self, slice_id: &str, probe_status: &str) {
         if self.slice.as_deref().is_some_and(|s| s != slice_id) {
             self.pinned.clear();
+        }
+        if probe_status == "green" {
+            self.dismiss("practice-offer");
         }
         self.slice = Some(slice_id.to_string());
     }
@@ -326,13 +330,13 @@ mod tests {
     fn advancing_the_slice_drops_pinned_cards() {
         let mut a = Aids::default();
         a.apply_config(&on());
-        a.on_slice("s1");
+        a.on_slice("s1", "red");
         a.push(steps("map", "Map"));
         a.push(steps("x", "X"));
         // Same slice re-sent (status update, reconnect): cards stay.
-        a.on_slice("s1");
+        a.on_slice("s1", "red");
         assert_eq!(ids(&a), ["map", "x"]);
-        a.on_slice("s2");
+        a.on_slice("s2", "red");
         assert!(a.pinned().is_empty(), "previous slice's cards are gone");
         assert!(a.push(steps("y", "Y")));
         assert_eq!(ids(&a), ["y"]);
@@ -340,8 +344,21 @@ mod tests {
         let mut b = Aids::default();
         b.apply_config(&on());
         b.push(steps("early", "E"));
-        b.on_slice("s1");
+        b.on_slice("s1", "red");
         assert_eq!(ids(&b), ["early"]);
+    }
+
+    #[test]
+    fn green_probe_drops_the_practice_offer() {
+        let mut a = Aids::default();
+        a.apply_config(&on());
+        a.on_slice("s1", "red");
+        a.push(steps("map", "Map"));
+        a.push(steps("practice-offer", "Practice?"));
+        a.on_slice("s1", "running");
+        assert_eq!(ids(&a), ["map", "practice-offer"], "still stuck: the offer stays");
+        a.on_slice("s1", "green");
+        assert_eq!(ids(&a), ["map"], "green: the offer is moot, other cards stay");
     }
 
     #[test]

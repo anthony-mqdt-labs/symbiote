@@ -120,7 +120,7 @@ fn edge_color(kind: &str) -> u32 {
     }
 }
 
-/// Static node-link view: edges painted as straight lines with arrowheads on a canvas behind
+/// Static node-link view: edges painted as polylines with arrowheads on a canvas behind
 /// absolutely positioned label boxes. Card height follows the layout; the pane scrolls.
 fn diagram_view(l: &Layout) -> Div {
     let edges = l.edges.clone();
@@ -130,11 +130,16 @@ fn diagram_view(l: &Layout) -> Div {
             let o = bounds.origin;
             let at = |x: f32, y: f32| point(o.x + px(x), o.y + px(y));
             for e in &edges {
-                let ((x0, y0), (x1, y1)) = (e.from, e.to);
+                // Polyline through any bend points; the arrowhead follows the last segment.
+                let (x0, y0) = e.waypoints.last().copied().unwrap_or(e.from);
+                let (x1, y1) = e.to;
                 let len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt().max(0.001);
                 let (dx, dy) = ((x1 - x0) / len, (y1 - y0) / len);
                 let mut b = PathBuilder::stroke(px(1.25));
-                b.move_to(at(x0, y0));
+                b.move_to(at(e.from.0, e.from.1));
+                for &(x, y) in &e.waypoints {
+                    b.line_to(at(x, y));
+                }
                 b.line_to(at(x1, y1));
                 for side in [-1.0, 1.0] {
                     b.move_to(at(x1, y1));
@@ -280,7 +285,7 @@ impl WorkspaceView {
                 self.focus_busy = busy;
             }
             UiMsg::SetTasks(t) => {
-                self.aids.on_slice(&t.slice_id);
+                self.aids.on_slice(&t.slice_id, &t.probe_status);
                 self.tasks = Some(t);
                 self.picker = None;
             }
