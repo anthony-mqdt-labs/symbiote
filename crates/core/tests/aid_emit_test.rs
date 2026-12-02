@@ -114,6 +114,9 @@ fn parse_quiz_raw_fenced_invalid() {
     assert!(parse_quiz(&long_q).is_err());
     let long_o = format!(r#"{{"question":"Q","options":["{}","b"],"answer_index":0}}"#, "o".repeat(201));
     assert!(parse_quiz(&long_o).is_err());
+    let expl = |n: usize| format!(r#"{{"question":"Q","options":["a","b"],"answer_index":0,"explanation":"{}"}}"#, "e".repeat(n));
+    assert!(parse_quiz(&expl(400)).is_ok(), "400-char explanation is fine");
+    assert!(parse_quiz(&expl(401)).is_err(), "explanation capped at 400 chars");
 }
 
 #[test]

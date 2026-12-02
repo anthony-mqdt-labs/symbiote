@@ -33,7 +33,19 @@ pub fn check_practice(s: &Slice) -> Result<(), String> {
     if norm(&q.question) == norm(&s.tier0_drill.quiz.question) {
         return Err("practice: repeats the graded tier0_drill question (would reveal its answer)".into());
     }
+    if q.explanation.as_deref().is_some_and(|e| e.chars().count() > 400) {
+        return Err("practice: explanation longer than 400 chars".into());
+    }
     Ok(())
+}
+
+/// A bad practice item never sinks the track (JIT or custom slices): it is dropped and logged.
+/// `verify-track` checks the raw file so authors still see the failure.
+pub fn drop_bad_practice(s: &mut Slice) {
+    if let Err(e) = check_practice(s) {
+        crate::util::log("warn", "practice_rejected", serde_json::json!({"slice_id": s.id, "reason": e}));
+        s.practice = None;
+    }
 }
 
 pub fn tracks_dir() -> PathBuf {
@@ -93,6 +105,8 @@ pub fn load(dir: &Path) -> Result<Track, String> {
         for id in &ring.slices {
             let s: Slice = read_def(&dir.join("slices").join(id), "slice")?;
             validate_slice(&s)?;
+            let mut s = s;
+            drop_bad_practice(&mut s);
             slices.push(s);
         }
     }
@@ -245,6 +259,32 @@ mod tests {
         assert!(check_practice(&s).is_err(), "answer out of range");
         s.practice = Some(q(&s.tier0_drill.quiz.question.clone(), 3, 0));
         assert!(check_practice(&s).is_err(), "must not repeat the graded drill");
+        let mut long = q("A different question?", 3, 0);
+        long.explanation = Some("e".repeat(400));
+        s.practice = Some(long.clone());
+        assert!(check_practice(&s).is_ok(), "400-char explanation is fine");
+        long.explanation = Some("e".repeat(401));
+        s.practice = Some(long);
+        assert!(check_practice(&s).is_err(), "explanation capped at 400 chars");
+    }
+
+    #[test]
+    fn a_bad_practice_item_is_dropped_not_the_track() {
+        let src = tracks_dir().join("go");
+        let dir = std::env::temp_dir().join(format!("symbiote-practice-drop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        copy_overlay(&src, &dir).unwrap();
+        let first = load(&src).unwrap().slices[0].clone();
+        assert!(first.practice.is_some(), "fixture: go/00 has an authored practice item");
+        // Make go/00's practice repeat the graded drill question (would reveal its answer).
+        let path = dir.join("slices").join(&first.id).join("slice.toml");
+        let mut v: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        v["practice"]["question"] = toml::Value::String(first.tier0_drill.quiz.question.clone());
+        fs::write(&path, toml::to_string(&v).unwrap()).unwrap();
+        let t = load(&dir).expect("the track still loads");
+        assert!(t.slices[0].practice.is_none(), "the failing practice item is dropped");
+        assert!(t.slices[1..].iter().zip(&load(&src).unwrap().slices[1..]).all(|(a, b)| a.practice.is_some() == b.practice.is_some()), "other slices keep theirs");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     use super::*;

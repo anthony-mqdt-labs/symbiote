@@ -196,6 +196,10 @@ pub struct Daemon {
     health_reason: Option<String>,
     /// At most one map-notes request in flight; ShowMap can be sent by any socket client.
     map_notes_pending: bool,
+    /// At most one education request (Drill/Diagram) in flight: repeated clicks are ignored.
+    edu_pending: bool,
+    /// Slice that just had a cold return: no unasked practice offer for it (ARCHITECTURE-NEXT).
+    cold_returned_slice: Option<String>,
     /// A map walk is in flight; cleared when Msg::Map arrives.
     map_pending: bool,
 }
@@ -408,6 +412,8 @@ impl Daemon {
             practice_offered: None,
             health_reason: None,
             map_notes_pending: false,
+            edu_pending: false,
+            cold_returned_slice: None,
             map_pending: false,
         }
     }
@@ -628,7 +634,7 @@ impl Daemon {
     fn on_drill(&mut self, text: &str) {
         match crate::aid_emit::parse_quiz(text) {
             Ok(quiz) => {
-                let aid = Aid { id: "practice".into(), title: "Practice".into(), body: AidBody::Drill(quiz) };
+                let aid = Aid { id: "practice".into(), title: "Practice (assistant)".into(), body: AidBody::Drill(quiz) };
                 let on = self.live.effective.flags.education;
                 let _ = self.push_aid_if(aid, on, "education");
             }
@@ -740,9 +746,16 @@ impl Daemon {
         if !self.live.effective.flags.education {
             return log("info", "practice_ignored", json!({"reason": "education off"}));
         }
-        if self.tier1() {
+        if self.edu_pending {
+            return log("info", "edu_ignored", json!({"reason": "in_flight"}));
+        }
+        // The button (no topic) uses the slice's audited item; the model only answers an explicit
+        // `/drill <topic>` or a slice without an authored item (small models mark wrong answers).
+        let authored = self.slice().is_some_and(|s| s.practice.is_some());
+        if self.tier1() && (topic.is_some() || !authored) {
             let topic = topic.or_else(|| self.slice().and_then(|s| s.concepts.first().cloned()));
             if let Some(t) = topic {
+                self.edu_pending = true;
                 return self.ask(LlmKind::Drill, crate::aid_emit::drill_prompt(&t));
             }
         }
@@ -1052,6 +1065,7 @@ impl Daemon {
     fn cold_return(&mut self, slice: &Slice) {
         self.unprimed = true;
         log("info", "cold_return", json!({"slice_id": slice.id, "last_probe_ts": self.st.last_probe_ts}));
+        self.cold_returned_slice = Some(slice.id.clone());
         let goal = self.track.as_ref().map(|t| t.def.capstone_goal.clone()).unwrap_or_default();
         let story = self.store.latest_story().unwrap_or_else(|| "(no stories yet)".into());
         self.anchor = Some(format!("{goal}\n{story}\n{}", slice.target_files.first().cloned().unwrap_or_default()));
@@ -1368,7 +1382,9 @@ impl Daemon {
     fn offer_practice(&mut self) {
         let Some(s) = self.slice() else { return };
         // Only Tier 1 has a practice source that is not graded elsewhere.
-        if !self.tier1() || !self.live.effective.flags.education || self.practice_offered.as_deref() == Some(s.id.as_str()) {
+        // Once per slice per daemon run (in memory only — no learner-data structures by guardrail,
+        // so a restart may re-offer once), never for a slice that just had a cold return.
+        if !self.tier1() || !self.live.effective.flags.education || self.practice_offered.as_deref() == Some(s.id.as_str()) || self.cold_returned_slice.as_deref() == Some(s.id.as_str()) {
             return;
         }
         let concept = s.concepts.first().cloned().unwrap_or_else(|| s.id.clone());
@@ -1556,7 +1572,10 @@ impl Daemon {
             "/diagram" if self.live.effective.flags.education => {
                 let topic = text.split_once(' ').map(|(_, t)| t.trim().to_string()).filter(|t| !t.is_empty());
                 let topic = topic.or_else(|| self.slice().and_then(|s| s.concepts.first().cloned()));
-                if let Some(t) = topic {
+                if self.edu_pending {
+                    log("info", "edu_ignored", json!({"reason": "in_flight"}));
+                } else if let Some(t) = topic {
+                    self.edu_pending = true;
                     self.ask(LlmKind::Diagram, crate::aid_emit::diagram_prompt(&t));
                 }
             }
@@ -1656,6 +1675,9 @@ impl Daemon {
         if matches!(kind, LlmKind::MapNotes) {
             self.map_notes_pending = false; // any outcome, including stale or failed, frees the slot
         }
+        if matches!(kind, LlmKind::Drill | LlmKind::Diagram) {
+            self.edu_pending = false;
+        }
         if epoch != self.epoch {
             return; // abandoned when we went offline
         }
@@ -1665,12 +1687,18 @@ impl Daemon {
                 t
             }
             Err(e) => {
+                // Side requests never take the session offline: health checks decide that.
+                // A failed practice drill falls back to the slice's authored item.
+                if matches!(kind, LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram) {
+                    log("warn", "side_request_failed", json!({"error_class": if e.timeout { "timeout" } else { "backend" }}));
+                    if matches!(kind, LlmKind::Drill) {
+                        self.authored_practice();
+                    }
+                    return;
+                }
                 self.llm_errs += u32::from(e.transient);
                 if e.timeout || self.llm_errs >= 2 {
                     return self.go_offline(&e.message);
-                }
-                if matches!(kind, LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram) {
-                    return log("warn", "side_request_failed", json!({"error_class": if e.timeout { "timeout" } else { "backend" }}));
                 }
                 return self.set_focus(format!("LLM request failed ({}). Ask again.", e.message), false);
             }

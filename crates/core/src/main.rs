@@ -230,7 +230,9 @@ fn verify_tracks(args: &[String]) -> u8 {
         println!("── {} ({} slices) in {}", t.def.title, t.slices.len(), ws.display());
         for s in &t.slices {
             let t0 = std::time::Instant::now();
-            let gate = track::check_practice(s).and_then(|_| verify::gate(&ws, &t, s));
+            // load() drops bad practice items, so check the raw file: authors must see the failure.
+            let raw = track::read_def::<symbiote_core::model::Slice>(&t.slice_dir(&s.id), "slice");
+            let gate = raw.and_then(|r| track::check_practice(&r)).and_then(|_| verify::gate(&ws, &t, s));
             let learner = gate.as_ref().map_err(String::clone).and_then(|_| {
                 let sd = t.slice_dir(&s.id);
                 track::copy_overlay(&sd.join("files"), &ws)?;

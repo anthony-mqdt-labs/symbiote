@@ -88,7 +88,7 @@ pub fn parse_quiz(reply: &str) -> Result<Quiz, String> {
     if !(2..=6).contains(&q.options.len()) || q.answer_index >= q.options.len() {
         return Err("quiz needs 2-6 options and an in-range answer".into());
     }
-    if len(&q.question) > 300 || q.options.iter().any(|o| len(o) > 200) {
+    if len(&q.question) > 300 || q.options.iter().any(|o| len(o) > 200) || q.explanation.as_deref().is_some_and(|e| len(e) > 400) {
         return Err("quiz question or option too long".into());
     }
     Ok(q)

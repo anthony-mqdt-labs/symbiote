@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use symbiote_core::daemon::sock_path;
@@ -301,6 +301,12 @@ fn cold_return_warmup_expires_after_budget() {
 
 /// Minimal OpenAI-compatible server. Flip `up` to false to simulate spark dying mid-session.
 fn fake_llm(up: Arc<AtomicBool>) -> String {
+    fake_llm_counting(up, Arc::new(AtomicUsize::new(0)))
+}
+
+/// Same server; `drills` counts every practice-question (Drill) request it receives. The
+/// `slowtopic` drill replies after 1.5s; the `boomtopic` drill answers 500.
+fn fake_llm_counting(up: Arc<AtomicBool>, drills: Arc<AtomicUsize>) -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", l.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -323,6 +329,9 @@ fn fake_llm(up: Arc<AtomicBool>) -> String {
                 }
             }
             let text = String::from_utf8_lossy(&req);
+            if text.contains("practice question on this topic") {
+                drills.fetch_add(1, Ordering::SeqCst);
+            }
             let (status, body) = if !up.load(Ordering::SeqCst) {
                 ("503 Service Unavailable", "{}".to_string())
             } else if text.starts_with("GET /v1/models") {
@@ -333,6 +342,12 @@ fn fake_llm(up: Arc<AtomicBool>) -> String {
             } else if text.contains("aid-demo") {
                 let reply = "Pinned the shape for you.\n\n```symbiote-aid\n{\"id\":\"a9\",\"title\":\"Shape\",\"kind\":\"steps\",\"payload\":[\"guard first\"]}\n```\n";
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":reply}}],"usage":{"completion_tokens":20}}).to_string())
+            } else if text.contains("practice question on this topic: boomtopic") {
+                ("500 Internal Server Error", "{}".to_string())
+            } else if text.contains("practice question on this topic: slowtopic") {
+                std::thread::sleep(Duration::from_millis(1500));
+                let quiz = r#"{"question":"Slow quiz?","options":["A","B"],"answer_index":0,"explanation":"A."}"#;
+                ("200 OK", serde_json::json!({"choices":[{"message":{"content":quiz}}],"usage":{"completion_tokens":30}}).to_string())
             } else if text.contains("practice question on this topic: channels") {
                 let quiz = r#"{"question":"What does a send on a full buffered channel do?","options":["Blocks","Panics"],"answer_index":0,"explanation":"It waits for a receiver."}"#;
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":quiz}}],"usage":{"completion_tokens":30}}).to_string())
@@ -859,4 +874,128 @@ fn side_requests_never_touch_the_focus_busy_state() {
         }
     }
     assert!(notes, "map notes never arrived");
+}
+
+/// Starts the go track against a counting fake LLM with education on; returns once 00 is live.
+fn go_tier1_edu(tag: &str) -> (Daemon, Ui, Arc<AtomicUsize>, PathBuf) {
+    let root = workspace(tag);
+    std::fs::write(root.join("config.toml"), "[flags]\neducation = true\n").unwrap();
+    let drills = Arc::new(AtomicUsize::new(0));
+    let d = spawn(&root, &fake_llm_counting(Arc::new(AtomicBool::new(true)), drills.clone()));
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
+    ui.send(r#"{"type":"start_track","track":"go"}"#);
+    ui.until(TOOLCHAIN_WAIT_S, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    (d, ui, drills, root)
+}
+
+/// B1: one education request in flight; further Practice / drill requests while a drill is
+/// outstanding are ignored. A backend error on a drill falls back to the authored item and never
+/// drops the session to Tier 0 by itself.
+#[test]
+fn one_education_request_in_flight_and_drill_errors_fall_back() {
+    if !toolchain("go") {
+        return;
+    }
+    let (_d, mut ui, drills, root) = go_tier1_edu("edu1");
+    ui.send("{\"type\":\"input\",\"text\":\"/drill slowtopic\"}\n{\"type\":\"input\",\"text\":\"/drill slowtopic\"}\n{\"type\":\"practice\",\"topic\":null}");
+    let aids = aids_for(&mut ui, "practice", 4000);
+    assert_eq!(drills.load(Ordering::SeqCst), 1, "exactly one drill request reached the model");
+    assert_eq!(aids.len(), 1, "exactly one practice aid: {aids:?}");
+    assert_eq!(aids[0]["aid"]["payload"]["question"], "Slow quiz?");
+    assert!(daemon_logs(&root).contains(r#""event":"edu_ignored""#), "ignored requests are logged");
+
+    // Error → authored fallback, twice; still Tier 1 afterwards and the slot is free again.
+    for _ in 0..2 {
+        ui.send(r#"{"type":"input","text":"/drill boomtopic"}"#);
+        let p = ui.until(20, "fallback practice", |v| v["type"] == "push_aid" && v["aid"]["id"] == "practice");
+        assert_eq!(p["aid"]["title"], "Practice: sentinel-errors", "authored fallback: {p}");
+    }
+    ui.send(r#"{"type":"input","text":"/drill channels"}"#);
+    let q = ui.until(20, "model drill after errors", |v| v["type"] == "push_aid" && v["aid"]["id"] == "practice");
+    assert_eq!(q["aid"]["title"], "Practice (assistant)", "drill errors must not drop to Tier 0: {q}");
+}
+
+/// B2: the Practice button uses the slice's authored item even in Tier 1; `/drill <topic>` asks the model.
+#[test]
+fn practice_button_uses_the_authored_item_in_tier1() {
+    if !toolchain("go") {
+        return;
+    }
+    let (_d, mut ui, drills, _root) = go_tier1_edu("edu2");
+    ui.send(r#"{"type":"practice","topic":null}"#);
+    let p = ui.until(10, "authored practice", |v| v["type"] == "push_aid" && v["aid"]["id"] == "practice");
+    assert!(p["aid"]["payload"]["question"].as_str().unwrap().starts_with("Validate returns fmt.Errorf(\"validate: %v\", ErrMissingID)"), "go/00 [practice].question: {p}");
+    assert_eq!(p["aid"]["title"], "Practice: sentinel-errors");
+    assert_eq!(drills.load(Ordering::SeqCst), 0, "no model drill for the Practice button");
+    ui.send(r#"{"type":"input","text":"/drill channels"}"#);
+    let q = ui.until(20, "model drill", |v| v["type"] == "push_aid" && v["aid"]["id"] == "practice");
+    assert_eq!(q["aid"]["title"], "Practice (assistant)");
+    assert_eq!(q["aid"]["payload"]["question"], "What does a send on a full buffered channel do?");
+}
+
+/// Stall → one practice offer per slice per daemon run; a third identical red does not re-offer.
+#[test]
+fn stall_offers_practice_once_per_slice() {
+    if !toolchain("go") {
+        return;
+    }
+    let (_d, mut ui, _drills, root) = go_tier1_edu("edu3");
+    let probe = "go test -run TestValidate ./queue/";
+    emit(&root, probe, 1);
+    ui.until(TOOLCHAIN_WAIT_S, "first red", |v| tasks(v) && v["steps"][0]["done"] == true && v["probe_status"] == "red");
+    emit(&root, probe, 1);
+    let mut offers = aids_for(&mut ui, "practice-offer", 15_000);
+    emit(&root, probe, 1);
+    offers.extend(aids_for(&mut ui, "practice-offer", 8_000));
+    assert_eq!(offers.len(), 1, "exactly one offer: {offers:?}");
+    assert_eq!(daemon_logs(&root).matches(r#""event":"stall_detected""#).count(), 2, "both later reds stalled");
+}
+
+/// No practice offer for the slice a cold return landed on.
+#[test]
+fn no_practice_offer_after_a_cold_return() {
+    if !toolchain("go") {
+        return;
+    }
+    let root = workspace("edu4");
+    std::fs::write(root.join("config.toml"), "[flags]\neducation = true\n").unwrap();
+    let track_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tracks/go");
+    let probe = "go test -run TestValidate ./queue/";
+    let stale = symbiote_core::util::iso(symbiote_core::util::now_ms() - 8 * 86_400_000);
+    let state = serde_json::json!({
+        "track": "go", "track_dir": track_dir.to_string_lossy(), "capstone": "x", "slice_id": "00-anchor",
+        "ring": 0, "llm_mode": "tier0_offline", "probe_status": "red", "last_probe_ts": stale, "probe_cmd": probe,
+    });
+    std::fs::create_dir_all(root.join(".symbiote")).unwrap();
+    std::fs::write(root.join(".symbiote/state.json"), serde_json::to_string_pretty(&state).unwrap()).unwrap();
+    // A real learner project: the scaffold plus slice 00's red stub, so the probes fail on a test.
+    copy_tree(&track_dir.join("scaffold"), &root);
+    copy_tree(&track_dir.join("slices/00-anchor/files"), &root);
+    let _d = spawn(&root, &fake_llm(Arc::new(AtomicBool::new(true))));
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
+    // Let the cold-return warmup probe finish, then fail the same way repeatedly (spaced like a
+    // learner re-running the probe; overlapping runs are dropped as in-flight duplicates).
+    std::thread::sleep(Duration::from_secs(4));
+    for _ in 0..3 {
+        emit(&root, probe, 1);
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    let offers = aids_for(&mut ui, "practice-offer", 5_000);
+    let logs = daemon_logs(&root);
+    assert!(logs.contains(r#""event":"cold_return""#) && logs.contains(r#""event":"stall_detected""#), "the test must cold-return and stall");
+    assert!(offers.is_empty(), "no offer after a cold return: {offers:?}");
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let dst = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            std::fs::create_dir_all(&dst).unwrap();
+            copy_tree(&e.path(), &dst);
+        } else {
+            std::fs::copy(e.path(), dst).unwrap();
+        }
+    }
 }
