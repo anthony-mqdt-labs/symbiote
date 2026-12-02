@@ -17,7 +17,7 @@
 use crate::model::{Graph, GraphEdge, GraphNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const MAX_FILES: usize = 500;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
@@ -66,7 +66,11 @@ pub fn build_report(root: &Path) -> (Graph, BuildNote) {
     if let Some(reason) = refuse_root(&canon(root), home.as_deref()) {
         return (Graph::default(), BuildNote { files_seen: 0, truncated: false, reason: Some(reason) });
     }
-    report(root, MAX_ENTRIES)
+    // Walk from the canonical root so the private-folder paths compare exactly.
+    let private: Vec<PathBuf> = home
+        .map(|h| ["Documents", "Desktop", "Downloads", "Library", "Pictures", "Movies", "Music"].iter().map(|d| h.join(d)).collect())
+        .unwrap_or_default();
+    report_with(&canon(root), MAX_ENTRIES, &private)
 }
 
 /// Roots never worth walking: `/`, the home folder, and its top-level macOS user folders
@@ -84,10 +88,17 @@ struct Walk {
     out: Vec<(String, Lang)>,
     budget: usize,
     truncated: Option<&'static str>,
+    /// macOS user folders never entered, wherever the walk starts (privacy prompts, slowness).
+    private: Vec<PathBuf>,
 }
 
+#[cfg(test)]
 fn report(root: &Path, budget: usize) -> (Graph, BuildNote) {
-    let mut w = Walk { out: Vec::new(), budget, truncated: None };
+    report_with(root, budget, &[])
+}
+
+fn report_with(root: &Path, budget: usize, private: &[PathBuf]) -> (Graph, BuildNote) {
+    let mut w = Walk { out: Vec::new(), budget, truncated: None, private: private.to_vec() };
     walk(root, "", &mut w);
     let note = BuildNote { files_seen: w.out.len(), truncated: w.truncated.is_some(), reason: w.truncated };
     let paths = w.out;
@@ -143,7 +154,7 @@ fn walk(dir: &Path, prefix: &str, w: &mut Walk) {
         let Ok(ft) = e.file_type() else { continue }; // does not follow symlinks
         let rel = format!("{prefix}{name}");
         if ft.is_dir() {
-            if !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str()) {
+            if !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str()) && !w.private.contains(&e.path()) {
                 walk(&e.path(), &format!("{rel}/"), w);
             }
         } else if ft.is_file() {
@@ -827,6 +838,22 @@ mod tests {
         assert!(note.truncated && note.reason.is_some(), "{note:?}");
         let (g, note) = report(&root, 1000);
         assert_eq!((g.nodes.len(), note.truncated, note.reason), (1, false, None));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn private_user_folders_are_never_entered() {
+        // A walk from a parent of $HOME (e.g. /Users) must not descend into Documents & co.
+        let root = std::env::temp_dir().join(format!("symbiote-graph-private-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("me/Documents/proj")).unwrap();
+        fs::create_dir_all(root.join("me/code")).unwrap();
+        fs::write(root.join("me/Documents/proj/secret.go"), "package p\n").unwrap();
+        fs::write(root.join("me/code/ok.go"), "package p\n").unwrap();
+        let private = vec![root.join("me/Documents")];
+        let (g, _) = report_with(&root, 1000, &private);
+        let ids: Vec<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["me/code/ok.go"], "Documents must not be walked");
         let _ = fs::remove_dir_all(&root);
     }
 }
