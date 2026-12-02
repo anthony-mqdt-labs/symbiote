@@ -99,6 +99,12 @@ impl Aids {
     pub fn pinned(&self) -> &[PinnedAid] {
         &self.pinned
     }
+
+    /// View snapshots fix the random drill option order.
+    #[cfg(test)]
+    pub fn pinned_mut(&mut self) -> &mut [PinnedAid] {
+        &mut self.pinned
+    }
 }
 
 /// Static text form of a diagram: a "too many to draw" header when over `diagram::MAX_NODES`

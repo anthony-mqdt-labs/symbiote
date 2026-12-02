@@ -1,0 +1,52 @@
+Some(
+    QuizCardView {
+        title: "Warmup",
+        concept: Some(
+            "concept · retries",
+        ),
+        prompt: Some(
+            "Run the probe again",
+        ),
+        question: "Which holds?",
+        options: [
+            OptionView {
+                text: "right",
+                choice: 0,
+                state: Open(
+                    Some(
+                        QuizAnswer {
+                            quiz_id: "q1",
+                            choice: 0,
+                        },
+                    ),
+                ),
+            },
+            OptionView {
+                text: "wrong one",
+                choice: 1,
+                state: Open(
+                    Some(
+                        QuizAnswer {
+                            quiz_id: "q1",
+                            choice: 1,
+                        },
+                    ),
+                ),
+            },
+            OptionView {
+                text: "wrong two",
+                choice: 2,
+                state: Open(
+                    Some(
+                        QuizAnswer {
+                            quiz_id: "q1",
+                            choice: 2,
+                        },
+                    ),
+                ),
+            },
+        ],
+        result: None,
+        advance: None,
+    },
+)

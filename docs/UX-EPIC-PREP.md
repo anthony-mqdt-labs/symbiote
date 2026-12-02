@@ -82,6 +82,14 @@ The order matters: capture before changing anything.
 3. **View/paint split.** Each region becomes `view_*(state) → semantic tree` (text, badges, buttons,
    enabled) plus a thin GPUI painter. Snapshot every catalogued state. This is its own reviewed
    change before any visual work. Its own regressions are caught by the Phase 1 gallery.
+   Done: `crates/app/src/view.rs` holds `UiState` (everything the daemon sent, folded by `apply`)
+   and `view_header/focus/connection/picker/task/quiz/aids/glossary`, returning plain structs
+   (strings as painted, `Tone` colour names, `Button`s with their `ClientMsg` and `enabled`).
+   workspace.rs painters only style them; an unpainted view field is a dead-code warning.
+   Snapshots: `crates/app/tests/snapshots/*.txt`, one per journey step (replayed from
+   `fixtures/journeys`) plus targeted states; orphans fail; `UPDATE=1 cargo test -p symbiote-app
+   view_snapshots` rewrites. A second test checks every wired catalogue entry of those regions
+   shows up in some snapshot. Settings is not split (it reads the config file and env).
 4. **The epic.** Painters change freely. Snapshot diffs are reviewed and accepted with `UPDATE=1`.
    `UX-STATES.md` changes in the same PR as any state change.
 5. **Acceptance.**

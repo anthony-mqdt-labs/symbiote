@@ -1,0 +1,131 @@
+# go_tier0 step 7: advance
+Screen {
+    header: HeaderView {
+        pill: "Tier 0",
+        pill_tone: Amber,
+    },
+    focus: Offline {
+        label: "No assistant connected — drills and probes still work. Connect one in Settings ⚙",
+    },
+    connection: None,
+    picker: None,
+    task: Some(
+        TaskView {
+            pin_notice: None,
+            anchor: None,
+            capstone: Some(
+                "Ring 1 · tracer-bullets — A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
+            ),
+            slice: Some(
+                SliceView {
+                    title: "01-bounded-enqueue · Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity",
+                    status: "RED",
+                    status_tone: Red,
+                    files: Some(
+                        "files: queue/queue.go, queue/queue_test.go",
+                    ),
+                    probe_cmd: "go test -race -run TestEnqueue ./queue/",
+                    steps: [
+                        StepView {
+                            mark: "▸",
+                            mark_tone: Accent,
+                            text: "Run `go test -race -run TestEnqueue ./queue/` and read the red",
+                            text_tone: Text,
+                        },
+                        StepView {
+                            mark: "○",
+                            mark_tone: Dim,
+                            text: "Edit queue/queue.go until the probe is green",
+                            text_tone: Text,
+                        },
+                        StepView {
+                            mark: "○",
+                            mark_tone: Dim,
+                            text: "Static checks clean",
+                            text_tone: Text,
+                        },
+                    ],
+                    checks: [
+                        CheckView {
+                            status: "pending",
+                            tone: Dim,
+                            label: "go vet",
+                            copy: "go vet ./...",
+                            output: None,
+                        },
+                        CheckView {
+                            status: "pending",
+                            tone: Dim,
+                            label: "gofmt clean",
+                            copy: "test -z \"$(gofmt -l . | tee /dev/stderr)\"",
+                            output: None,
+                        },
+                    ],
+                },
+            ),
+            hint: None,
+            stderr_pointer: None,
+            lsp_errors: [],
+            lesson: Some(
+                "select {\ncase ch <- v:      // room in the buffer: sent\n    return nil\ndefault:           // buffer full: don't wait\n    return ErrFull\n}\nlen(ch) is the number of buffered elements right now.\n",
+            ),
+            notice: Some(
+                "Slice 00-anchor done ✓ — next: Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity",
+            ),
+            quiz_pointer: None,
+            reviews: None,
+            buttons: [
+                Button {
+                    id: "run-probe",
+                    label: "Run probe",
+                    msg: RunProbe,
+                    enabled: true,
+                },
+                Button {
+                    id: "Show map",
+                    label: "Show map",
+                    msg: ShowMap,
+                    enabled: true,
+                },
+                Button {
+                    id: "Practice",
+                    label: "Practice",
+                    msg: Practice {
+                        topic: None,
+                    },
+                    enabled: true,
+                },
+            ],
+        },
+    ),
+    aids: [],
+    quiz: None,
+    glossary: GlossaryCardView {
+        slice_empty: None,
+        trigger_words: [
+            "backpressure",
+            "bounded buffer",
+            "non-blocking send",
+            "load shedding",
+        ],
+        swaps: [
+            (
+                "“the queue just gets full sometimes”",
+                "“the queue applies backpressure: at capacity TryEnqueue fails fast with ErrFull so producers can shed or retry”",
+            ),
+        ],
+        earned_empty: None,
+        story: Some(
+            "Jobs with blank IDs could slip into the queue and collide downstream. I added a Validate method returning a sentinel error, verified with a table-driven test that errors.Is matches it.",
+        ),
+        terms: [
+            TermView {
+                term: "Sentinel error: ",
+                definition: "A package-level error value (var ErrX = errors.New(...)) that callers match with errors.Is.",
+                avoid: Some(
+                    "avoid: error string, error code",
+                ),
+            },
+        ],
+    },
+}

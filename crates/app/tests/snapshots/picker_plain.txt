@@ -1,0 +1,24 @@
+Some(
+    PickerView {
+        message: None,
+        tracks: [
+            TrackRow {
+                title: "go track",
+                goal: "go capstone",
+                recommended: true,
+                start: StartTrack {
+                    track: "go",
+                },
+            },
+            TrackRow {
+                title: "rust track",
+                goal: "rust capstone",
+                recommended: false,
+                start: StartTrack {
+                    track: "rust",
+                },
+            },
+        ],
+        custom_hint: None,
+    },
+)

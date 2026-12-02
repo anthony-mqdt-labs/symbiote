@@ -1,0 +1,28 @@
+Some(
+    PickerView {
+        message: Some(
+            "That track failed to load; pick another.",
+        ),
+        tracks: [
+            TrackRow {
+                title: "go track",
+                goal: "go capstone",
+                recommended: true,
+                start: StartTrack {
+                    track: "go",
+                },
+            },
+            TrackRow {
+                title: "rust track",
+                goal: "rust capstone",
+                recommended: false,
+                start: StartTrack {
+                    track: "rust",
+                },
+            },
+        ],
+        custom_hint: Some(
+            "Or describe what you want to build in the Focus input — Symbiote compiles a course for it.",
+        ),
+    },
+)
