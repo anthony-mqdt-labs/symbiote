@@ -1,0 +1,91 @@
+## step 0: connect
+  received: config_changed×1, mode×1, push_quiz×1, set_focus×1, track_picker×1, upsert_glossary×1
+  mode.label = "tier1 · fake-model"
+  mode.llm_mode = "tier1_spark"
+  mode.offline = false
+  mode.reason = null
+  focus.busy = false
+  focus.text = ""
+  tasks = null
+  track_picker.allow_custom = true
+  track_picker.message = null
+  track_picker.tracks[0].capstone_goal = "A job queue with bounded backpressure, race-free shutdown, retries, and hardened input."
+  track_picker.tracks[0].id = "go"
+  track_picker.tracks[0].recommended = true
+  track_picker.tracks[0].title = "Go · Durable Job Queue"
+  track_picker.tracks[1].capstone_goal = "A crash-safe, append-only key-value log: panic-free framing, borrowed reads, recovery from torn writes."
+  track_picker.tracks[1].id = "rust"
+  track_picker.tracks[1].recommended = false
+  track_picker.tracks[1].title = "Rust · kvlog (log-structured KV store)"
+  track_picker.tracks[2].capstone_goal = "An event-sourced money ledger where the type system rejects invalid states and untrusted input is parsed, not trusted."
+  track_picker.tracks[2].id = "ts"
+  track_picker.tracks[2].recommended = false
+  track_picker.tracks[2].title = "TypeScript · Typed Event Ledger"
+  quiz = null
+  quiz_result = null
+  glossary.say_this_not_that = []
+  glossary.story = null
+  glossary.terms = []
+  glossary.trigger_words = []
+  aids.order = []
+  aids = {}
+  flags.architecture_map = true
+  flags.education = true
+  flags.generative_aids = true
+  other = {}
+## step 1: start_track go
+  received: push_quiz×1, set_focus×2, set_tasks×2, upsert_glossary×1
+  focus.text = "Check `Number.isInteger(cents)` first."
+  tasks.anchor = null
+  tasks.capstone = "A job queue with bounded backpressure, race-free shutdown, retries, and hardened input."
+  tasks.due_items = 0
+  tasks.goal = "Make Job.Validate reject empty and whitespace-only IDs"
+  tasks.hint = null
+  tasks.lesson = null
+  tasks.lsp_errors = []
+  tasks.notice = null
+  tasks.open_misconceptions = 0
+  tasks.probe_cmd = "go test -run TestValidate ./queue/"
+  tasks.probe_status = "red"
+  tasks.ring = 0
+  tasks.ring_name = "anchor"
+  tasks.slice_id = "00-anchor"
+  tasks.static_checks[0].cmd = "go vet ./..."
+  tasks.static_checks[0].output_head = ""
+  tasks.static_checks[0].status = "pending"
+  tasks.static_checks[1].cmd = "test -z \"$(gofmt -l . | tee /dev/stderr)\""
+  tasks.static_checks[1].output_head = ""
+  tasks.static_checks[1].status = "pending"
+  tasks.stderr_pointer = null
+  tasks.steps[0].done = false
+  tasks.steps[0].text = "Run `go test -run TestValidate ./queue/` and read the red"
+  tasks.steps[1].done = false
+  tasks.steps[1].text = "Edit queue/validate.go until the probe is green"
+  tasks.steps[2].done = false
+  tasks.steps[2].text = "Static checks clean"
+  tasks.target_files = ["queue/validate.go","queue/validate_test.go"]
+  glossary.say_this_not_that[0].avoid = "it checks if the string is bad"
+  glossary.say_this_not_that[0].say = "Validate returns the ErrMissingID sentinel, so callers branch with errors.Is instead of string matching"
+  glossary.trigger_words = ["sentinel error","errors.Is","input validation"]
+## step 2: llm down
+  received: nothing
+  (no change)
+## step 3: input question (first failure)
+  received: set_focus×2
+  focus.text = "LLM request failed (http 503). Ask again."
+## step 4: input question (fallback)
+  received: config_changed×1, mode×1, push_quiz×1, set_focus×2, set_tasks×1, upsert_glossary×1
+  mode.label = "No assistant connected — drills and probes still work. Connect one in Settings ⚙"
+  mode.llm_mode = "tier0_offline"
+  mode.offline = true
+  focus.text = ""
+  tasks.lesson = "A sentinel error is a package-level value callers compare against:\n  var ErrMissingID = errors.New(\"job: missing id\")\n  if errors.Is(err, ErrMissingID) { ... }\nerrors.Is still matches after the error is wrapped with %w.\n"
+## step 5: llm up
+  received: config_changed×1, mode×1, push_quiz×1, set_focus×1, set_tasks×1, upsert_glossary×1
+  mode.label = "tier1 · fake-model"
+  mode.llm_mode = "tier1_spark"
+  mode.offline = false
+  tasks.lesson = null
+## step 6: input question (back)
+  received: set_focus×2
+  focus.text = "Check `Number.isInteger(cents)` first."

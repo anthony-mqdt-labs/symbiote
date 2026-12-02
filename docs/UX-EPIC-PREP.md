@@ -65,6 +65,11 @@ The order matters: capture before changing anything.
    - Capture the gallery and its manifest from a **release build**, so cut a version first.
 2. **Protocol freeze.** Golden transcripts per journey (normalized ids and timings). UI work should
    need no protocol changes; any it does need show up as explicit diffs.
+   Done: `crates/core/tests/journeys.rs` (helpers shared with `daemon_e2e` in `tests/support/mod.rs`)
+   records `go_tier0` and `go_tier1` (fake LLM) by default and `go_tier1_offline` at T2. Goldens:
+   `crates/core/tests/golden/<journey>.txt`; raw replay streams: `fixtures/journeys/<journey>.jsonl`.
+   Update: `UPDATE=1 cargo test -p symbiote-core --test journeys` (heavy: add `SYMBIOTE_HEAVY=1 …
+   -- --ignored`). Adds ~8 s to `cargo test --workspace` (both run in parallel); the heavy one ~62 s.
 3. **View/paint split.** Each region becomes `view_*(state) → semantic tree` (text, badges, buttons,
    enabled) plus a thin GPUI painter. Snapshot every catalogued state. This is its own reviewed
    change before any visual work. Its own regressions are caught by the Phase 1 gallery.
