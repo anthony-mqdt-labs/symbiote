@@ -6,6 +6,8 @@ mod client;
 mod diagram;
 mod markdown;
 mod settings;
+#[cfg(test)]
+mod surface;
 mod terminal;
 mod workspace;
 
