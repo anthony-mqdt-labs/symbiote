@@ -198,11 +198,10 @@ mod tests {
         let rows = summary(&Config::default());
         assert_eq!(get(&rows, "terminal font"), "default");
         assert_eq!(get(&rows, "log level"), "debug");
-        // Map surfaced by the operator (2026-12-01); the other two stay off.
+        // Map (2026-12-01) and education (2026-12-02) surfaced by the operator; aids stay off.
         assert_eq!(get(&rows, "Architecture map"), "on");
-        for f in ["Generative aids", "Education"] {
-            assert_eq!(get(&rows, f), "off");
-        }
+        assert_eq!(get(&rows, "Education"), "on");
+        assert_eq!(get(&rows, "Generative aids"), "off");
     }
 
     #[test]

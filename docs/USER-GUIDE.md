@@ -99,7 +99,7 @@ endpoints = [
 Never put keys in the file or in the URL — URLs with `?query` are rejected. Saves are picked up
 within ~5 seconds; a bad edit is rejected and the previous config stays live.
 
-## Architecture map and experimental features
+## Architecture map, practice and experimental features
 
 **Show map** (on the Task card) draws how your project's Go, Rust or TypeScript files depend on each
 other — it is built locally from your files and works offline. It is on by default. It never maps
@@ -107,13 +107,20 @@ your home folder or `/`, and never looks inside Documents, Desktop, Downloads or
 project folder instead. With an assistant connected (Tier 1), Show map also asks for a short note on
 the seams between files — that request sends file paths and the usual learner context (see Privacy).
 
-The other two features are experimental and **off by default**:
+**Practice** (on the Task card) shows a practice question for the current slice. It never counts
+toward the slice — the card says so — and your answer stays in the app. With an assistant
+connected, `/drill <topic>` asks it for a practice question on any topic and `/diagram <topic>`
+for a small concept diagram (both labelled "(assistant)"). If you get stuck on the same failure,
+Symbiote may offer practice once per slice; it never does right after you return from a long break.
+Practice is on by default.
+
+Generative aids are experimental and **off by default**:
 
 ```toml
 [flags]
 generative_aids = false   # the assistant may pin step/drill/diagram cards
 architecture_map = true   # Show map (on by default; set false to hide it)
-education = false         # Practice button, /drill and /diagram
+education = true          # Practice, /drill and /diagram (on by default)
 ```
 
 Change them by editing this file; only the operator should do so.
@@ -125,8 +132,8 @@ Change them by editing this file; only the operator should do so.
 - `/mock` — one interview question grounded in your code; your answer is graded.
 - `/next` — park this slice without penalty and move on.
 - `/retro` — up to 3 environment improvements (aliases, flags, hooks) as copyable snippets.
-- `/drill [topic]` — a practice drill (experimental; needs `education` on).
-- `/diagram [topic]` — a small concept diagram pinned beside your work (experimental; needs `education` on).
+- `/drill [topic]` — a practice question from the assistant (never graded).
+- `/diagram [topic]` — a small concept diagram pinned beside your work.
 
 ## Troubleshooting
 

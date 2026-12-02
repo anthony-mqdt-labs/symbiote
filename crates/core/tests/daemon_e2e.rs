@@ -489,7 +489,7 @@ fn control_reply_goes_to_requester_and_aid_needs_flag() {
     let res = agent.until(5, "control_result r3", |v| v["type"] == "control_result" && v["req_id"] == "r3");
     assert_eq!(res["ok"], false, "socket request claimed operator and was believed: {res}");
 
-    // Flags default off: an injected aid is refused and never reaches the UI.
+    // generative_aids defaults off: an injected aid is refused and never reaches the UI.
     agent.send(r#"{"type":"control","req_id":"r2","source":"agent","op":{"op":"inject_aid","aid":{"id":"a1","title":"t","kind":"steps","payload":["x"]}}}"#);
     let res = agent.until(5, "control_result r2", |v| v["type"] == "control_result" && v["req_id"] == "r2");
     assert_eq!(res["ok"], false);
@@ -510,6 +510,8 @@ fn control_reply_goes_to_requester_and_aid_needs_flag() {
 fn config_hot_reload_and_bad_edit_keeps_previous() {
     let root = workspace("cfg");
     let cfg = root.join("config.toml");
+    // Start from an explicit off (education defaults on now) so the edit is a real change.
+    std::fs::write(&cfg, "[flags]\neducation = false\n").unwrap();
     let _d = spawn(&root, "http://127.0.0.1:9/v1");
     let mut ui = Ui::connect(&root);
     let first = ui.until(5, "config on hello", |v| v["type"] == "config_changed");
@@ -575,7 +577,7 @@ fn map_and_practice_are_flag_gated_ephemeral_aids() {
 fn map_is_ignored_with_flag_off() {
     let root = workspace("mapoff");
     // The map defaults on now: the operator turns it off explicitly.
-    std::fs::write(root.join("config.toml"), "[flags]\narchitecture_map = false\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[flags]\narchitecture_map = false\neducation = false\n").unwrap();
     let _d = spawn(&root, "http://127.0.0.1:9/v1");
     let mut ui = Ui::connect(&root);
     ui.until(5, "track picker", |v| v["type"] == "track_picker");

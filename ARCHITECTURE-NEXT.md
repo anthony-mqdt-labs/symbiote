@@ -23,7 +23,8 @@ built-in defaults  →  config file  →  env override (legacy, migration only) 
 - Bad config is rejected and the previous good config keeps running — no crash.
 - A watcher reloads the config file; the daemon broadcasts a typed change to the app.
 - Feature flags live here (`generative_aids`, `architecture_map`, `education`). New features start
-  off; the operator surfaced `architecture_map` on 2026-12-01, so it now defaults on.
+  off; the operator surfaced `architecture_map` (2026-12-01) and `education` (2026-12-02), so
+  both now default on.
   They are app configuration, not learner data.
 - Operator-owned allowlist of LLM endpoints and models. The AI may choose from the list; it may
   not add a destination. Key **values** are never logged anywhere; logs record presence only

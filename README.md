@@ -122,8 +122,8 @@ font = "JetBrains Mono"
 
 Secrets never go in the file: `key_env` names an environment variable holding the key, and logs
 only report a key as set/unset. The flags `generative_aids`, `architecture_map`, and `education`
-are operator-controlled in this file. The architecture map (Map button) is on by default;
-`generative_aids` and `education` are experimental and off by default.
+are operator-controlled in this file. The architecture map (Show map) and education (Practice,
+`/drill`, `/diagram`) are on by default; `generative_aids` is experimental and off by default.
 
 `symbiote control` is a thin CLI over the daemon socket (`[--root DIR]` is accepted by each form):
 

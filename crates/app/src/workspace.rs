@@ -378,7 +378,7 @@ impl WorkspaceView {
         for (label, value) in crate::settings::summary(&self.config) {
             c = c.child(row(div().text_color(rgb(DIM)).child(label), value));
         }
-        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Generative aids and Education are experimental. Features are read-only here: edit the file to change them; saves apply within a few seconds."));
+        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Generative aids are experimental. Features are read-only here: edit the file to change them; saves apply within a few seconds."));
         let action = if exists {
             button("config-open", "Open config file", ACCENT).on_click(cx.listener(|_, _, _, _| crate::settings::open_in_editor(&symbiote_core::config::path())))
         } else {
@@ -858,7 +858,7 @@ mod tests {
     fn task_buttons_follow_flags() {
         let none = Flags { generative_aids: false, architecture_map: false, education: false };
         assert!(task_buttons(&none, true).is_empty());
-        assert_eq!(task_buttons(&Flags::default(), true).len(), 1, "default: Show map only");
+        assert_eq!(task_buttons(&Flags::default(), true), vec![("Show map", ClientMsg::ShowMap), ("Practice", ClientMsg::Practice { topic: None })], "default: map + practice");
         let only_aids = Flags { generative_aids: true, ..none.clone() };
         assert!(task_buttons(&only_aids, true).is_empty());
         let map = Flags { architecture_map: true, ..none.clone() };

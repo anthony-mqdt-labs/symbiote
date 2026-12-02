@@ -99,8 +99,8 @@ premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-
 
 ## Next-phase progress (2026-11-30)
 
-Everything below is merged on `main`. The architecture map is **on by default** (surfaced by the
-operator 2026-12-01); generative aids and education stay **behind default-off flags** — nothing else is
+Everything below is merged on `main`. The architecture map (2026-12-01) and education (2026-12-02)
+are **on by default** (surfaced by the operator); generative aids stay **behind a default-off flag** — nothing else is
 surfaced until the operator flips a flag in the config file. Evidence (RED/GREEN per task, merge
 gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs/evidence/chunk-0.md).
 
@@ -109,7 +109,7 @@ gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs
 | 0 Foundation | exit criteria met | TOML config + hot reload (bad edit keeps previous), typed control + `symbiote control`, runtime endpoint/timeout/font, release CI (deliberate-only) + `scripts/bundle-macos.sh`, `scripts/smoke.sh` | CI has never run (no remote) |
 | 1 Generative aids | core landed | aid cards (steps/drill/diagram), assistant `symbiote-aid` emission, flag-gated | — (restart e2e: `aids_vanish_on_daemon_restart`) |
 | 2 Architecture map | core landed | deterministic file graph for Go, Rust and TypeScript, Map button (works in Tier 0), node-link diagram view, Tier 1 seams note | — |
-| 3 Education | core landed | Practice (authored items, all tiers, local-only answers), `/drill`, `/diagram`, stall offer once per slice | surfacing decision (pre-surfacing review done 2026-12-01; hardening in progress) |
+| 3 Education | core landed | Practice (authored items, all tiers, local-only answers), `/drill`, `/diagram`, stall offer once per slice | — (surfaced by the operator 2026-12-02: on by default) |
 | 4 Productize | exit criteria met | settings card (live config, create template, open file, **guided Tier 1 setup**: detect Ollama/LM Studio/spark, one-click comment-preserving select, status with reason), node-link diagram view, Finder launch → `~/Symbiote`, user guide, bundle script + local release recipe | notarization (deferred by operator: local ad-hoc for now); release workflow green (run 46712875412; zip downloaded and run end-to-end) |
 
 Verification at fc7c36f: `cargo test --workspace` 111 passed / 0 failed; `verify-track all --git`

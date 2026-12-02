@@ -254,12 +254,12 @@ log_level = "debug"
 
 # Features. Only you, the operator, change these, here, by editing this file:
 # no app button, agent or socket client can.
-# The architecture map (Map button) is on by default. The other two are
-# experimental and off by default.
+# The architecture map (Show map) and education (Practice, /drill, /diagram)
+# are on by default. Generative aids are experimental and off by default.
 [flags]
 generative_aids = false
 architecture_map = true
-education = false
+education = true
 
 # Terminal font (falls back to the built-in font if not installed).
 # [ui]
