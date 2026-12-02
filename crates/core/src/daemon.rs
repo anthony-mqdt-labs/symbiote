@@ -105,7 +105,7 @@ pub enum Msg {
     Llm { epoch: u64, kind: LlmKind, result: Result<String, LlmError> },
     Health(Result<String, LlmError>),
     /// Deterministic graph built off the actor thread for a "Map" request.
-    Map(Graph),
+    Map(Graph, crate::graph::BuildNote),
     Tick,
     Shutdown,
 }
@@ -196,6 +196,8 @@ pub struct Daemon {
     health_reason: Option<String>,
     /// At most one map-notes request in flight; ShowMap can be sent by any socket client.
     map_notes_pending: bool,
+    /// A map walk is in flight; cleared when Msg::Map arrives.
+    map_pending: bool,
 }
 
 // ── process entry ──────────────────────────────────────────────────────────
@@ -264,6 +266,16 @@ pub fn run(root: PathBuf) -> io::Result<()> {
     let sig = SIGNAL.load(Ordering::SeqCst);
     log("info", "process_exit", json!({"exit_code": 0, "signal": (sig != 0).then_some(sig), "wall_ms": started.elapsed().as_millis() as u64, "peak_rss_bytes": crate::util::peak_rss_bytes()}));
     Ok(())
+}
+
+/// At most `max` chars, ending in "…" when cut. Char-safe.
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }
 
 fn spawn_accept(listener: UnixListener, tx: Sender<Msg>) {
@@ -396,6 +408,7 @@ impl Daemon {
             practice_offered: None,
             health_reason: None,
             map_notes_pending: false,
+            map_pending: false,
         }
     }
 
@@ -494,7 +507,7 @@ impl Daemon {
             Msg::Gate { slice_id, jit, result } => self.on_gate(slice_id, jit, result),
             Msg::Llm { epoch, kind, result } => self.on_llm(epoch, kind, result),
             Msg::Health(r) => self.apply_health(r, "recovery"),
-            Msg::Map(g) => self.on_map(g),
+            Msg::Map(g, note) => self.on_map(g, note),
             Msg::Tick => return self.on_tick(),
             Msg::Shutdown => return false,
         }
@@ -630,11 +643,30 @@ impl Daemon {
         if !self.live.effective.flags.architecture_map {
             return log("info", "map_ignored", json!({"reason": "architecture_map off"}));
         }
+        // One walk at a time: repeated clicks (or any socket client) must not stack walks.
+        if self.map_pending {
+            return log("info", "map_ignored", json!({"reason": "in_flight"}));
+        }
+        self.map_pending = true;
+        log("info", "map_build_started", json!({}));
         let root = self.root.clone();
-        self.spawn(move || Msg::Map(crate::graph::build(&root)));
+        self.spawn(move || {
+            // A panic must still clear map_pending, or Map stays dead until restart.
+            let built = std::panic::catch_unwind(|| crate::graph::build_report(&root));
+            let (g, note) = built.unwrap_or_else(|_| {
+                (Graph::default(), crate::graph::BuildNote { files_seen: 0, truncated: false, reason: Some("the map could not be built") })
+            });
+            Msg::Map(g, note)
+        });
     }
 
-    fn on_map(&mut self, mut graph: Graph) {
+    fn on_map(&mut self, mut graph: Graph, note: crate::graph::BuildNote) {
+        self.map_pending = false;
+        log("info", "map_built", json!({"files_seen": note.files_seen, "truncated": note.truncated, "reason": note.reason}));
+        let on = self.live.effective.flags.architecture_map;
+        // Drop single nodes that would fail check_aid, never the whole map.
+        let len = |s: &str| s.chars().count();
+        graph.nodes.retain(|n| len(&n.id) <= 256 && len(&n.label) <= 120);
         // Same ceiling as every other aid (control::check_aid). ponytail: plain truncation of the
         // sorted graph; prefer target-file neighbourhoods if large repos make this lossy.
         let full = graph.nodes.len();
@@ -642,18 +674,30 @@ impl Daemon {
         let kept: std::collections::HashSet<String> = graph.nodes.iter().map(|n| n.id.clone()).collect();
         graph.edges.retain(|e| kept.contains(&e.from) && kept.contains(&e.to));
         graph.edges.truncate(400);
+        if graph.nodes.is_empty() {
+            let why = match note.reason {
+                Some(r) if !note.truncated => r.to_string(),
+                _ => "No Go, Rust or TypeScript files found in this project.".into(),
+            };
+            let _ = self.push_aid_if(Aid { id: "map".into(), title: "Map".into(), body: AidBody::Steps(vec![why]) }, on, "architecture_map");
+            return;
+        }
+        let mut suffix = String::new();
+        if note.truncated {
+            suffix.push_str(" (partial map)");
+        }
+        if full > graph.nodes.len() {
+            suffix.push_str(&format!(" (first {} of {full} files)", graph.nodes.len()));
+        }
         let focus = self.slice().map(|s| s.target_files.join(", ")).filter(|f| !f.is_empty());
-        let mut title = match focus {
+        let base = match focus {
             Some(f) => format!("Map — focus: {f}"),
             None => "Map".into(),
         };
-        if full > graph.nodes.len() {
-            title.push_str(&format!(" (first {} of {full} files)", graph.nodes.len()));
-        }
+        let title = format!("{}{suffix}", clip(&base, 120 - len(&suffix)));
         let edges: Vec<String> = graph.edges.iter().take(60).map(|e| format!("{} -{}-> {}", e.from, e.kind, e.to)).collect();
         let targets = self.slice().map(|s| s.target_files.join(", ")).unwrap_or_default();
         let aid = Aid { id: "map".into(), title, body: AidBody::Diagram(graph) };
-        let on = self.live.effective.flags.architecture_map;
         if self.push_aid_if(aid, on, "architecture_map").is_ok() && self.tier1() && !edges.is_empty() && !self.map_notes_pending {
             self.map_notes_pending = true;
             self.ask(LlmKind::MapNotes, format!(

@@ -491,3 +491,40 @@ fn ts_track_sample_is_nonempty_and_deterministic() {
     assert!(g.edges.contains(&edge("src/store.ts", "src/limits.ts", "calls")));
     assert_eq!(serde_json::to_string(&g).unwrap(), serde_json::to_string(&build(&t.0)).unwrap());
 }
+
+// ---- Walk limits ----------------------------------------------------------------------------
+
+#[test]
+fn refuses_home_root_and_top_level_user_folders() {
+    use symbiote_core::graph::refuse_root;
+    let home = Path::new("/Users/fake");
+    for p in ["/", "/Users/fake", "/Users/fake/Documents", "/Users/fake/Desktop", "/Users/fake/Downloads", "/Users/fake/Library"] {
+        assert!(refuse_root(Path::new(p), Some(home)).is_some(), "{p} must be refused");
+    }
+    for p in ["/Users/fake/code/app", "/Users/fake/Documents/app", "/tmp/x", "/Users"] {
+        assert_eq!(refuse_root(Path::new(p), Some(home)), None, "{p} is not refused");
+    }
+    assert!(refuse_root(Path::new("/"), None).is_some());
+    assert_eq!(refuse_root(Path::new("/Users/fake"), None), None, "no HOME: only / is refused");
+}
+
+#[test]
+fn build_report_counts_files_and_reports_no_truncation_on_a_small_tree() {
+    let t = TempDir::new("report");
+    t.write("a.go", "package main\n");
+    t.write("pkg/b.go", "package pkg\n");
+    let (g, note) = symbiote_core::graph::build_report(&t.0);
+    assert_eq!(g.nodes.len(), 2);
+    assert_eq!((note.files_seen, note.truncated, note.reason), (2, false, None));
+}
+
+#[test]
+fn file_cap_is_reported_as_truncation() {
+    let t = TempDir::new("filecap");
+    for i in 0..501 {
+        t.write(&format!("f{i:03}.go"), "package main\n");
+    }
+    let (g, note) = symbiote_core::graph::build_report(&t.0);
+    assert_eq!(g.nodes.len(), 500);
+    assert!(note.truncated && note.reason.is_some(), "{note:?}");
+}
