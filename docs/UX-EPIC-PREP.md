@@ -1,10 +1,9 @@
 # UX epic preparation: baseline, drift checks, test tiers
 
-Status (2026-12-02): **prep done except the gallery capture.** Phases 0, 2 and 3 are merged. The
-Phase 1 gallery waits for an operator "hands off" run. When it runs, capture **twice**: from the
-v0.9.0 release zip (built before the Phase 3 view/paint split) and from `main`, then review side by
-side. That still checks the refactor's own rendering. Phase 4 (the epic) needs the operator's
-design direction.
+Status (2026-12-02): **prep done.** Phases 0–3 are merged. The gallery is in `docs/ux-baseline/`
+(22 shots, 3 journeys). Before/after capture of the Phase 3 refactor, comparing the v0.9.0 zip with
+`main` and looking only at the UI pane: the only differing pixels are the shuffled practice-drill
+options. The refactor didn't change rendering. Next: Phase 4, starting with a design brief.
 
 Originally: **plan** (2026-12-02). Contract for the UI/UX overhaul. The epic may restyle anything, but
 every UX state below must either survive or change on purpose, in a reviewed diff.
@@ -47,8 +46,9 @@ agent sets their flag only when the operator explicitly asks**, as with `SYMBIOT
 | **T2 heavy** (opt-in) | Fixture re-record and compare; full-app replay and gallery capture; gallery staleness as a **failure** | `SYMBIOTE_HEAVY=1 cargo test -- --ignored`. Tests are `#[ignore]` and also check the env var. | Minutes, needs a display |
 | **T3 live** (opt-in, exists) | Real model / endpoint (`live_setup.rs`) | `SYMBIOTE_LIVE_URL=… cargo test -- --ignored` | Model latency and plan usage |
 
-- **Stale gallery at T0** prints a one-line notice, e.g. `ux-baseline stale since <sha> (run heavy
-  tier to refresh)`. It never fails the build.
+- **Stale gallery:** not checked at T0. `cargo test` hides output from passing tests, so a notice
+  that never fails would never be seen. Check by hand: `git diff --stat $(jq -r .commit
+  docs/ux-baseline/manifest.json) -- crates/app/src fixtures/journeys`. Empty means current.
 - **CI.** No workflow runs on push. `release.yml` (tags, manual dispatch) keeps running T0+T1 only.
   T2 is a `workflow_dispatch` boolean input `heavy` (default `false`) and runs only when the operator
   dispatches it with `heavy: true`. Whether GPUI can render and screenshot on the hosted macOS runner
@@ -69,7 +69,7 @@ The order matters: capture before changing anything.
      existing `<root>/.symbiote/symbiote.sock` before spawning a daemon, so a replay script
      listening there stands in for it.
    - Capture the gallery and its manifest from a **release build**, so cut a version first.
-   **Status (2026-12-02): tooling ready, capture deferred.** `scripts/replay-gallery.py <app> <out>`
+   **Done (2026-12-02), after two failed attempts.** `scripts/replay-gallery.py <app> <out>`
    replays `fixtures/journeys/*.jsonl` into the real app (it stands in for the daemon on the socket,
    mirroring `sock_path`'s long-path fallback) and writes `NN.png` per step plus `manifest.json`
    (commit + inputs hash). Proven: the app connects and parses every line. **Background capture
@@ -77,7 +77,8 @@ The order matters: capture before changing anything.
    `window_did_change_occlusion_state`), so captures stay on the first frame; a non-activating
    `PopUp` panel captured blank. So the run takes focus for ~20 s per journey and needs the operator
    to say "hands off". Until it runs, the surface audit (Phase 0) and the journey goldens (Phase 2)
-   are the regression net. The T0 staleness notice is added with the first committed gallery.
+   are the regression net. `winshot.sh` now picks the app process's largest window, because the
+   first-found window was a 500×500 auxiliary one.
 2. **Protocol freeze.** Golden transcripts per journey (normalized ids and timings). UI work should
    need no protocol changes; any it does need show up as explicit diffs.
    Done: `crates/core/tests/journeys.rs` (helpers shared with `daemon_e2e` in `tests/support/mod.rs`)

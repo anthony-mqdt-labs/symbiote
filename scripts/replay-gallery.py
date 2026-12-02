@@ -71,6 +71,8 @@ def replay(app, out, journey):
     proc = subprocess.Popen([app, str(root)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     shots = []
     try:
+        out.mkdir(parents=True, exist_ok=True)
+        log = open(out / "winshot.log", "a")  # candidate windows per capture, to audit the pick
         deadline = time.time() + 30
         while not ui and time.time() < deadline:
             time.sleep(0.2)
@@ -84,7 +86,7 @@ def replay(app, out, journey):
                 ui[0].sendall((json.dumps(m).replace("<root>", str(root)) + "\n").encode())
             time.sleep(SETTLE_S)
             png = out / journey / f"{n:02}.png"
-            subprocess.run([REPO / "scripts/winshot.sh", png], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([REPO / "scripts/winshot.sh", png, str(proc.pid)], check=True, stdout=subprocess.DEVNULL, stderr=log)
             subprocess.run(["sips", "-Z", "1440", png], check=True, stdout=subprocess.DEVNULL)  # halve repo weight
             if not png.exists():
                 sys.exit(f"{journey}: no screenshot for step {n}")

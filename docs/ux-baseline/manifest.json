@@ -1,0 +1,138 @@
+{
+ "commit": "9296811",
+ "inputs_sha256": "b5e328271edb0029cf0ec7cd1abf8396709e7fa7f23e22758cb7f7c2ec300dad",
+ "shots": [
+  {
+   "journey": "go_tier0",
+   "step": 0,
+   "title": "connect",
+   "file": "go_tier0/00.png"
+  },
+  {
+   "journey": "go_tier0",
+   "step": 1,
+   "title": "start_track go",
+   "file": "go_tier0/01.png"
+  },
+  {
+   "journey": "go_tier0",
+   "step": 2,
+   "title": "run_probe",
+   "file": "go_tier0/02.png"
+  },
+  {
+   "journey": "go_tier0",
+   "step": 5,
+   "title": "run_probe",
+   "file": "go_tier0/05.png"
+  },
+  {
+   "journey": "go_tier0",
+   "step": 6,
+   "title": "quiz_answer 0",
+   "file": "go_tier0/06.png"
+  },
+  {
+   "journey": "go_tier0",
+   "step": 7,
+   "title": "advance",
+   "file": "go_tier0/07.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 0,
+   "title": "connect",
+   "file": "go_tier1/00.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 1,
+   "title": "start_track go",
+   "file": "go_tier1/01.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 2,
+   "title": "input question",
+   "file": "go_tier1/02.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 3,
+   "title": "input /hint (assistant nudge only)",
+   "file": "go_tier1/03.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 4,
+   "title": "input /hint (authored hint)",
+   "file": "go_tier1/04.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 5,
+   "title": "show_map",
+   "file": "go_tier1/05.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 6,
+   "title": "practice",
+   "file": "go_tier1/06.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 8,
+   "title": "run_probe",
+   "file": "go_tier1/08.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 9,
+   "title": "quiz_answer 0",
+   "file": "go_tier1/09.png"
+  },
+  {
+   "journey": "go_tier1",
+   "step": 10,
+   "title": "advance",
+   "file": "go_tier1/10.png"
+  },
+  {
+   "journey": "go_tier1_offline",
+   "step": 0,
+   "title": "connect",
+   "file": "go_tier1_offline/00.png"
+  },
+  {
+   "journey": "go_tier1_offline",
+   "step": 1,
+   "title": "start_track go",
+   "file": "go_tier1_offline/01.png"
+  },
+  {
+   "journey": "go_tier1_offline",
+   "step": 3,
+   "title": "input question (first failure)",
+   "file": "go_tier1_offline/03.png"
+  },
+  {
+   "journey": "go_tier1_offline",
+   "step": 4,
+   "title": "input question (fallback)",
+   "file": "go_tier1_offline/04.png"
+  },
+  {
+   "journey": "go_tier1_offline",
+   "step": 5,
+   "title": "llm up",
+   "file": "go_tier1_offline/05.png"
+  },
+  {
+   "journey": "go_tier1_offline",
+   "step": 6,
+   "title": "input question (back)",
+   "file": "go_tier1_offline/06.png"
+  }
+ ]
+}
