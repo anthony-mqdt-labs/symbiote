@@ -164,3 +164,14 @@ fn parse_graph_accepts_small_concept_graphs_only() {
     assert!(p.contains("topic: channels now\n"), "backtick dropped, newline flattened: {p}");
     assert!(!p.contains('`'));
 }
+
+#[test]
+fn steps_card_that_only_restates_the_reply_is_detected() {
+    use symbiote_core::aid_emit::repeats_reply;
+    use symbiote_core::model::{Aid, AidBody};
+    let reply = "Return `ErrMissingID` for blank IDs.\nRun `go test -run TestValidate ./queue/`.";
+    let dup = Aid { id: "x".into(), title: "t".into(), body: AidBody::Steps(vec!["Return ErrMissingID for blank IDs.".into(), "Run go test -run TestValidate ./queue/.".into()]) };
+    assert!(repeats_reply(&dup, reply));
+    let new = Aid { id: "x".into(), title: "t".into(), body: AidBody::Steps(vec!["Return ErrMissingID for blank IDs.".into(), "Add a table row for a tab-only ID.".into()]) };
+    assert!(!repeats_reply(&new, reply), "a card that adds something stays");
+}

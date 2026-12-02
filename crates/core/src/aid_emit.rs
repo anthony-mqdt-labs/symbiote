@@ -145,3 +145,14 @@ pub fn drill_prompt(topic: &str) -> String {
          one or two short sentences. This is practice, not a grade."
     )
 }
+
+/// True when an assistant Steps card only restates the reply it came with (every step's words
+/// already appear in the reply) — it would just push a useful card out of the dock.
+pub fn repeats_reply(aid: &Aid, reply: &str) -> bool {
+    let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().replace('`', "");
+    let r = norm(reply);
+    match &aid.body {
+        crate::model::AidBody::Steps(steps) => !steps.is_empty() && steps.iter().all(|st| r.contains(&norm(st))),
+        _ => false,
+    }
+}

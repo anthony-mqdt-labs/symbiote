@@ -97,7 +97,14 @@ fn failure_re() -> &'static regex::Regex {
 pub fn failure_excerpt(output: &str) -> String {
     // A located line (`file.go:21: …`) is usually the assertion that explains the red, even
     // when it carries no failure keyword (Go's "got X, want Y" style varies).
-    let hits: Vec<&str> = output.lines().filter(|l| failure_re().is_match(l) || location_re().is_match(l)).collect();
+    // Rust prints the panic message on the line after "panicked at" — it explains the red too.
+    let all: Vec<&str> = output.lines().collect();
+    let hits: Vec<&str> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| failure_re().is_match(l) || location_re().is_match(l) || (*i > 0 && all[i - 1].contains("panicked at")))
+        .map(|(_, l)| *l)
+        .collect();
     let lines: Vec<&str> = if hits.is_empty() {
         let all: Vec<&str> = output.lines().collect();
         all[all.len().saturating_sub(10)..].to_vec()
@@ -122,7 +129,22 @@ fn location_re() -> &'static regex::Regex {
 }
 
 pub fn stderr_pointer(excerpt: &str) -> Option<String> {
-    excerpt.lines().find(|l| location_re().is_match(l)).map(|l| l.trim().to_string())
+    let lines: Vec<&str> = excerpt.lines().collect();
+    let i = lines.iter().position(|l| location_re().is_match(l))?;
+    let line = lines[i].trim();
+    if !line.contains("panicked at") {
+        return Some(line.to_string());
+    }
+    // `thread 'name' (12345) panicked at file:9:5:` + the message on the next line; the numeric
+    // thread id is noise for a learner.
+    static TID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let tid = TID.get_or_init(|| regex::Regex::new(r"\s\(\d+\)\s").unwrap());
+    let line = tid.replace(line, " ").to_string();
+    let msg = lines.get(i + 1).map(|m| m.trim()).filter(|m| !m.is_empty() && !m.starts_with("note:"));
+    Some(match msg {
+        Some(m) => format!("{line} {m}"),
+        None => line,
+    })
 }
 
 /// True when `cmd` invokes `<tool> test` as adjacent words (so "cargo test" ≠ "go test").
@@ -270,6 +292,14 @@ mod tests {
         assert!(ex.contains("queue_test.go:12"));
         assert!(!ex.contains("ok other"));
         assert_eq!(stderr_pointer(&ex).as_deref(), Some("queue_test.go:12: got 0, want 3"));
+    }
+
+    #[test]
+    fn rust_panic_pointer_keeps_the_message_and_drops_the_thread_id() {
+        let out = "running 1 test\ntest rejects_bad_keys ... FAILED\n\nthread 'rejects_bad_keys' (34452834) panicked at src/key.rs:9:5:\nnot yet implemented: is_valid_key\nnote: run with `RUST_BACKTRACE=1`\ntest result: FAILED. 0 passed; 1 failed";
+        let ex = failure_excerpt(out);
+        assert!(ex.contains("not yet implemented: is_valid_key"), "{ex}");
+        assert_eq!(stderr_pointer(&ex).as_deref(), Some("thread 'rejects_bad_keys' panicked at src/key.rs:9:5: not yet implemented: is_valid_key"));
     }
 
     #[test]

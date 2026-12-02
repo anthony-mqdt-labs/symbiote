@@ -256,9 +256,11 @@ pub fn run(root: PathBuf) -> io::Result<()> {
 
     let cfg = llm::config();
     log("info", "llm_config", cfg.describe());
-    let health = llm::health(&cfg);
     let mut d = Daemon::new(root, store, tx, cfg);
+    // Load the operator config first so boot health-checks the selected endpoint, not the legacy
+    // default (which used to log a misleading "nothing is listening" before switching).
     d.load_config(config::path());
+    let health = llm::health(&d.cfg);
     d.apply_health(health, "boot");
     d.boot();
     for msg in rx {
@@ -620,6 +622,7 @@ impl Daemon {
         let (clean, aid) = crate::aid_emit::extract(&text);
         match aid {
             Some(Ok(_)) if !may_pin => log("info", "aid_dropped", json!({"reason": "unsolicited reply"})),
+            Some(Ok(aid)) if crate::aid_emit::repeats_reply(&aid, &clean) => log("info", "aid_dropped", json!({"reason": "repeats the reply"})),
             Some(Ok(aid)) => {
                 if let Err(e) = self.push_aid(mark_assistant(aid)) {
                     log("info", "aid_dropped", json!({"reason": e}));
@@ -1468,7 +1471,7 @@ impl Daemon {
             log("info", "persona_auto_interviewer", json!({"slice_id": s.id, "probe_runs": self.st.slice_probe_runs}));
             self.ask(LlmKind::MockQuestion, "The learner just went red → green fluently. You are now the Hiring Interviewer. In ONE line, name the strongest thing in their diff; then ask exactly ONE realistic interview question about it (failure modes, invariants, or tradeoffs). End with: (optional — answer below, or keep going)".into());
         } else if self.tier1() {
-            self.ask(LlmKind::Review, "The probe just went red → green and static checks pass. Run the Two-Axis Review on the target files: (1) Spec — behavior and edge cases; (2) Standards & Depth — module depth, deletion test, invariants. Keep them separate.".into());
+            self.ask(LlmKind::Review, "The probe just went red → green and static checks pass. Run the Two-Axis Review on the target files: (1) Spec — behavior and edge cases; (2) Standards & Depth — module depth, deletion test, invariants. Keep them separate. Then end with at most ONE optional next step — the graded drill below is the learner's next action. Do not describe what you did or did not run.".into());
         }
     }
 
@@ -1639,7 +1642,7 @@ impl Daemon {
         json!({
             "persona": self.st.persona, "ring": self.st.ring, "track": self.st.track, "capstone": self.track.as_ref().map(|t| &t.def.capstone_goal),
             "baseline_zpd": self.st.baseline_zpd,
-            "slice": s.map(|s| json!({"id": s.id, "goal": s.goal, "hint": s.hint, "concepts": s.concepts, "trigger_words": s.trigger_words})),
+            "slice": s.map(|s| slice_context(s, self.hint_on)),
             "probe_cmd": self.st.probe_cmd, "probe_status": self.st.probe_status, "consecutive_same_err": self.st.consecutive_same_err, "churn_sec": self.st.churn_sec,
             "last_failure": self.excerpt, "static_checks": self.st.static_status, "target_files": files,
             "glossary_terms": self.store.load_glossary().into_iter().map(|g| g.term).collect::<Vec<_>>(),
@@ -1657,7 +1660,8 @@ impl Daemon {
         let cfg = self.cfg.clone();
         // The aid addendum exists only while the flag is on, so flags-off Tier 1 is unchanged.
         let addendum = if self.live.effective.flags.generative_aids && aid_eligible(&kind) { format!("\n\n{}", crate::aid_emit::AID_PROMPT_ADDENDUM) } else { String::new() };
-        let system = format!("{}{addendum}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());
+        let rule = if self.slice().is_some() && !self.st.slice_complete && !self.hint_on { format!("\n\n{NO_SOLUTION_RULE}") } else { String::new() };
+        let system = format!("{}{addendum}{rule}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());
         let request_id = format!("{}-{}", crate::util::session_id(), now_ms());
         let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. }) { llm::compile_budget_with(self.live.effective.llm.compile_timeout_s) } else { llm::CHAT };
         // Side requests (practice, map notes, diagrams) pin cards; they never own the Focus region,
@@ -1844,6 +1848,19 @@ pub fn write_jit_track(symbiote_dir: &Path, text: &str) -> Result<PathBuf, Strin
 /// still carries the same stable 8-hex identifier the schema uses for error stalls.
 /// Assistant cards only on replies the learner asked for (no pinning on kickoff, stall, review or
 /// interview turns), and never on strict-JSON requests, which the aid addendum would break.
+/// The slice as the model sees it. The authored hint is close to the solution, so it is included
+/// only once earned (`/hint` or a stall) — before that the model would just hand it over.
+fn slice_context(s: &Slice, hint_on: bool) -> Value {
+    let mut v = json!({"id": s.id, "goal": s.goal, "concepts": s.concepts, "trigger_words": s.trigger_words});
+    if hint_on {
+        v["hint"] = json!(s.hint);
+    }
+    v
+}
+
+/// Added to every request while the slice is open and no hint was earned (PROMPT.md: no handholding).
+const NO_SOLUTION_RULE: &str = "## Slice rule\nThe learner writes the fix. Until they use /hint or stall, never give the solution: no replacement code for the target files, no exact expression or condition that completes the slice. Name the next step and the concept; let the probe and the error teach.";
+
 fn aid_eligible(k: &LlmKind) -> bool {
     matches!(k, LlmKind::Answer | LlmKind::Hint | LlmKind::WaitWhat)
 }
@@ -1929,6 +1946,16 @@ pub fn send_once(root: &Path, msg: &ClientMsg) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hint_reaches_the_model_only_after_it_is_earned() {
+        // The slice hint is close to the solution: before /hint or a stall the model must not see it.
+        let t = crate::track::load(&crate::track::tracks_dir().join("go")).unwrap();
+        let s = &t.slices[0];
+        assert!(slice_context(s, false).get("hint").is_none(), "{}", slice_context(s, false));
+        assert_eq!(slice_context(s, true)["hint"], s.hint.as_str());
+        assert_eq!(slice_context(s, false)["goal"], s.goal.as_str());
+    }
+
     #[test]
     fn assistant_aids_only_on_learner_initiated_prose() {
         // B2/S1: strict-JSON requests never get the addendum; unsolicited replies never pin cards.
