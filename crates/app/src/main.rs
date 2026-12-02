@@ -98,10 +98,7 @@ fn main() {
 
     Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
-        // Dev/test only (docs/UX-EPIC-PREP.md T2 gallery): open without taking keyboard focus, so
-        // capture runs never steal the operator's typing.
-        let background = std::env::var_os("SYMBIOTE_NO_ACTIVATE").is_some();
-        let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }), focus: !background, ..Default::default() };
+        let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }), ..Default::default() };
         if let Err(e) = cx.open_window(opts, |window, cx| cx.new(|cx| Root::new(root.clone(), shell_dir.clone(), window, cx))) {
             log("critical", "window_open_failed", json!({"message": e.to_string()}));
             cx.quit();
@@ -111,9 +108,7 @@ fn main() {
             cx.quit();
         })
         .detach();
-        if !background {
-            cx.activate(true);
-        }
+        cx.activate(true);
     });
 }
 
