@@ -690,6 +690,60 @@ fn offline_mode_carries_the_health_reason() {
     assert!(daemon_logs(&root).contains(r#""detail":"io: "#), "technical reason logged");
 }
 
+/// Collect every `push_aid` with this id for `ms` milliseconds.
+fn aids_for(ui: &mut Ui, id: &str, ms: u64) -> Vec<Value> {
+    let t = Instant::now();
+    let mut out = Vec::new();
+    let mut line = String::new();
+    while t.elapsed() < Duration::from_millis(ms) {
+        line.clear();
+        if ui.r.read_line(&mut line).is_ok_and(|n| n > 0) {
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["type"] == "push_aid" && v["aid"]["id"] == id {
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn double_map_click_walks_once_and_an_empty_project_still_answers() {
+    let root = workspace("mapdouble");
+    std::fs::write(root.join("config.toml"), "flags = { architecture_map = true }\n").unwrap();
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "track picker", |v| v["type"] == "track_picker");
+    // One write, two requests: the second arrives while the first walk is in flight.
+    ui.send("{\"type\":\"show_map\"}\n{\"type\":\"show_map\"}");
+    let maps = aids_for(&mut ui, "map", 2000);
+    assert_eq!(maps.len(), 1, "exactly one map aid: {maps:?}");
+    assert_eq!(maps[0]["aid"]["kind"], "steps", "no source files: a plain message, not silence: {}", maps[0]);
+    assert!(maps[0].to_string().contains("No Go, Rust or TypeScript files found in this project."), "{}", maps[0]);
+    let logs = daemon_logs(&root);
+    assert_eq!(logs.matches(r#""event":"map_build_started""#).count(), 1, "one walk");
+    assert!(logs.contains(r#""reason":"in_flight""#), "second click logged as ignored");
+    // Cleared when the map arrived: a later click walks again.
+    ui.send(r#"{"type":"show_map"}"#);
+    assert_eq!(aids_for(&mut ui, "map", 1500).len(), 1);
+}
+
+#[test]
+fn over_long_file_names_are_dropped_not_the_whole_map() {
+    let root = workspace("maplong");
+    std::fs::write(root.join("config.toml"), "flags = { architecture_map = true }\n").unwrap();
+    std::fs::write(root.join("main.go"), "package main\n").unwrap();
+    std::fs::write(root.join(format!("{}.go", "a".repeat(125))), "package main\n").unwrap();
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    ui.until(5, "track picker", |v| v["type"] == "track_picker");
+    ui.send(r#"{"type":"show_map"}"#);
+    let map = ui.until(10, "map aid", |v| v["type"] == "push_aid" && v["aid"]["id"] == "map");
+    assert_eq!(map["aid"]["kind"], "diagram");
+    let ids: Vec<&str> = map["aid"]["payload"]["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec!["main.go"], "the over-long label is dropped, the rest stays");
+}
+
 fn daemon_logs(root: &Path) -> String {
     std::fs::read_dir(root.join("logs/symbiote-daemon")).unwrap().flatten().map(|f| std::fs::read_to_string(f.path()).unwrap_or_default()).collect()
 }

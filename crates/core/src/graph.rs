@@ -42,10 +42,55 @@ fn lang_of(name: &str) -> Option<Lang> {
     }
 }
 
+/// Every directory entry the walk reads counts, so huge trees with few sources stop early.
+const MAX_ENTRIES: usize = 20_000;
+const HOME_REASON: &str = "project folder is your home directory — open a project folder instead";
+
+/// How a build went: the graph type is a fixed contract, so truncation is reported beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildNote {
+    pub files_seen: usize,
+    pub truncated: bool,
+    pub reason: Option<&'static str>,
+}
+
 /// Build the file graph for the sources under `root`. Same files ⇒ same graph.
 pub fn build(root: &Path) -> Graph {
-    let mut paths = Vec::new();
-    walk(root, "", &mut paths);
+    build_report(root).0
+}
+
+/// `build`, plus whether the walk was refused or cut short.
+pub fn build_report(root: &Path) -> (Graph, BuildNote) {
+    let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| canon(Path::new(&h)));
+    if let Some(reason) = refuse_root(&canon(root), home.as_deref()) {
+        return (Graph::default(), BuildNote { files_seen: 0, truncated: false, reason: Some(reason) });
+    }
+    report(root, MAX_ENTRIES)
+}
+
+/// Roots never worth walking: `/`, the home folder, and its top-level macOS user folders
+/// (walking those is slow and, from the GUI, triggers privacy prompts). Pure: paths in, no IO.
+pub fn refuse_root(root: &Path, home: Option<&Path>) -> Option<&'static str> {
+    if root == Path::new("/") {
+        return Some(HOME_REASON);
+    }
+    let home = home?;
+    let user_dir = ["Documents", "Desktop", "Downloads", "Library"].iter().any(|d| root == home.join(d));
+    (root == home || user_dir).then_some(HOME_REASON)
+}
+
+struct Walk {
+    out: Vec<(String, Lang)>,
+    budget: usize,
+    truncated: Option<&'static str>,
+}
+
+fn report(root: &Path, budget: usize) -> (Graph, BuildNote) {
+    let mut w = Walk { out: Vec::new(), budget, truncated: None };
+    walk(root, "", &mut w);
+    let note = BuildNote { files_seen: w.out.len(), truncated: w.truncated.is_some(), reason: w.truncated };
+    let paths = w.out;
 
     let mut srcs: BTreeMap<Lang, Vec<(String, String)>> = BTreeMap::new();
     let mut nodes = Vec::new();
@@ -66,7 +111,7 @@ pub fn build(root: &Path) -> Graph {
     go_edges(root, srcs.get(&Lang::Go).unwrap_or(&none), &mut edges);
     rust_edges(root, srcs.get(&Lang::Rust).unwrap_or(&none), &mut edges);
     ts_edges(srcs.get(&Lang::Ts).unwrap_or(&none), &mut edges);
-    Graph { nodes, edges: edges.into_iter().collect() }
+    (Graph { nodes, edges: edges.into_iter().collect() }, note)
 }
 
 fn add(edges: &mut BTreeSet<GraphEdge>, from: &str, to: &str, kind: &str) {
@@ -75,25 +120,39 @@ fn add(edges: &mut BTreeSet<GraphEdge>, from: &str, to: &str, kind: &str) {
     }
 }
 
-/// Sorted, symlink-free walk collecting root-relative source paths (with `/`), capped.
-fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, Lang)>) {
+/// Sorted, symlink-free walk collecting root-relative source paths (with `/`), capped by
+/// source files and by entries visited. Stops at the same entry for the same tree.
+fn walk(dir: &Path, prefix: &str, w: &mut Walk) {
+    if w.truncated.is_some() {
+        return;
+    }
     let Ok(rd) = fs::read_dir(dir) else { return };
-    let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
+    // Never read more of one listing than the budget can pay for (a giant dir stays bounded).
+    let mut entries: Vec<_> = rd.take(w.budget.saturating_add(1)).filter_map(|e| e.ok()).collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
-        if out.len() >= MAX_FILES {
+        if w.truncated.is_some() {
             return;
         }
+        if w.budget == 0 {
+            w.truncated = Some("stopped after 20000 folder entries");
+            return;
+        }
+        w.budget -= 1;
         let Some(name) = e.file_name().to_str().map(str::to_string) else { continue };
         let Ok(ft) = e.file_type() else { continue }; // does not follow symlinks
         let rel = format!("{prefix}{name}");
         if ft.is_dir() {
             if !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str()) {
-                walk(&e.path(), &format!("{rel}/"), out);
+                walk(&e.path(), &format!("{rel}/"), w);
             }
         } else if ft.is_file() {
             if let Some(lang) = lang_of(&name) {
-                out.push((rel, lang));
+                if w.out.len() >= MAX_FILES {
+                    w.truncated = Some("stopped at the 500-file limit");
+                    return;
+                }
+                w.out.push((rel, lang));
             }
         }
     }
@@ -748,5 +807,26 @@ fn ts_edges(srcs: &[(String, String)], edges: &mut BTreeSet<GraphEdge>) {
                 add(edges, rel, &to, "calls");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entry_budget_stops_the_walk_deterministically() {
+        let root = std::env::temp_dir().join(format!("symbiote-graph-budget-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for i in 0..50 {
+            fs::create_dir_all(root.join(format!("d{i:02}"))).unwrap();
+        }
+        fs::write(root.join("z.go"), "package main\n").unwrap();
+        let (g, note) = report(&root, 10);
+        assert!(g.nodes.is_empty(), "z.go sorts after the budget runs out");
+        assert!(note.truncated && note.reason.is_some(), "{note:?}");
+        let (g, note) = report(&root, 1000);
+        assert_eq!((g.nodes.len(), note.truncated, note.reason), (1, false, None));
+        let _ = fs::remove_dir_all(&root);
     }
 }
