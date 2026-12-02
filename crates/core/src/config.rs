@@ -252,11 +252,13 @@ version = 1
 # debug | info | warn | error
 log_level = "debug"
 
-# Experimental features. All off by default. Only you, the operator, turn them
-# on, here, by editing this file: no app button, agent or socket client can.
+# Features. Only you, the operator, change these, here, by editing this file:
+# no app button, agent or socket client can.
+# The architecture map (Map button) is on by default. The other two are
+# experimental and off by default.
 [flags]
 generative_aids = false
-architecture_map = false
+architecture_map = true
 education = false
 
 # Terminal font (falls back to the built-in font if not installed).

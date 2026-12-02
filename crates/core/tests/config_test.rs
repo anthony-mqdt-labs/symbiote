@@ -33,10 +33,10 @@ fn rejects(toml: &str, needle: &str) {
 }
 
 #[test]
-fn missing_file_gives_defaults_with_flags_off() {
+fn missing_file_gives_defaults_map_on_others_off() {
     let c = config::load(&tmp_file(None)).unwrap();
     assert_eq!(c, Config::default());
-    assert!(!c.flags.generative_aids && !c.flags.architecture_map && !c.flags.education);
+    assert!(!c.flags.generative_aids && c.flags.architecture_map && !c.flags.education, "map on by default, others off");
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn template_with_ollama_uncommented_is_valid() {
     assert_eq!(c.llm.endpoints[0].url, "http://127.0.0.1:11434/v1");
     assert_eq!(c.llm.selected.as_deref(), Some("ollama"));
     assert_eq!(c.ui.font.as_deref(), Some("JetBrains Mono"));
-    assert!(!c.flags.generative_aids && !c.flags.architecture_map && !c.flags.education);
+    assert!(!c.flags.generative_aids && c.flags.architecture_map && !c.flags.education, "map on by default, others off");
 }
 
 #[test]
@@ -359,7 +359,7 @@ fn use_endpoint_missing_file_starts_from_template() {
     let c = config::load(&p).unwrap();
     assert_eq!(c.llm.selected.as_deref(), Some("ollama"));
     assert_eq!(c.llm.endpoints, vec![ep("ollama", "http://127.0.0.1:11434/v1")]);
-    assert!(!c.flags.generative_aids && !c.flags.architecture_map && !c.flags.education);
+    assert!(!c.flags.generative_aids && c.flags.architecture_map && !c.flags.education, "map on by default, others off");
     assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
     assert_eq!(std::fs::read_dir(p.parent().unwrap()).unwrap().count(), 1, "no temp file left");
     let _ = std::fs::remove_dir_all(dir);

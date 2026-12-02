@@ -22,7 +22,8 @@ built-in defaults  →  config file  →  env override (legacy, migration only) 
 - A versioned schema; validation before apply.
 - Bad config is rejected and the previous good config keeps running — no crash.
 - A watcher reloads the config file; the daemon broadcasts a typed change to the app.
-- Feature flags live here (`generative_aids`, `architecture_map`, `education`, default off).
+- Feature flags live here (`generative_aids`, `architecture_map`, `education`). New features start
+  off; the operator surfaced `architecture_map` on 2026-12-01, so it now defaults on.
   They are app configuration, not learner data.
 - Operator-owned allowlist of LLM endpoints and models. The AI may choose from the list; it may
   not add a destination. Key **values** are never logged anywhere; logs record presence only
@@ -142,8 +143,8 @@ drills, `generative_aids` for assistant-emitted ones.
   `ClientMsg::ShowMap` (added by the orchestrator as a serial contract change). It must not depend
   on the input bar, which is disabled in Tier 0 — the map must work without AI.
 - The daemon runs `graph::build(root)` off the actor thread and pushes a `Diagram` aid with id
-  `map`, gated on `architecture_map` (not `generative_aids`). The current slice's `target_files`
-  are listed first so the focused file anchors the view.
+  `map`, gated on `architecture_map` (not `generative_aids`). The map's title names the current
+  slice's `target_files` (nodes stay sorted by path, which keeps the layout deterministic).
 - Tier 1 annotation (later task): a ≤6-line seams/contracts note for the target files, attached as
   a separate `Steps` aid. The diagram stays deterministic; the note is commentary, never a verdict.
 

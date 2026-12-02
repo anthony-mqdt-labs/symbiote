@@ -159,7 +159,7 @@ fn copy_button(id: impl Into<gpui::ElementId>, text: String, cx: &mut Context<Wo
     button(id, "Copy", ACCENT).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))))
 }
 
-/// Task-card trigger buttons, one per flag that is on. All off → none (UI identical to flags-off).
+/// Task-card trigger buttons, one per flag that is on (Map is on by default; all off → none).
 /// Practice needs an active slice: with no track there is nothing to practice.
 pub fn task_buttons(flags: &Flags, has_slice: bool) -> Vec<(&'static str, ClientMsg)> {
     let mut v = vec![];
@@ -372,7 +372,7 @@ impl WorkspaceView {
         for (label, value) in crate::settings::summary(&self.config) {
             c = c.child(row(div().text_color(rgb(DIM)).child(label), value));
         }
-        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Generative aids, Architecture map and Education are experimental. They are read-only here: edit the file to change them; saves apply within a few seconds."));
+        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Generative aids and Education are experimental. Features are read-only here: edit the file to change them; saves apply within a few seconds."));
         let action = if exists {
             button("config-open", "Open config file", ACCENT).on_click(cx.listener(|_, _, _, _| crate::settings::open_in_editor(&symbiote_core::config::path())))
         } else {
@@ -827,14 +827,16 @@ mod tests {
 
     #[test]
     fn task_buttons_follow_flags() {
-        assert!(task_buttons(&Flags::default(), true).is_empty());
-        let only_aids = Flags { generative_aids: true, ..Default::default() };
+        let none = Flags { generative_aids: false, architecture_map: false, education: false };
+        assert!(task_buttons(&none, true).is_empty());
+        assert_eq!(task_buttons(&Flags::default(), true).len(), 1, "default: Show map only");
+        let only_aids = Flags { generative_aids: true, ..none.clone() };
         assert!(task_buttons(&only_aids, true).is_empty());
-        let map = Flags { architecture_map: true, ..Default::default() };
+        let map = Flags { architecture_map: true, ..none.clone() };
         assert_eq!(task_buttons(&map, true), vec![("Show map", ClientMsg::ShowMap)]);
-        let edu = Flags { education: true, ..Default::default() };
+        let edu = Flags { education: true, ..none.clone() };
         assert_eq!(task_buttons(&edu, true), vec![("Practice", ClientMsg::Practice { topic: None })]);
-        let both = Flags { architecture_map: true, education: true, ..Default::default() };
+        let both = Flags { architecture_map: true, education: true, ..none.clone() };
         assert_eq!(task_buttons(&both, true), vec![("Show map", ClientMsg::ShowMap), ("Practice", ClientMsg::Practice { topic: None })]);
         // No active slice: nothing to practice.
         assert_eq!(task_buttons(&both, false), vec![("Show map", ClientMsg::ShowMap)]);

@@ -17,7 +17,7 @@ before changing it.
 
 Hard invariants:
 - A "turn" is each merged task. After every merge the build compiles, launches and is usable.
-  Save `cargo build --workspace` output and a launch smoke with flags off as evidence. Features
+  Save `cargo build --workspace` output and a launch smoke with default flags as evidence. Features
   may be hidden behind config flags (default off), but never leave the app broken.
 - Red/green: each behavioral task (code that changes runtime behavior) starts with a failing test.
   Capture the RED output with its test name, implement, then capture GREEN. Non-behavioral tasks
@@ -42,7 +42,7 @@ Workflow:
 2. Send each agent the TASK-AGENT.md prompt with its files, test file and red/green requirement.
 3. Agents return: diff, red output, green output, build status, and anything unclear.
 4. Merge serially. After each merge run `cargo test --workspace` and `cargo build --workspace`,
-   plus a launch smoke with flags off. Save all outputs in the chunk report. If anything fails,
+   plus a launch smoke with default flags. Save all outputs in the chunk report. If anything fails,
    stop and fix.
 5. A chunk boundary is: all chunk tasks merged and exit criteria verified. Then run
    `symbiote verify-track all --git`, then the AUDIT.md prompt with the chunk report.

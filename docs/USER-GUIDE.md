@@ -99,18 +99,24 @@ endpoints = [
 Never put keys in the file or in the URL — URLs with `?query` are rejected. Saves are picked up
 within ~5 seconds; a bad edit is rejected and the previous config stays live.
 
-## Experimental features
+## Architecture map and experimental features
 
-In the same file, these flags are all **off by default** and experimental:
+**Show map** (on the Task card) draws how your project's Go, Rust or TypeScript files depend on each
+other — it is built locally from your files and works offline. It is on by default. It never maps
+your home folder or `/`, and never looks inside Documents, Desktop, Downloads or Library; open a
+project folder instead. With an assistant connected (Tier 1), Show map also asks for a short note on
+the seams between files — that request sends file paths and the usual learner context (see Privacy).
+
+The other two features are experimental and **off by default**:
 
 ```toml
 [flags]
-generative_aids = false
-architecture_map = false
-education = false
+generative_aids = false   # the assistant may pin step/drill/diagram cards
+architecture_map = true   # Show map (on by default; set false to hide it)
+education = false         # Practice button, /drill and /diagram
 ```
 
-Turn one on by editing this file; only the operator should do so.
+Change them by editing this file; only the operator should do so.
 
 ## Commands in the Focus input
 
@@ -136,4 +142,8 @@ Nothing inside `.symbiote/` needs editing by hand.
 
 ## Privacy
 
-Everything runs locally. Learner context is sent only to the endpoint you configure.
+Everything runs locally. Learner context is sent only to the endpoint you configure. In Tier 1
+that context is part of every assistant request: the current slice, the contents of its target
+files, the latest failure output, and your glossary terms — including the map-notes request that
+**Show map** makes (which also sends the map's file paths). The map itself is built locally and
+never sends file contents.

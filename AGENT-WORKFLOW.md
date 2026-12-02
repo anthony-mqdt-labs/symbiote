@@ -9,7 +9,7 @@ a promise that features exist yet. Roadmap: [ROADMAP.md](ROADMAP.md). Proposal:
 
 - **Working build every turn.** "Turn" means each merged task. Hide unfinished work behind a config
   flag. The app must compile, launch and be usable after every merge. Save `cargo build --workspace`
-  output and a launch smoke with flags off as evidence.
+  output and a launch smoke with default flags as evidence.
 - **Red then green.** For behavioral tasks (code that changes runtime behavior): write a failing
   test, run it and save the red output with its test name. Implement. Run it again and save green.
   Non-behavioral tasks (docs, CI YAML, pure wiring) record `N/A + reason`, reviewed at the chunk
@@ -44,7 +44,7 @@ messages once the contract has landed.
    `cargo test --workspace` result, `cargo build --workspace` output, launch-smoke output, and
    anything unclear.
 4. Orchestrator merges serially. After each merge: `cargo test --workspace`, `cargo build
-   --workspace`, and a launch smoke with flags off. On failure, stop.
+   --workspace`, and a launch smoke with default flags. On failure, stop.
 5. At the chunk boundary: `symbiote verify-track all --git`, then one audit using
    `docs/agents/AUDIT.md` with the chunk report.
 6. Report chunk outcome to the operator: what landed, evidence, what was deferred, decisions needed.

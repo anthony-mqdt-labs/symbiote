@@ -267,13 +267,20 @@ impl Default for Config {
     }
 }
 
-/// Default off. Only the operator flips these (ROADMAP principle 11).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+/// Only the operator flips these (ROADMAP principle 11). `architecture_map` was surfaced by the
+/// operator on 2026-12-01 after its review and defaults on; the other two stay experimental (off).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Flags {
     pub generative_aids: bool,
     pub architecture_map: bool,
     pub education: bool,
+}
+
+impl Default for Flags {
+    fn default() -> Self {
+        Self { generative_aids: false, architecture_map: true, education: false }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

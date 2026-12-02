@@ -17,14 +17,14 @@ Do not touch any other file. If you need to, stop and ask the orchestrator.
 1. Write a failing test for the behavior in your test file. Run it and paste the RED output with
    the test name. If the task is non-behavioral (docs, CI YAML, pure wiring), write `N/A + reason`
    instead and say why.
-2. Implement only within your owned files. Keep the app compiling with feature flags off.
+2. Implement only within your owned files. Keep the app compiling with new feature flags off.
 3. Run the test to GREEN and paste the output. Run `cargo test --workspace`.
 4. Run `cargo build --workspace` and a launch smoke with the new feature hidden. Save both outputs.
 5. Return: diff summary, RED output (or N/A), GREEN output (or N/A), full test result, build output,
    launch smoke output, and anything unclear or outside your ownership.
 
 Remember:
-- A turn is each merge. The build must compile, launch and stay usable with flags off.
+- A turn is each merge. The build must compile, launch and stay usable with default flags.
 - No persisted aids, overlays or graphs; no .symbiote/ writes for them. Simulated telemetry and
   injected payloads stay in memory and never write events.jsonl.
 - Practice is not proof; no slice completion from drills or aids. A `topic` answer bypasses the

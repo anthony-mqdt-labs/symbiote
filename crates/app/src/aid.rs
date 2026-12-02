@@ -128,6 +128,13 @@ mod tests {
         Aid { id: id.into(), title: "Drill".into(), body: AidBody::Drill(quiz) }
     }
 
+    /// Every flag off (the default now has the map on).
+    fn all_off() -> Config {
+        let mut c = Config::default();
+        c.flags = symbiote_core::model::Flags { generative_aids: false, architecture_map: false, education: false };
+        c
+    }
+
     fn ids(a: &Aids) -> Vec<&str> {
         a.pinned().iter().map(|p| p.aid.id.as_str()).collect()
     }
@@ -135,7 +142,7 @@ mod tests {
     #[test]
     fn all_flags_off_ignores_push() {
         let mut a = Aids::default();
-        a.apply_config(&Config::default());
+        a.apply_config(&all_off());
         a.push(steps("x", "X"));
         assert!(a.pinned().is_empty());
     }
@@ -208,7 +215,7 @@ mod tests {
         c.flags.generative_aids = false;
         a.apply_config(&c);
         assert_eq!(ids(&a), ["x"]);
-        a.apply_config(&Config::default());
+        a.apply_config(&all_off());
         assert!(a.pinned().is_empty());
         a.push(steps("y", "Y"));
         assert!(a.pinned().is_empty());

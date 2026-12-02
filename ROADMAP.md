@@ -13,7 +13,7 @@ built in the chunks below, and may be dropped if a chunk audit or real use shows
 
 1. **Working build every turn.** "Turn" means each merged task. A feature may be hidden behind a
    config flag, but the app must still compile, launch and be usable after every merge. Each agent
-   must save `cargo build --workspace` output and a launch smoke with flags off as evidence.
+   must save `cargo build --workspace` output and a launch smoke with default flags as evidence.
 2. **Red/green verification.** For every behavioral change (code that changes runtime behavior):
    write the test first, run it to prove it is **red**, implement, run it to prove it is **green**,
    and keep both outputs with the test name. Non-behavioral tasks (docs, CI YAML, pure wiring) get
@@ -49,6 +49,7 @@ built in the chunks below, and may be dropped if a chunk audit or real use shows
 - Typed control channel over `symbiote.sock`: validate, apply overlay, broadcast to the UI. A thin
   CLI (`symbiote control …`) gives external agents the same validated path.
 - Feature flags in config, default off: `generative_aids`, `architecture_map`, `education`.
+  (2026-12-01: the operator surfaced `architecture_map` after its review; it now defaults on.)
 - CI/CD pipeline that builds an installable app on demand / on release, not per commit.
 - Red/green harness and evidence log set up for all later chunks.
 
@@ -117,7 +118,7 @@ data structure; tests prove the red and green states.
 ```bash
 cargo test --workspace                 # after every merge
 cargo build --workspace                # after every merge; save output
-# launch smoke with flags off; save output
+# launch smoke with default flags; save output
 ./target/debug/symbiote verify-track all --git   # after every chunk
 git diff --check
 ```

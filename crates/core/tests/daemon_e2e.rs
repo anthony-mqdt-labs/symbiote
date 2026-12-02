@@ -559,6 +559,8 @@ fn map_and_practice_are_flag_gated_ephemeral_aids() {
 #[test]
 fn map_is_ignored_with_flag_off() {
     let root = workspace("mapoff");
+    // The map defaults on now: the operator turns it off explicitly.
+    std::fs::write(root.join("config.toml"), "[flags]\narchitecture_map = false\n").unwrap();
     let _d = spawn(&root, "http://127.0.0.1:9/v1");
     let mut ui = Ui::connect(&root);
     ui.until(5, "track picker", |v| v["type"] == "track_picker");

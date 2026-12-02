@@ -100,7 +100,8 @@ premature data structures, is recorded in [BRAINSTORM-2026-11-29.md](BRAINSTORM-
 
 ## Next-phase progress (2026-11-30)
 
-Everything below is merged on local `main` and **hidden behind default-off flags** — nothing is
+Everything below is merged on `main`. The architecture map is **on by default** (surfaced by the
+operator 2026-12-01); generative aids and education stay **behind default-off flags** — nothing else is
 surfaced until the operator flips a flag in the config file. Evidence (RED/GREEN per task, merge
 gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs/evidence/chunk-0.md).
 
@@ -113,7 +114,7 @@ gates, track verification, chunk audit + fixes): [docs/evidence/chunk-0.md](docs
 | 4 Productize | exit criteria met | settings card (live config, create template, open file, **guided Tier 1 setup**: detect Ollama/LM Studio/spark, one-click comment-preserving select, status with reason), node-link diagram view, Finder launch → `~/Symbiote`, user guide, bundle script + local release recipe | notarization (deferred by operator: local ad-hoc for now); release workflow green (run 46712875412; zip downloaded and run end-to-end) |
 
 Verification at fc7c36f: `cargo test --workspace` 111 passed / 0 failed; `verify-track all --git`
-18/18; clippy clean; launch smoke OK with flags off.
+18/18; clippy clean; launch smoke OK with default flags.
 
 ## Next-phase planning documents
 

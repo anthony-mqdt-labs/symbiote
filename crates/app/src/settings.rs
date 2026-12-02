@@ -198,7 +198,9 @@ mod tests {
         let rows = summary(&Config::default());
         assert_eq!(get(&rows, "terminal font"), "default");
         assert_eq!(get(&rows, "log level"), "debug");
-        for f in ["Generative aids", "Architecture map", "Education"] {
+        // Map surfaced by the operator (2026-12-01); the other two stay off.
+        assert_eq!(get(&rows, "Architecture map"), "on");
+        for f in ["Generative aids", "Education"] {
             assert_eq!(get(&rows, f), "off");
         }
     }

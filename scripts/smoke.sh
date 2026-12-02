@@ -1,5 +1,5 @@
 #!/bin/sh
-# Launch smoke (AGENT-WORKFLOW.md): the built app starts with all feature flags off, its daemon
+# Launch smoke (AGENT-WORKFLOW.md): the built app starts with the default flags (map on, the rest off), its daemon
 # comes up on the socket, and the app is still alive after a few seconds. Opens a window briefly.
 # Uses a throwaway project dir and config path, so a running Symbiote session is never touched.
 set -eu
@@ -20,4 +20,4 @@ until [ -S "$tmp/.symbiote/symbiote.sock" ]; do
 done
 sleep 4
 kill -0 "$pid" 2>/dev/null || { echo "SMOKE FAIL: app exited"; cat "$tmp/app.out"; exit 1; }
-echo "SMOKE OK: app pid $pid alive 4s after daemon socket came up (flags off)"
+echo "SMOKE OK: app pid $pid alive 4s after daemon socket came up (default flags)"

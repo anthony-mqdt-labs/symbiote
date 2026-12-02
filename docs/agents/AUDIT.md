@@ -19,7 +19,7 @@ the chunk report. If evidence is missing, report that as a finding.
 Look for weak spots and unclear boundaries:
 - Does every behavioral task have RED and GREEN evidence with test names? Are non-behavioral
   tasks marked N/A with a reviewed reason?
-- After every merged task, do `cargo build --workspace` and a launch smoke with flags off exist?
+- After every merged task, do `cargo build --workspace` and a launch smoke with default flags exist?
 - Are unfinished features still hidden behind default-off flags? Did anyone other than the
   operator surface a feature?
 - Did any aid, overlay, graph or simulated event get persisted to .symbiote/ or acquire a new
