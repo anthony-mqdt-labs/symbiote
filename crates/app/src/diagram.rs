@@ -23,6 +23,8 @@ pub struct NodeBox {
 pub struct EdgeSeg {
     pub from: (f32, f32),
     pub to: (f32, f32),
+    /// Bend points between `from` and `to`; empty for a straight edge.
+    pub waypoints: Vec<(f32, f32)>,
     pub kind: String,
 }
 
@@ -169,7 +171,7 @@ pub fn layout(g: &Graph, max_w: f32) -> Layout {
             } else {
                 ((a.x, a.y + a.h / 2.0), (b.x + b.w, b.y + b.h / 2.0))
             };
-            EdgeSeg { from, to, kind: kind.to_string() }
+            EdgeSeg { from, to, waypoints: vec![], kind: kind.to_string() }
         })
         .collect();
     // Edges arriving on the same side (top/bottom) of one box would share one arrowhead point;
@@ -191,7 +193,39 @@ pub fn layout(g: &Graph, max_w: f32) -> Layout {
             segs[i].to.0 = b.x + b.w * (j as f32 + 1.0) / (k + 1.0);
         }
     }
-    let width = boxes.iter().map(|b| b.x + b.w).fold(0.0, f32::max);
+    // Edges that skip rows would run straight through boxes in the rows between (and read as a
+    // duplicate arrow). Bend those down a clear vertical lane beside the boxes they'd cross, on
+    // the side nearer the straight line (right if left would leave the card).
+    // ponytail: the first/last leg can still clip a taller neighbor in the source row's corner.
+    for e in segs.iter_mut() {
+        let (lo, hi) = (e.from.1.min(e.to.1), e.from.1.max(e.to.1));
+        let mid: Vec<&NodeBox> = boxes.iter().filter(|b| b.y >= lo && b.y + b.h <= hi).collect();
+        let x_at = |y: f32| e.from.0 + (e.to.0 - e.from.0) * (y - e.from.1) / (e.to.1 - e.from.1);
+        let hit: Vec<&&NodeBox> = mid
+            .iter()
+            .filter(|b| {
+                let (p, q) = (x_at(b.y), x_at(b.y + b.h));
+                p.max(q) > b.x && p.min(q) < b.x + b.w
+            })
+            .collect();
+        if hit.is_empty() {
+            continue;
+        }
+        let lane = |mut x: f32, left: bool| {
+            while let Some(b) = mid.iter().find(|b| x > b.x - 1.0 && x < b.x + b.w + 1.0) {
+                x = if left { b.x - GAP_X / 2.0 } else { b.x + b.w + GAP_X / 2.0 };
+            }
+            x
+        };
+        let left = lane(hit.iter().map(|b| b.x).fold(f32::MAX, f32::min) - GAP_X / 2.0, true);
+        let right = lane(hit.iter().map(|b| b.x + b.w).fold(0.0, f32::max) + GAP_X / 2.0, false);
+        let m = x_at((lo + hi) / 2.0);
+        let wx = if left < 0.0 || right - m < m - left { right } else { left };
+        let top = mid.iter().map(|b| b.y).fold(f32::MAX, f32::min) - GAP_Y / 2.0;
+        let bot = mid.iter().map(|b| b.y + b.h).fold(0.0, f32::max) + GAP_Y / 2.0;
+        e.waypoints = if e.from.1 < e.to.1 { vec![(wx, top), (wx, bot)] } else { vec![(wx, bot), (wx, top)] };
+    }
+    let width = boxes.iter().map(|b| b.x + b.w).chain(segs.iter().flat_map(|e| e.waypoints.iter().map(|p| p.0))).fold(0.0, f32::max);
     Layout { nodes: boxes, edges: segs, width, height: (y - GAP_Y).max(0.0), too_big: false, layers: layer }
 }
 
@@ -261,6 +295,52 @@ mod tests {
 
     fn node<'a>(l: &'a Layout, id: &str) -> &'a NodeBox {
         l.nodes.iter().find(|n| n.id == id).unwrap()
+    }
+
+    /// Does segment p→q pass through the interior of `b` (touching its border doesn't count)?
+    /// Liang–Barsky clip against the box shrunk by half a pixel.
+    fn seg_hits_box(p: (f32, f32), q: (f32, f32), b: &NodeBox) -> bool {
+        let (x0, y0, x1, y1) = (b.x + 0.5, b.y + 0.5, b.x + b.w - 0.5, b.y + b.h - 0.5);
+        let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+        let (mut t0, mut t1) = (0.0f32, 1.0f32);
+        for (pk, qk) in [(-dx, p.0 - x0), (dx, x1 - p.0), (-dy, p.1 - y0), (dy, y1 - p.1)] {
+            if pk == 0.0 {
+                if qk < 0.0 {
+                    return false;
+                }
+            } else if pk < 0.0 {
+                t0 = t0.max(qk / pk);
+            } else {
+                t1 = t1.min(qk / pk);
+            }
+        }
+        t0 < t1
+    }
+
+    /// The box whose border holds point `p` (an edge's own endpoint box).
+    fn owns(b: &NodeBox, p: (f32, f32)) -> bool {
+        p.0 >= b.x - 0.01 && p.0 <= b.x + b.w + 0.01 && p.1 >= b.y - 0.01 && p.1 <= b.y + b.h + 0.01
+    }
+
+    #[test]
+    fn skip_layer_edges_route_around_boxes() {
+        // The go track's slice 00 map: validate_test.go → job.go skips a row past validate.go.
+        let g = graph(&["validate_test.go", "validate.go", "job.go"], &[("validate_test.go", "validate.go"), ("validate.go", "job.go"), ("validate_test.go", "job.go")]);
+        for w in [180.0, 300.0, 400.0, 600.0] {
+            let l = layout(&g, w);
+            assert_eq!(l, layout(&g, w));
+            assert_eq!([layer_of(&l, "validate_test.go"), layer_of(&l, "validate.go"), layer_of(&l, "job.go")], [0, 1, 2]);
+            for e in &l.edges {
+                let pts: Vec<(f32, f32)> = std::iter::once(e.from).chain(e.waypoints.iter().copied()).chain(std::iter::once(e.to)).collect();
+                for s in pts.windows(2) {
+                    for b in l.nodes.iter().filter(|b| !owns(b, e.from) && !owns(b, e.to)) {
+                        assert!(!seg_hits_box(s[0], s[1], b), "w={w}: segment {s:?} of {e:?} crosses {}", b.id);
+                    }
+                }
+            }
+            assert_eq!(l.edges.iter().filter(|e| !e.waypoints.is_empty()).count(), 1, "only the skip edge bends: {:?}", l.edges);
+            assert!(l.edges.iter().flat_map(|e| &e.waypoints).all(|p| p.0 >= 0.0 && p.0 <= l.width), "bends stay inside the card");
+        }
     }
 
     #[test]
