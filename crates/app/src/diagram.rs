@@ -11,7 +11,8 @@ pub const MAX_BOX_W: f32 = 180.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeBox {
     pub id: String,
-    pub label: String,
+    /// One or two display lines.
+    pub lines: Vec<String>,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -41,6 +42,8 @@ pub const CHAR_W: f32 = 7.2;
 const PAD_X: f32 = 16.0;
 const MIN_BOX_W: f32 = 48.0;
 pub const BOX_H: f32 = 26.0;
+/// Extra height per wrapped label line (boxes set this line height).
+pub const LINE_H: f32 = 15.0;
 const GAP_X: f32 = 12.0;
 /// Vertical gap between rows; room for the edge lines.
 const GAP_Y: f32 = 30.0;
@@ -107,10 +110,11 @@ pub fn layout(g: &Graph, max_w: f32) -> Layout {
         .iter()
         .zip(shown)
         .map(|(nd, full)| {
-            let count = full.chars().count();
-            let label = if count > max_chars { full.chars().take(max_chars - 1).chain(['…']).collect() } else { full };
-            let w = (label.chars().count() as f32 * CHAR_W + PAD_X).clamp(MIN_BOX_W, box_max);
-            NodeBox { id: nd.id.clone(), label, x: 0.0, y: 0.0, w, h: BOX_H }
+            let lines = wrap_label(&full, max_chars);
+            let widest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            let w = (widest as f32 * CHAR_W + PAD_X).clamp(MIN_BOX_W, box_max);
+            let h = BOX_H + LINE_H * (lines.len() - 1) as f32;
+            NodeBox { id: nd.id.clone(), lines, x: 0.0, y: 0.0, w, h }
         })
         .collect();
 
@@ -127,13 +131,14 @@ pub fn layout(g: &Graph, max_w: f32) -> Layout {
                 return;
             }
             let row_w = row.iter().map(|&v| boxes[v].w).sum::<f32>() + GAP_X * (row.len() - 1) as f32;
+            let row_h = row.iter().map(|&v| boxes[v].h).fold(BOX_H, f32::max);
             let mut x = ((max_w - row_w) / 2.0).max(0.0);
             for &v in row.iter() {
                 boxes[v].x = x;
                 boxes[v].y = *y;
                 x += boxes[v].w + GAP_X;
             }
-            *y += BOX_H + GAP_Y;
+            *y += row_h + GAP_Y;
             row.clear();
         };
         let mut row_w = 0.0;
@@ -188,6 +193,20 @@ pub fn layout(g: &Graph, max_w: f32) -> Layout {
     }
     let width = boxes.iter().map(|b| b.x + b.w).fold(0.0, f32::max);
     Layout { nodes: boxes, edges: segs, width, height: (y - GAP_Y).max(0.0), too_big: false, layers: layer }
+}
+
+/// At most two lines of at most `max` chars. Breaks after the last `/`, space, `.`, `(`, `,`, `_`
+/// or `-` that fits (if past the first third), else mid-word; an overflowing second line ends in `…`.
+fn wrap_label(s: &str, max: usize) -> Vec<String> {
+    let c: Vec<char> = s.chars().collect();
+    if c.len() <= max {
+        return vec![s.to_string()];
+    }
+    let cut = (1..=max).rev().find(|&i| i > max / 3 && matches!(c[i - 1], '/' | ' ' | '.' | '(' | ',' | '_' | '-')).unwrap_or(max);
+    let first: String = c[..cut].iter().collect::<String>().trim_end().to_string();
+    let rest: Vec<char> = c[cut..].iter().copied().skip_while(|ch| *ch == ' ').collect();
+    let second: String = if rest.len() > max { rest[..max - 1].iter().chain(['…'].iter()).collect() } else { rest.iter().collect() };
+    vec![first, second]
 }
 
 /// Labels to show per node, parallel to `nodes`. Unique labels stay as-is; a label shared with a
@@ -374,9 +393,9 @@ mod tests {
         let g = Graph { nodes: vec![gn("tests/key.rs"), gn("src/key.rs"), gn("src/main.rs")], edges: vec![] };
         let l = layout(&g, 400.0);
         assert_eq!(l, layout(&g, 400.0));
-        assert_eq!(node(&l, "src/key.rs").label, "src/key.rs");
-        assert_eq!(node(&l, "tests/key.rs").label, "tests/key.rs");
-        assert_eq!(node(&l, "src/main.rs").label, "main.rs");
+        assert_eq!(node(&l, "src/key.rs").lines, ["src/key.rs"]);
+        assert_eq!(node(&l, "tests/key.rs").lines, ["tests/key.rs"]);
+        assert_eq!(node(&l, "src/main.rs").lines, ["main.rs"]);
     }
 
     #[test]
@@ -385,10 +404,40 @@ mod tests {
     }
 
     #[test]
-    fn long_labels_are_clamped_and_truncated() {
+    fn long_labels_wrap_to_two_lines_then_truncate() {
+        // max_w 180 → 22 chars per line: wraps at the space, nothing lost.
+        let g = Graph { nodes: vec![GraphNode { id: "a".into(), label: "errors.Is(wrapped, ErrNotFound)".into() }], edges: vec![] };
+        let n = &layout(&g, 180.0).nodes[0];
+        assert_eq!(n.lines, ["errors.Is(wrapped,", "ErrNotFound)"]);
+        assert_eq!(n.h, BOX_H + LINE_H);
+        // Short labels stay one line at the one-line height.
+        let n = &layout(&graph(&["main.rs"], &[]), 400.0).nodes[0];
+        assert_eq!((n.lines.clone(), n.h), (vec!["main.rs".to_string()], BOX_H));
+        // Past two lines: second line ends in an ellipsis, width still clamped.
         let g = Graph { nodes: vec![GraphNode { id: "a".into(), label: "x".repeat(200) }], edges: vec![] };
         let n = &layout(&g, 400.0).nodes[0];
         assert!(n.w <= MAX_BOX_W);
-        assert!(n.label.ends_with('…'));
+        assert_eq!(n.lines.len(), 2);
+        assert!(n.lines[1].ends_with('…'));
+        assert!(n.lines.iter().all(|l| l.chars().count() as f32 * CHAR_W + 16.0 <= n.w + 0.01));
+    }
+
+    #[test]
+    fn two_line_boxes_never_overlap() {
+        let ids: Vec<String> = (0..10).map(|i| if i % 2 == 0 { format!("pkg/handlers/very_long_name_{i}.go") } else { format!("m{i}") }).collect();
+        let r: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let edges = [(r[0], r[1]), (r[0], r[2]), (r[1], r[3]), (r[2], r[4]), (r[4], r[5]), (r[5], r[6]), (r[6], r[7]), (r[7], r[8]), (r[8], r[9])];
+        let g = Graph { nodes: r.iter().map(|n| GraphNode { id: n.to_string(), label: n.to_string() }).collect(), edges: edges.iter().map(|(f, t)| GraphEdge { from: f.to_string(), to: t.to_string(), kind: "calls".into() }).collect() };
+        let l = layout(&g, 300.0);
+        assert_eq!(l, layout(&g, 300.0));
+        assert!(l.nodes.iter().any(|n| n.lines.len() == 2));
+        for (i, a) in l.nodes.iter().enumerate() {
+            assert!(a.x >= 0.0 && a.x + a.w <= 300.0 + 0.01, "{} outside width", a.id);
+            for b in &l.nodes[i + 1..] {
+                let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+                assert!(apart, "{} overlaps {}", a.id, b.id);
+            }
+        }
+        assert!(l.height >= l.nodes.iter().map(|n| n.y + n.h).fold(0.0, f32::max));
     }
 }

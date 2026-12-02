@@ -27,6 +27,8 @@ pub struct Practice {
 pub struct Aids {
     enabled: bool,
     pinned: Vec<PinnedAid>,
+    /// Slice id from the last `SetTasks`; `None` before the first.
+    slice: Option<String>,
 }
 
 impl Aids {
@@ -40,11 +42,19 @@ impl Aids {
         }
     }
 
+    /// Cards belong to the slice they were asked on: a different slice id drops them all.
+    pub fn on_slice(&mut self, slice_id: &str) {
+        if self.slice.as_deref().is_some_and(|s| s != slice_id) {
+            self.pinned.clear();
+        }
+        self.slice = Some(slice_id.to_string());
+    }
+
     /// Ignored while the flag is off. Same id replaces in place (fresh practice state);
-    /// otherwise appended, dropping the oldest beyond `MAX_PINNED`.
-    pub fn push(&mut self, aid: Aid) {
+    /// otherwise appended, dropping the oldest beyond `MAX_PINNED`. `true` if pinned.
+    pub fn push(&mut self, aid: Aid) -> bool {
         if !self.enabled {
-            return;
+            return false;
         }
         let order = match &aid.body {
             AidBody::Drill(q) => crate::workspace::shuffled(q.options.len(), crate::workspace::seed()),
@@ -53,7 +63,7 @@ impl Aids {
         let new = PinnedAid { aid, order, practice: None };
         if let Some(slot) = self.pinned.iter_mut().find(|p| p.aid.id == new.aid.id) {
             *slot = new;
-            return;
+            return true;
         }
         self.pinned.push(new);
         if self.pinned.len() > MAX_PINNED {
@@ -62,6 +72,7 @@ impl Aids {
             let victim = self.pinned.iter().position(|p| assistant_written(&p.aid)).unwrap_or(0);
             self.pinned.remove(victim);
         }
+        true
     }
 
     pub fn dismiss(&mut self, id: &str) {
@@ -158,6 +169,31 @@ impl PracticeButton {
         if aid.id.starts_with("practice") && matches!(aid.body, AidBody::Drill(_) | AidBody::Steps(_)) {
             self.since = None;
         }
+    }
+}
+
+/// How long "Pinned: <title> ↓" stays on the Task card without a user action.
+pub const PIN_NOTICE_TTL: Duration = Duration::from_secs(10);
+
+/// One-line Task-card notice that a card was just pinned (it may land below the fold).
+/// Cleared by the next user action or after `PIN_NOTICE_TTL`. Local UI state only.
+#[derive(Default)]
+pub struct PinNotice {
+    shown: Option<(String, Instant)>,
+}
+
+impl PinNotice {
+    pub fn pinned(&mut self, title: &str, now: Instant) {
+        self.shown = Some((format!("Pinned: {title} ↓"), now));
+    }
+
+    pub fn line(&self, now: Instant) -> Option<&str> {
+        self.shown.as_ref().filter(|(_, at)| now.duration_since(*at) < PIN_NOTICE_TTL).map(|(s, _)| s.as_str())
+    }
+
+    /// `true` if a notice was set (the caller repaints).
+    pub fn clear(&mut self) -> bool {
+        self.shown.take().is_some()
     }
 }
 
@@ -284,6 +320,44 @@ mod tests {
         assert!(a.pinned().is_empty());
         a.push(steps("y", "Y"));
         assert!(a.pinned().is_empty());
+    }
+
+    #[test]
+    fn advancing_the_slice_drops_pinned_cards() {
+        let mut a = Aids::default();
+        a.apply_config(&on());
+        a.on_slice("s1");
+        a.push(steps("map", "Map"));
+        a.push(steps("x", "X"));
+        // Same slice re-sent (status update, reconnect): cards stay.
+        a.on_slice("s1");
+        assert_eq!(ids(&a), ["map", "x"]);
+        a.on_slice("s2");
+        assert!(a.pinned().is_empty(), "previous slice's cards are gone");
+        assert!(a.push(steps("y", "Y")));
+        assert_eq!(ids(&a), ["y"]);
+        // Cards pinned before the first SetTasks survive it.
+        let mut b = Aids::default();
+        b.apply_config(&on());
+        b.push(steps("early", "E"));
+        b.on_slice("s1");
+        assert_eq!(ids(&b), ["early"]);
+    }
+
+    #[test]
+    fn pin_notice_shows_until_action_or_timeout() {
+        let t0 = Instant::now();
+        let mut n = PinNotice::default();
+        assert_eq!(n.line(t0), None);
+        assert!(!n.clear());
+        n.pinned("Map", t0);
+        assert_eq!(n.line(t0 + Duration::from_secs(3)), Some("Pinned: Map ↓"));
+        assert_eq!(n.line(t0 + PIN_NOTICE_TTL), None, "expires");
+        n.pinned("Practice: x", t0);
+        assert!(n.clear(), "a user action clears it");
+        assert_eq!(n.line(t0), None);
+        let mut off = Aids::default();
+        assert!(!off.push(steps("x", "X")), "flag off: nothing pinned, no notice");
     }
 
     #[test]
