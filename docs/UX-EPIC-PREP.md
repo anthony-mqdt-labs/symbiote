@@ -77,7 +77,11 @@ The order matters: capture before changing anything.
 
 ## Open questions
 
-- Hosted-runner rendering, for T2 in CI. Decided by one opt-in experiment.
+- Hosted-runner rendering, for T2 in CI. Decided by one opt-in experiment. **Deferred
+  (2026-12-02).** The probe workflow is ready on the local branch `heavy-render-probe`
+  (`.github/workflows/heavy.yml`, manual dispatch only). Pushing it needs the `workflow` token
+  scope, which only the operator can grant: `gh auth refresh -h github.com -s workflow`. T2 stays
+  local-only until then.
 - Snapshot format: indented text tree, with a ~20-line helper and no new dependency, preferred
   over `insta` (supply-chain minimalism).
 - Some state combinations aren't reachable through the protocol. The catalogue marks them
