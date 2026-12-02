@@ -63,6 +63,15 @@ The order matters: capture before changing anything.
      existing `<root>/.symbiote/symbiote.sock` before spawning a daemon, so a replay script
      listening there stands in for it.
    - Capture the gallery and its manifest from a **release build**, so cut a version first.
+   **Status (2026-12-02): tooling ready, capture deferred.** `scripts/replay-gallery.py <app> <out>`
+   replays `fixtures/journeys/*.jsonl` into the real app (it stands in for the daemon on the socket,
+   mirroring `sock_path`'s long-path fallback) and writes `NN.png` per step plus `manifest.json`
+   (commit + inputs hash). Proven: the app connects and parses every line. **Background capture
+   doesn't work:** GPUI stops the display link of occluded windows (`gpui` mac `window.rs`,
+   `window_did_change_occlusion_state`), so captures stay on the first frame; a non-activating
+   `PopUp` panel captured blank. So the run takes focus for ~20 s per journey and needs the operator
+   to say "hands off". Until it runs, the surface audit (Phase 0) and the journey goldens (Phase 2)
+   are the regression net. The T0 staleness notice is added with the first committed gallery.
 2. **Protocol freeze.** Golden transcripts per journey (normalized ids and timings). UI work should
    need no protocol changes; any it does need show up as explicit diffs.
    Done: `crates/core/tests/journeys.rs` (helpers shared with `daemon_e2e` in `tests/support/mod.rs`)
