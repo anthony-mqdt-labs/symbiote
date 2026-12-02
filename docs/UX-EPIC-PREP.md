@@ -1,6 +1,12 @@
 # UX epic preparation: baseline, drift checks, test tiers
 
-Status: **plan** (2026-12-02). Contract for the UI/UX overhaul. The epic may restyle anything, but
+Status (2026-12-02): **prep done except the gallery capture.** Phases 0, 2 and 3 are merged. The
+Phase 1 gallery waits for an operator "hands off" run. When it runs, capture **twice**: from the
+v0.9.0 release zip (built before the Phase 3 view/paint split) and from `main`, then review side by
+side. That still checks the refactor's own rendering. Phase 4 (the epic) needs the operator's
+design direction.
+
+Originally: **plan** (2026-12-02). Contract for the UI/UX overhaul. The epic may restyle anything, but
 every UX state below must either survive or change on purpose, in a reviewed diff.
 
 ## Why
