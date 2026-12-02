@@ -23,7 +23,8 @@ and how the features overlap once they are all on.
    `spark login openai`, which only the operator can do.
 3. **Config.** Write it only when the operator asks. Otherwise give them the command. Path:
    `~/.config/symbiote/config.toml`. `model` is required, because spark lists its own default first.
-   The settings Detect button doesn't scan `:8102` yet.
+   Detect lists `:8102` as "spark (ChatGPT plan)", but its Use button picks spark's first model,
+   so set `model` by hand for a specific one.
    ```toml
    [llm]
    selected = "spark"

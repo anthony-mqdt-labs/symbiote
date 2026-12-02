@@ -171,6 +171,11 @@ pub struct Daemon {
     /// Latest Neovim LSP error count per root-relative path (Layer 2).
     lsp: BTreeMap<String, u32>,
     hint_on: bool,
+    /// The authored hint card (often the whole fix) is the last rung: second /hint, a stall, or
+    /// any /hint in Tier 0 where nothing else can help. Until then the slice rule stays on.
+    hint_card: bool,
+    /// Slice that already got its one assistant card (in memory: a restart may allow one more).
+    assistant_card_slice: Option<String>,
     anchor: Option<String>,
     notice: Option<String>,
     card: Option<(Vec<String>, Swap)>,
@@ -323,7 +328,13 @@ fn spawn_accept(listener: UnixListener, tx: Sender<Msg>) {
 }
 
 fn ignored(rel: &str) -> bool {
-    rel.split('/').any(|c| matches!(c, ".git" | ".symbiote" | "target" | "node_modules")) || rel.ends_with('~') || rel.ends_with(".swp")
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    // Editor scratch: backups (~), Vim swap files, Emacs locks (.#), and Vim's "4913" write test.
+    rel.split('/').any(|c| matches!(c, ".git" | ".symbiote" | "target" | "node_modules"))
+        || name.ends_with('~')
+        || name.ends_with(".swp")
+        || name.starts_with(".#")
+        || name == "4913"
 }
 
 fn spawn_watcher(root: &Path, tx: Sender<Msg>) -> Option<notify::RecommendedWatcher> {
@@ -398,6 +409,8 @@ impl Daemon {
             unprimed: false,
             lsp: BTreeMap::new(),
             hint_on: false,
+            hint_card: false,
+            assistant_card_slice: None,
             anchor: None,
             notice: None,
             card: None,
@@ -623,11 +636,13 @@ impl Daemon {
         match aid {
             Some(Ok(_)) if !may_pin => log("info", "aid_dropped", json!({"reason": "unsolicited reply"})),
             Some(Ok(aid)) if crate::aid_emit::repeats_reply(&aid, &clean) => log("info", "aid_dropped", json!({"reason": "repeats the reply"})),
-            Some(Ok(aid)) => {
-                if let Err(e) = self.push_aid(mark_assistant(aid)) {
-                    log("info", "aid_dropped", json!({"reason": e}));
-                }
+            Some(Ok(_)) if self.assistant_card_slice.is_some() && self.assistant_card_slice.as_deref() == self.slice().map(|s| s.id.as_str()) => {
+                log("info", "aid_dropped", json!({"reason": "one assistant card per slice"}))
             }
+            Some(Ok(aid)) => match self.push_aid(mark_assistant(aid)) {
+                Ok(()) => self.assistant_card_slice = self.slice().map(|s| s.id.clone()),
+                Err(e) => log("info", "aid_dropped", json!({"reason": e})),
+            },
             Some(Err(e)) => log("warn", "aid_rejected", json!({"error": e})),
             None => {}
         }
@@ -946,7 +961,7 @@ impl Daemon {
             steps,
             due_items: m.due_items,
             open_misconceptions: m.open_misconceptions,
-            hint: self.hint_on.then(|| s.hint.clone()),
+            hint: self.hint_card.then(|| s.hint.clone()),
             // Every red shows on the card: a probe run from the UI has no terminal to read it in.
             stderr_pointer: self.excerpt.as_deref().and_then(failure_block),
             // Scaffolding for reaching green; once complete, the drill gets the space.
@@ -1268,6 +1283,7 @@ impl Daemon {
         self.st.persona = "mentor".into(); // new concept → mentor until the first probe run
         self.set_quiz(None);
         self.hint_on = false;
+        self.hint_card = false;
         self.excerpt = None;
         self.card = None;
         self.anchor = None;
@@ -1310,6 +1326,7 @@ impl Daemon {
     fn on_probe(&mut self, r: ProbeResult) {
         let hash = (r.exit != 0).then(|| err_hash(&r.excerpt));
         self.stream(json!({"event": "cmd_end", "source": r.source, "cmd": r.cmd, "exit_code": r.exit, "err_hash": hash, "stderr_head": r.excerpt, "duration_ms": r.duration_ms}));
+        log("info", "probe_result", json!({"source": r.source, "status": if r.exit == 0 { "green" } else { "red" }, "exit_code": r.exit, "duration_ms": r.duration_ms, "slice_id": self.st.slice_id}));
         if r.source == "cold_return" {
             if r.exit != 0 {
                 self.notice = Some(format!("Toolchain check: last green probe now fails.\n{}", r.excerpt.lines().next().unwrap_or("")));
@@ -1337,6 +1354,7 @@ impl Daemon {
             self.st.last_err_hash = None;
             self.excerpt = None;
             self.hint_on = false;
+            self.hint_card = false;
             self.st.last_green_probe_cmd = Some(r.cmd.clone());
             // Every green re-checks until the slice completes: a check that failed on an
             // unrelated file (e.g. an empty stray .go file) must be able to pass on a re-run.
@@ -1374,6 +1392,7 @@ impl Daemon {
         log("info", "stall_detected", json!({"reason": reason, "count": count}));
         self.st.persona = "mentor".into();
         self.hint_on = true;
+        self.hint_card = true;
         self.save();
         self.push_tasks();
         if self.tier1() {
@@ -1471,7 +1490,7 @@ impl Daemon {
             log("info", "persona_auto_interviewer", json!({"slice_id": s.id, "probe_runs": self.st.slice_probe_runs}));
             self.ask(LlmKind::MockQuestion, "The learner just went red → green fluently. You are now the Hiring Interviewer. In ONE line, name the strongest thing in their diff; then ask exactly ONE realistic interview question about it (failure modes, invariants, or tradeoffs). End with: (optional — answer below, or keep going)".into());
         } else if self.tier1() {
-            self.ask(LlmKind::Review, "The probe just went red → green and static checks pass. Run the Two-Axis Review on the target files: (1) Spec — behavior and edge cases; (2) Standards & Depth — module depth, deletion test, invariants. Keep them separate. Then end with at most ONE optional next step — the graded drill below is the learner's next action. Do not describe what you did or did not run.".into());
+            self.ask(LlmKind::Review, "The probe just went red → green and static checks pass. Run the Two-Axis Review on the target files: (1) Spec — behavior and edge cases; (2) Standards & Depth — module depth, deletion test, invariants. Keep them separate. ≤12 lines in total. Then end with at most ONE optional next step — the graded drill below is the learner's next action. Do not describe what you did or did not run, do not repeat glossary or speech cards (the app shows those), and do not start with a heading that names the app's panels.".into());
         }
     }
 
@@ -1564,6 +1583,7 @@ impl Daemon {
                 self.ask(LlmKind::WaitWhat, format!("/wait-what — drop all jargon. Re-explain the current obstacle in plain English, using only these glossary terms: {}.", terms.join(", ")));
             }
             "/hint" => {
+                self.hint_card |= self.hint_on || !self.tier1();
                 self.hint_on = true;
                 self.push_tasks();
                 self.ask(LlmKind::Hint, "/hint — give the smallest unblocking nudge, or a ≤3-line example. Do not solve the slice.".into());
@@ -1660,7 +1680,14 @@ impl Daemon {
         let cfg = self.cfg.clone();
         // The aid addendum exists only while the flag is on, so flags-off Tier 1 is unchanged.
         let addendum = if self.live.effective.flags.generative_aids && aid_eligible(&kind) { format!("\n\n{}", crate::aid_emit::AID_PROMPT_ADDENDUM) } else { String::new() };
-        let rule = if self.slice().is_some() && !self.st.slice_complete && !self.hint_on { format!("\n\n{NO_SOLUTION_RULE}") } else { String::new() };
+        let open = self.slice().is_some() && !self.st.slice_complete;
+        let mut rule = String::new();
+        if open {
+            rule.push_str(&format!("\n\n{SLICE_FOCUS_RULE}"));
+        }
+        if open && !self.hint_card {
+            rule.push_str(&format!("\n\n{NO_SOLUTION_RULE}"));
+        }
         let system = format!("{}{addendum}{rule}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());
         let request_id = format!("{}-{}", crate::util::session_id(), now_ms());
         let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. }) { llm::compile_budget_with(self.live.effective.llm.compile_timeout_s) } else { llm::CHAT };
@@ -1859,6 +1886,9 @@ fn slice_context(s: &Slice, hint_on: bool) -> Value {
 }
 
 /// Added to every request while the slice is open and no hint was earned (PROMPT.md: no handholding).
+/// While a slice is open (user test #1: a background question got a later slice's task).
+const SLICE_FOCUS_RULE: &str = "## Stay on the slice\nIf the learner asks about something outside the current slice (the capstone, later topics), answer it briefly, then point back to the current probe. Never assign a task from another slice.";
+
 const NO_SOLUTION_RULE: &str = "## Slice rule\nThe learner writes the fix. Until they use /hint or stall, never give the solution: no replacement code for the target files, no exact expression or condition that completes the slice. Name the next step and the concept; let the probe and the error teach.";
 
 fn aid_eligible(k: &LlmKind) -> bool {
@@ -1946,6 +1976,17 @@ pub fn send_once(root: &Path, msg: &ClientMsg) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn editor_temp_files_are_not_saves() {
+        // Neovim probes writability with a file literally named 4913 (user test #1).
+        for p in ["queue/4913", "4913", "src/.main.rs.swp", "a.go~", "x/.#lock"] {
+            assert!(ignored(p), "{p}");
+        }
+        for p in ["queue/validate.go", "queue/4913.go", "v2/job.go"] {
+            assert!(!ignored(p), "{p}");
+        }
+    }
+
     #[test]
     fn hint_reaches_the_model_only_after_it_is_earned() {
         // The slice hint is close to the solution: before /hint or a stall the model must not see it.

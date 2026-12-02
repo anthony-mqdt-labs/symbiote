@@ -48,11 +48,13 @@ fn probe_closed_port_errs_quickly() {
 }
 
 #[test]
-fn presets_are_the_three_local_servers() {
+fn presets_are_the_local_servers() {
     let ids: Vec<&str> = llm::PRESETS.iter().map(|p| p.0).collect();
-    assert_eq!(ids, ["spark", "ollama", "lmstudio"]);
+    assert_eq!(ids, ["spark", "spark-chatgpt", "ollama", "lmstudio"]);
     let url = |id: &str| llm::PRESETS.iter().find(|p| p.0 == id).unwrap().2;
     assert_eq!(url("spark"), "http://127.0.0.1:8095/v1");
+    // spark's hosted-provider proxy (`spark run openai`); Detect missed it in user test #1.
+    assert_eq!(url("spark-chatgpt"), "http://127.0.0.1:8102/v1");
     assert_eq!(url("ollama"), "http://127.0.0.1:11434/v1");
     assert_eq!(url("lmstudio"), "http://127.0.0.1:1234/v1");
 }

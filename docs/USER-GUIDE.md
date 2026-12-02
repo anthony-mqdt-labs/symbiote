@@ -56,7 +56,7 @@ default" is in use. Click **Use** on any other row to switch to it: Symbiote wri
 the list updates within a few seconds. `llm.selected` can only be changed this way or by editing
 the file — never over `symbiote control`.
 
-No endpoint yet? Click **Detect local servers**. Each preset (Ollama, LM Studio, spark) shows
+No endpoint yet? Click **Detect local servers**. Each preset (spark, spark's ChatGPT-plan proxy on `:8102`, Ollama, LM Studio) shows
 reachable/not running; click Use on a reachable one. Symbiote adds it to your config.toml,
 selects it, and switches to Tier 1 within a few seconds. A model you pinned with `model = ...` is
 kept.
@@ -133,7 +133,11 @@ Change them by editing this file; only the operator should do so.
 
 ## Commands in the Focus input
 
-- `/hint` — the smallest unblocking nudge; never the solution.
+- `/hint`: the smallest unblocking nudge. With an assistant connected, the first `/hint` is its
+  nudge, and a second `/hint` (or getting stuck) adds the slice's own hint, which is usually the
+  fix itself. Without an assistant, `/hint` shows the slice's hint right away.
+
+Saving a file doesn't run the probe; you run it (Run probe, or the command in your terminal).
 - `/wait-what` — re-explain the current obstacle in plain English, using only your glossary terms.
 - `/mock` — one interview question grounded in your code; your answer is graded.
 - `/next` — park this slice without penalty and move on.

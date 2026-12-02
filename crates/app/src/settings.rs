@@ -167,14 +167,14 @@ mod tests {
     #[test]
     fn preset_rows_reachable_and_not_running() {
         let rows = preset_rows(&[Ok(vec!["qwen3:8b".into(), "llama3".into()]), Err("connection refused".into()), Ok(vec![])]);
-        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), ["spark", "ollama", "lmstudio"]);
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), ["spark", "spark-chatgpt", "ollama"]);
         assert_eq!(rows[0].status, "reachable · 2 models (qwen3:8b)");
         assert!(rows[0].usable);
         assert_eq!(rows[1].status, "not running");
         assert!(!rows[1].usable);
         assert_eq!(rows[2].status, "reachable · no models loaded");
         assert!(!rows[2].usable, "nothing to auto-pick");
-        assert_eq!(rows[1].url, "http://127.0.0.1:11434/v1");
+        assert_eq!(rows[1].url, "http://127.0.0.1:8102/v1");
         let one = preset_rows(&[Ok(vec!["m".into()])]);
         assert_eq!(one.len(), 1);
         assert_eq!(one[0].status, "reachable · 1 model (m)");

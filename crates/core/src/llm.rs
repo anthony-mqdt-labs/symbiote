@@ -142,6 +142,7 @@ fn classify(e: ureq::Error) -> LlmError {
 /// Local OpenAI-compatible servers the Settings card can detect and select: (id, label, url).
 pub const PRESETS: &[(&str, &str, &str)] = &[
     ("spark", "spark", "http://127.0.0.1:8095/v1"),
+    ("spark-chatgpt", "spark (ChatGPT plan)", "http://127.0.0.1:8102/v1"),
     ("ollama", "Ollama", "http://127.0.0.1:11434/v1"),
     ("lmstudio", "LM Studio", "http://127.0.0.1:1234/v1"),
 ];

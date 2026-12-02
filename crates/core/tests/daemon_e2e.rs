@@ -388,9 +388,15 @@ fn tier1_focus_then_mid_session_fallback() {
     let red = ui.until(TOOLCHAIN_WAIT_S, "slice red", |v| tasks(v) && v["probe_status"] == "red");
     assert!(red["lesson"].is_null(), "Tier 1 teaches in the Focus Region, not the Tier 0 lesson");
 
+    // Hint ladder (user test #1): in Tier 1 the first /hint is the assistant's nudge only; the
+    // authored hint (often the whole fix) appears on the second /hint.
     ui.send(r#"{"type":"input","text":"/hint"}"#);
+    let t1 = ui.until(5, "tasks after first /hint", tasks);
+    assert!(t1["hint"].is_null(), "first /hint must not reveal the authored hint: {}", t1["hint"]);
     let f = ui.until(20, "focus answer", |v| v["type"] == "set_focus" && v["busy"] == false && v["text"].as_str().unwrap_or("").contains("Number.isInteger"));
     assert!(f["text"].as_str().unwrap().lines().count() <= 15);
+    ui.send(r#"{"type":"input","text":"/hint"}"#);
+    ui.until(5, "authored hint on second /hint", |v| tasks(v) && !v["hint"].is_null());
 
     // spark goes away: two consecutive 5xx → Tier 0, chat disabled.
     up.store(false, Ordering::SeqCst);
@@ -634,6 +640,10 @@ fn tier1_assistant_aid_is_stripped_and_flag_gated_and_drill_is_practice() {
     let a = ui.until(20, "assistant aid", |v| v["type"] == "push_aid" && v["aid"]["id"] == "ai-a9");
     assert!(a["aid"]["title"].as_str().unwrap().ends_with("(assistant)"), "{a}");
     assert_eq!(a["aid"]["kind"], "steps");
+    // One assistant card per slice (user test #1: cards on ~3 of 4 asks crowded the dock).
+    ui.send(r#"{"type":"input","text":"aid-demo"}"#);
+    ui.until(20, "second reply", |v| v["type"] == "set_focus" && v["busy"] == false);
+    assert!(aids_for(&mut ui, "ai-a9", 1_500).is_empty(), "second assistant card on the same slice");
 
     let events = std::fs::read_to_string(root.join(".symbiote/events.jsonl")).unwrap_or_default();
     ui.send(r#"{"type":"input","text":"/drill channels"}"#);
