@@ -1,0 +1,124 @@
+# go_tier1_offline step 1: start_track go
+Screen {
+    header: HeaderView {
+        pill: "tier1 · fake-model",
+        pill_tone: Green,
+    },
+    focus: Online {
+        markdown: "Check `Number.isInteger(cents)` first.",
+        busy: false,
+        input: InputView {
+            text: "Ask, or /hint /wait-what /mock /next /retro /drill /diagram",
+            tone: Dim,
+            focused: false,
+        },
+    },
+    connection: None,
+    picker: None,
+    task: Some(
+        TaskView {
+            pin_notice: None,
+            anchor: None,
+            capstone: Some(
+                "Ring 0 · anchor — A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
+            ),
+            slice: Some(
+                SliceView {
+                    title: "00-anchor · Make Job.Validate reject empty and whitespace-only IDs",
+                    status: "RED",
+                    status_tone: Red,
+                    files: Some(
+                        "files: queue/validate.go, queue/validate_test.go",
+                    ),
+                    probe_cmd: "go test -run TestValidate ./queue/",
+                    steps: [
+                        StepView {
+                            mark: "▸",
+                            mark_tone: Accent,
+                            text: "Run `go test -run TestValidate ./queue/` and read the red",
+                            text_tone: Text,
+                        },
+                        StepView {
+                            mark: "○",
+                            mark_tone: Dim,
+                            text: "Edit queue/validate.go until the probe is green",
+                            text_tone: Text,
+                        },
+                        StepView {
+                            mark: "○",
+                            mark_tone: Dim,
+                            text: "Static checks clean",
+                            text_tone: Text,
+                        },
+                    ],
+                    checks: [
+                        CheckView {
+                            status: "pending",
+                            tone: Dim,
+                            label: "go vet",
+                            copy: "go vet ./...",
+                            output: None,
+                        },
+                        CheckView {
+                            status: "pending",
+                            tone: Dim,
+                            label: "gofmt clean",
+                            copy: "test -z \"$(gofmt -l . | tee /dev/stderr)\"",
+                            output: None,
+                        },
+                    ],
+                },
+            ),
+            hint: None,
+            stderr_pointer: None,
+            lsp_errors: [],
+            lesson: None,
+            notice: None,
+            quiz_pointer: None,
+            reviews: None,
+            buttons: [
+                Button {
+                    id: "run-probe",
+                    label: "Run probe",
+                    msg: RunProbe,
+                    enabled: true,
+                },
+                Button {
+                    id: "Show map",
+                    label: "Show map",
+                    msg: ShowMap,
+                    enabled: true,
+                },
+                Button {
+                    id: "Practice",
+                    label: "Practice",
+                    msg: Practice {
+                        topic: None,
+                    },
+                    enabled: true,
+                },
+            ],
+        },
+    ),
+    aids: [],
+    quiz: None,
+    glossary: GlossaryCardView {
+        slice_empty: None,
+        trigger_words: [
+            "sentinel error",
+            "errors.Is",
+            "input validation",
+        ],
+        swaps: [
+            (
+                "“it checks if the string is bad”",
+                "“Validate returns the ErrMissingID sentinel, so callers branch with errors.Is instead of string matching”",
+            ),
+        ],
+        earned_empty: Some(
+            "Terms are earned: they appear here when a slice goes green.",
+        ),
+        story: None,
+        terms: [],
+    },
+}

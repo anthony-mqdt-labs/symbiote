@@ -1,0 +1,58 @@
+# go_tier0 step 0: connect
+Screen {
+    header: HeaderView {
+        pill: "Tier 0",
+        pill_tone: Amber,
+    },
+    focus: Offline {
+        label: "No assistant connected — drills and probes still work. Connect one in Settings ⚙",
+    },
+    connection: None,
+    picker: Some(
+        PickerView {
+            message: None,
+            tracks: [
+                TrackRow {
+                    title: "Go · Durable Job Queue",
+                    goal: "A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
+                    recommended: true,
+                    start: StartTrack {
+                        track: "go",
+                    },
+                },
+                TrackRow {
+                    title: "Rust · kvlog (log-structured KV store)",
+                    goal: "A crash-safe, append-only key-value log: panic-free framing, borrowed reads, recovery from torn writes.",
+                    recommended: false,
+                    start: StartTrack {
+                        track: "rust",
+                    },
+                },
+                TrackRow {
+                    title: "TypeScript · Typed Event Ledger",
+                    goal: "An event-sourced money ledger where the type system rejects invalid states and untrusted input is parsed, not trusted.",
+                    recommended: false,
+                    start: StartTrack {
+                        track: "ts",
+                    },
+                },
+            ],
+            custom_hint: None,
+        },
+    ),
+    task: None,
+    aids: [],
+    quiz: None,
+    glossary: GlossaryCardView {
+        slice_empty: Some(
+            "Words to use appear here when a slice starts.",
+        ),
+        trigger_words: [],
+        swaps: [],
+        earned_empty: Some(
+            "Terms are earned: they appear here when a slice goes green.",
+        ),
+        story: None,
+        terms: [],
+    },
+}

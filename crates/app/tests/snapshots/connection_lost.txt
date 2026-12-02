@@ -1,0 +1,3 @@
+Some(
+    "daemon exited (code 1); restarting…",
+)

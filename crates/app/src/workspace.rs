@@ -1,10 +1,11 @@
 //! Collaborative Workspace pane: Focus Region (Tier 1) + the pinned Phase 1 UI objects.
 //! Not a chat log — every object is replaced in place by typed daemon messages.
 
-use crate::aid::{assistant_written, diagram_lines, is_practice, Aids, PinNotice, PracticeButton, ASSISTANT_NOTE, PIN_NOTICE_TTL, PRACTICE_NOTE, PRACTICE_WAIT};
+use crate::aid::{PIN_NOTICE_TTL, PRACTICE_WAIT};
 use crate::client::Client;
 use crate::diagram::{self, Layout};
 use crate::terminal::TerminalView;
+use crate::view::{AidBodyView, FocusView, OptionState, Tone, UiState};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
 use std::time::Instant;
@@ -22,47 +23,31 @@ const GREEN: u32 = 0x9ece6a;
 const AMBER: u32 = 0xe0af68;
 const MONO: &str = "Menlo";
 
-struct QuizState {
-    quiz: QuizView,
-    /// Render-time permutation of authored option indexes (kills LLM slot-A bias).
-    order: Vec<usize>,
-    chosen: Option<usize>,
-    result: Option<(bool, usize, Option<String>)>,
+fn hex(t: Tone) -> u32 {
+    match t {
+        Tone::Text => TEXT,
+        Tone::Dim => DIM,
+        Tone::Accent => ACCENT,
+        Tone::Red => RED,
+        Tone::Green => GREEN,
+        Tone::Amber => AMBER,
+    }
 }
 
 pub struct WorkspaceView {
     client: Client,
     terminal: WeakEntity<TerminalView>,
-    offline: bool,
-    mode_label: String,
-    focus_text: String,
-    focus_busy: bool,
+    /// What the daemon has sent; the `view_*` fns turn it into what the painters below draw.
+    s: UiState,
     input: String,
     input_focus: FocusHandle,
-    tasks: Option<TasksView>,
-    picker: Option<(Vec<TrackInfo>, bool, Option<String>)>,
-    glossary: GlossaryView,
-    quiz: Option<QuizState>,
-    connected: bool,
-    conn_error: Option<String>,
-    /// Ephemeral, flag-gated; empty (and unrendered) while `generative_aids` is off.
-    aids: Aids,
-    practice_btn: PracticeButton,
-    /// "Pinned: <title> ↓" on the Task card: new cards can land below the fold.
-    pin_notice: PinNotice,
     /// Pane scroll; on a new pin, scrolled so the newest card is visible.
     scroll: ScrollHandle,
     scroll_to_aid: bool,
-    /// From the last `ConfigChanged`; gates the Task-card trigger buttons.
-    flags: Flags,
-    /// Last `ConfigChanged` in full, for the Settings card.
-    config: Config,
     /// Settings card visibility (gear button). Hidden by default.
     settings_open: bool,
     /// Last "Create config file" / "Use" failure, shown on the card.
     settings_error: Option<String>,
-    /// `Mode.reason`: why Tier 1 is unavailable, for the LLMs list.
-    mode_reason: Option<String>,
     /// Last "Detect" result; `None` until the operator clicks Detect.
     presets: Option<Vec<crate::settings::Row>>,
     detecting: bool,
@@ -246,93 +231,31 @@ impl WorkspaceView {
         Self {
             client,
             terminal,
-            offline: true,
-            mode_label: "connecting…".into(),
-            focus_text: String::new(),
-            focus_busy: false,
+            s: UiState::default(),
             input: String::new(),
             input_focus: cx.focus_handle(),
-            tasks: None,
-            picker: None,
-            glossary: GlossaryView::default(),
-            quiz: None,
-            connected: false,
-            conn_error: None,
-            aids: Aids::default(),
-            practice_btn: PracticeButton::default(),
-            pin_notice: PinNotice::default(),
             scroll: ScrollHandle::new(),
             scroll_to_aid: false,
-            flags: Flags::default(),
-            config: Config::default(),
             settings_open: crate::settings::open_by_default(),
             settings_error: None,
-            mode_reason: None,
             presets: None,
             detecting: false,
         }
     }
 
     fn apply(&mut self, m: UiMsg, cx: &mut Context<Self>) {
-        match m {
-            UiMsg::Mode { offline, label, reason, .. } => {
-                self.offline = offline;
-                self.mode_label = label;
-                self.mode_reason = reason;
-            }
-            UiMsg::SetFocus { text, busy } => {
-                self.focus_text = text;
-                self.focus_busy = busy;
-            }
-            UiMsg::SetTasks(t) => {
-                self.aids.on_slice(&t.slice_id, &t.probe_status);
-                self.tasks = Some(t);
-                self.picker = None;
-            }
-            UiMsg::TrackPicker { tracks, allow_custom, message } => {
-                self.picker = Some((tracks, allow_custom, message));
-                self.tasks = None;
-            }
-            UiMsg::UpsertGlossary(g) => self.glossary = g,
-            UiMsg::ConnectionStatus { connected, error } => {
-                self.connected = connected;
-                self.conn_error = error;
-            }
-            UiMsg::PushQuiz { quiz } => {
-                self.quiz = match (quiz, self.quiz.take()) {
-                    // Same quiz re-sent (e.g. reconnect): keep its order and answer state.
-                    (Some(q), Some(prev)) if prev.quiz.id == q.id => Some(prev),
-                    (Some(q), _) => Some(QuizState { order: shuffled(q.options.len(), seed()), quiz: q, chosen: None, result: None }),
-                    (None, _) => None,
-                };
-            }
-            UiMsg::QuizResult { quiz_id, correct, correct_index, explanation } => {
-                if let Some(q) = self.quiz.as_mut().filter(|q| q.quiz.id == quiz_id) {
-                    q.result = Some((correct, correct_index, explanation));
-                }
-            }
-            UiMsg::ConfigChanged { config } => {
-                self.aids.apply_config(&config);
-                let font = config.ui.font.clone();
-                let _ = self.terminal.update(cx, |t, cx| t.set_config_font(font.as_deref(), cx));
-                self.flags = config.flags.clone();
-                self.config = config;
-            }
-            UiMsg::PushAid { aid } => {
-                self.practice_btn.on_aid(&aid);
-                let title = aid.title.clone();
-                if self.aids.push(aid) {
-                    self.pin_notice.pinned(&title, Instant::now());
-                    self.scroll_to_aid = true;
-                    // Repaint when the notice expires so it goes away on its own.
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(PIN_NOTICE_TTL).await;
-                        let _ = this.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
-                }
-            }
-            UiMsg::ControlResult { .. } => {}
+        if let UiMsg::ConfigChanged { config } = &m {
+            let font = config.ui.font.clone();
+            let _ = self.terminal.update(cx, |t, cx| t.set_config_font(font.as_deref(), cx));
+        }
+        if self.s.apply(m, Instant::now()) {
+            self.scroll_to_aid = true;
+            // Repaint when the notice expires so it goes away on its own.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PIN_NOTICE_TTL).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
         }
         cx.notify();
     }
@@ -342,10 +265,10 @@ impl WorkspaceView {
     }
 
     fn on_input_key(&mut self, ev: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
-        if self.offline {
+        if self.s.offline {
             return;
         }
-        self.pin_notice.clear();
+        self.s.pin_notice.clear();
         let k = &ev.keystroke;
         match k.key.as_str() {
             "enter" => {
@@ -378,7 +301,7 @@ impl WorkspaceView {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let color = if self.offline { AMBER } else { GREEN };
+        let v = self.s.view_header();
         let gear = button("settings-toggle", "⚙", if self.settings_open { ACCENT } else { DIM }).on_click(cx.listener(|this, _, _, cx| {
             this.settings_open = !this.settings_open;
             cx.notify();
@@ -388,8 +311,7 @@ impl WorkspaceView {
             .items_center()
             .justify_between()
             .child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote"))
-            // Offline, the Focus region shows the daemon's own label; the pill stays short.
-            .child(div().flex().items_center().gap_2().child(pill(if self.offline { "Tier 0".to_string() } else { self.mode_label.clone() }, color)).child(gear))
+            .child(div().flex().items_center().gap_2().child(pill(v.pill, hex(v.pill_tone))).child(gear))
     }
 
     /// Live config view. Values change only via the file, or the operator's own "Use" click.
@@ -400,7 +322,7 @@ impl WorkspaceView {
         let path = symbiote_core::config::path();
         let exists = path.exists();
         let mut c = card("Settings").child(row(div().text_color(rgb(DIM)).child("config file"), div().font_family(MONO).text_xs().child(path.display().to_string())));
-        for (label, value) in crate::settings::summary(&self.config) {
+        for (label, value) in crate::settings::summary(&self.s.config) {
             c = c.child(row(div().text_color(rgb(DIM)).child(label), value));
         }
         c = c.child(div().text_xs().text_color(rgb(DIM)).child("Features are read-only here: edit the file to change them; saves apply within a few seconds."));
@@ -427,11 +349,11 @@ impl WorkspaceView {
     /// in-process (`llm.selected` is file-only; nothing goes over the daemon socket); the card
     /// then updates itself from the daemon's `ConfigChanged`/`Mode` after the hot reload.
     fn connect_llm(&self, cx: &mut Context<Self>) -> Div {
-        let live = crate::settings::LiveStatus { offline: self.offline, label: &self.mode_label, reason: self.mode_reason.as_deref() };
+        let live = crate::settings::LiveStatus { offline: self.s.offline, label: &self.s.mode_label, reason: self.s.mode_reason.as_deref() };
         let mut s = div().flex().flex_col().gap_2().pt_2().border_t_1().border_color(rgb(BORDER)).child(card_title("LLMs"));
         let default_url = symbiote_core::llm::config().url;
-        for (i, r) in crate::settings::endpoint_rows(&self.config, &live, &default_url, |name| std::env::var_os(name).is_some()).into_iter().enumerate() {
-            let status_color = match (r.selected, self.offline) {
+        for (i, r) in crate::settings::endpoint_rows(&self.s.config, &live, &default_url, |name| std::env::var_os(name).is_some()).into_iter().enumerate() {
+            let status_color = match (r.selected, self.s.offline) {
                 (false, _) => DIM,
                 (true, true) => AMBER,
                 (true, false) => GREEN,
@@ -468,7 +390,7 @@ impl WorkspaceView {
             cx.spawn(async move |this, cx| {
                 let results = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    let configured: Vec<String> = this.config.llm.endpoints.iter().map(|e| e.id.clone()).collect();
+                    let configured: Vec<String> = this.s.config.llm.endpoints.iter().map(|e| e.id.clone()).collect();
                     this.presets = Some(crate::settings::preset_rows_for(&results, &configured));
                     this.detecting = false;
                     cx.notify();
@@ -502,24 +424,25 @@ impl WorkspaceView {
     }
 
     fn focus_region(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.offline {
-            return div()
-                .p_2()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(BORDER))
-                .text_color(rgb(DIM))
-                .text_xs()
-                // The daemon's offline `Mode.label` says what still works and where to connect.
-                .child(self.mode_label.clone())
-                .into_any_element();
-        }
-        let focused = self.input_focus.is_focused(window);
-        let mut body = crate::markdown::render(&self.focus_text, TEXT, DIM, mono_block, cx);
-        if self.focus_busy {
+        let (markdown, busy, input) = match self.s.view_focus(&self.input, self.input_focus.is_focused(window)) {
+            FocusView::Offline { label } => {
+                return div()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .text_color(rgb(DIM))
+                    .text_xs()
+                    .child(label)
+                    .into_any_element()
+            }
+            FocusView::Online { markdown, busy, input } => (markdown, busy, input),
+        };
+        let focused = input.focused;
+        let mut body = crate::markdown::render(&markdown, TEXT, DIM, mono_block, cx);
+        if busy {
             body = body.child(div().text_color(rgb(DIM)).child("…"));
         }
-        let placeholder = "Ask, or /hint /wait-what /mock /next /retro /drill /diagram";
         let input = div()
             .id("focus-input")
             .track_focus(&self.input_focus)
@@ -533,22 +456,18 @@ impl WorkspaceView {
             .font_family(MONO)
             .text_xs()
             .cursor_text()
-            .child(if self.input.is_empty() && !focused {
-                div().text_color(rgb(DIM)).child(placeholder)
-            } else {
-                div().text_color(rgb(TEXT)).child(format!("{}{}", self.input, if focused { "▏" } else { "" }))
-            });
+            .child(div().text_color(rgb(hex(input.tone))).child(input.text));
         card("Focus").child(body).child(input).into_any_element()
     }
 
     fn picker_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (tracks, allow_custom, message) = self.picker.as_ref()?;
+        let v = self.s.view_picker()?;
         let mut c = card("Pick a track").child(div().text_color(rgb(DIM)).child("One project, real toolchain, verified red→green slices."));
-        if let Some(m) = message {
+        if let Some(m) = &v.message {
             c = c.child(div().text_color(rgb(AMBER)).child(m.clone()));
         }
-        for (i, t) in tracks.iter().enumerate() {
-            let id = t.id.clone();
+        for (i, t) in v.tracks.iter().enumerate() {
+            let msg = t.start.clone();
             c = c.child(
                 div()
                     .id(("track", i))
@@ -561,50 +480,43 @@ impl WorkspaceView {
                     .border_color(rgb(if t.recommended { ACCENT } else { BORDER }))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0x2b3140)))
-                    .on_click(cx.listener(move |this, _, _, _| this.send(ClientMsg::StartTrack { track: id.clone() })))
+                    .on_click(cx.listener(move |this, _, _, _| this.send(msg.clone())))
                     .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child(t.title.clone())).children(t.recommended.then(|| pill("Recommended", ACCENT))))
-                    .child(div().text_xs().text_color(rgb(DIM)).child(t.capstone_goal.clone())),
+                    .child(div().text_xs().text_color(rgb(DIM)).child(t.goal.clone())),
             );
         }
-        if *allow_custom {
-            c = c.child(div().text_xs().text_color(rgb(DIM)).child("Or describe what you want to build in the Focus input — Symbiote compiles a course for it."));
+        if let Some(h) = v.custom_hint {
+            c = c.child(div().text_xs().text_color(rgb(DIM)).child(h));
         }
         Some(c.into_any_element())
     }
 
     fn task_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let t = self.tasks.as_ref()?;
-        let (label, color) = match t.probe_status.as_str() {
-            "green" => ("GREEN", GREEN),
-            "red" => ("RED", RED),
-            "running" => ("RUNNING", ACCENT),
-            "verifying" => ("VERIFYING", ACCENT),
-            _ => ("—", DIM),
-        };
+        let t = self.s.view_task(Instant::now())?;
         let mut c = card("Task List");
-        if let Some(n) = self.pin_notice.line(Instant::now()) {
-            c = c.child(div().text_xs().text_color(rgb(ACCENT)).font_weight(FontWeight::BOLD).child(n.to_string()));
+        if let Some(n) = t.pin_notice {
+            c = c.child(div().text_xs().text_color(rgb(ACCENT)).font_weight(FontWeight::BOLD).child(n));
         }
-        if let Some(a) = &t.anchor {
-            c = c.child(div().flex().flex_col().p_2().rounded_md().border_1().border_color(rgb(ACCENT)).text_xs().children(a.lines().map(|l| div().child(l.to_string()))));
+        if let Some(a) = t.anchor {
+            c = c.child(div().flex().flex_col().p_2().rounded_md().border_1().border_color(rgb(ACCENT)).text_xs().children(a.into_iter().map(|l| div().child(l))));
         }
-        if !t.capstone.is_empty() {
-            c = c.child(div().text_xs().text_color(rgb(DIM)).child(format!("Ring {} · {} — {}", t.ring, t.ring_name, t.capstone)));
+        if let Some(line) = t.capstone {
+            c = c.child(div().text_xs().text_color(rgb(DIM)).child(line));
         }
-        if !t.slice_id.is_empty() {
+        if let Some(s) = &t.slice {
             c = c.child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().font_weight(FontWeight::BOLD).child(format!("{} · {}", t.slice_id, t.goal)))
-                    .child(pill(label, color).flex_shrink_0()),
+                    .child(div().flex_1().min_w_0().font_weight(FontWeight::BOLD).child(s.title.clone()))
+                    .child(pill(s.status, hex(s.status_tone)).flex_shrink_0()),
             );
-            if !t.target_files.is_empty() {
-                c = c.child(div().text_xs().text_color(rgb(DIM)).font_family(MONO).child(format!("files: {}", t.target_files.join(", "))));
+            if let Some(f) = &s.files {
+                c = c.child(div().text_xs().text_color(rgb(DIM)).font_family(MONO).child(f.clone()));
             }
-            let probe = t.probe_cmd.clone();
+            let probe = s.probe_cmd.clone();
             let term = self.terminal.clone();
             c = c.child(
                 div()
@@ -615,58 +527,50 @@ impl WorkspaceView {
                     .child(button("run-term", "Run in terminal", ACCENT).on_click(cx.listener(move |_, _, window, cx| {
                         let _ = term.update(cx, |t, cx| t.type_command(&probe, window, cx));
                     })))
-                    .child(copy_button("copy", t.probe_cmd.clone(), cx)),
+                    .child(copy_button("copy", s.probe_cmd.clone(), cx)),
             );
-            let next = t.steps.iter().position(|s| !s.done);
-            for (i, s) in t.steps.iter().enumerate() {
-                let (mark, col) = if s.done { ("✓", GREEN) } else if Some(i) == next { ("▸", ACCENT) } else { ("○", DIM) };
-                c = c.child(row(div().text_color(rgb(col)).child(mark), crate::markdown::styled(&s.text, if s.done { DIM } else { TEXT }, cx)));
+            for st in &s.steps {
+                c = c.child(row(div().text_color(rgb(hex(st.mark_tone))).child(st.mark), crate::markdown::styled(&st.text, hex(st.text_tone), cx)));
             }
-            if !t.static_checks.is_empty() {
+            if !s.checks.is_empty() {
                 let mut checks = div().flex().flex_col().gap_1();
-                for (i, ch) in t.static_checks.iter().enumerate() {
-                    let col = match ch.status.as_str() {
-                        "pass" => GREEN,
-                        "fail" => RED,
-                        "running" => ACCENT,
-                        _ => DIM,
-                    };
+                for (i, ch) in s.checks.iter().enumerate() {
                     checks = checks.child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
                             .text_xs()
-                            .child(div().font_family(MONO).text_color(rgb(col)).child(ch.status.clone()))
-                            .child(div().flex_1().min_w_0().text_color(rgb(DIM)).child(check_label(&ch.cmd).to_string()))
-                            .child(copy_button(("copy-check", i), ch.cmd.clone(), cx)),
+                            .child(div().font_family(MONO).text_color(rgb(hex(ch.tone))).child(ch.status.clone()))
+                            .child(div().flex_1().min_w_0().text_color(rgb(DIM)).child(ch.label.clone()))
+                            .child(copy_button(("copy-check", i), ch.copy.clone(), cx)),
                     );
-                    if !ch.output_head.is_empty() {
-                        checks = checks.child(mono_block(&ch.output_head.lines().take(6).collect::<Vec<_>>().join("\n")));
+                    if let Some(o) = &ch.output {
+                        checks = checks.child(mono_block(o));
                     }
                 }
                 c = c.child(checks);
             }
         }
-        if let Some(h) = &t.hint {
-            c = c.child(div().flex().flex_col().gap_1().p_2().rounded_md().bg(rgb(0x2a2416)).child(div().text_xs().text_color(rgb(AMBER)).font_weight(FontWeight::BOLD).child("HINT")).child(h.clone()));
+        if let Some(h) = t.hint {
+            c = c.child(div().flex().flex_col().gap_1().p_2().rounded_md().bg(rgb(0x2a2416)).child(div().text_xs().text_color(rgb(AMBER)).font_weight(FontWeight::BOLD).child("HINT")).child(h));
         }
         if let Some(p) = &t.stderr_pointer {
             c = c.child(mono_block(p));
         }
-        for e in &t.lsp_errors {
-            c = c.child(div().text_xs().font_family(MONO).text_color(rgb(AMBER)).child(format!("nvim lsp · {e}")));
+        for e in t.lsp_errors {
+            c = c.child(div().text_xs().font_family(MONO).text_color(rgb(AMBER)).child(e));
         }
         if let Some(l) = &t.lesson {
             c = c.child(div().text_xs().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child("SHAPE")).child(mono_block(l));
         }
-        if let Some(n) = &t.notice {
-            c = c.child(div().text_color(rgb(AMBER)).child(n.clone()));
+        if let Some(n) = t.notice {
+            c = c.child(div().text_color(rgb(AMBER)).child(n));
         }
-        if let Some(p) = quiz_pointer(&t.probe_status, self.quiz.as_ref().map(|q| q.result.is_some())) {
+        if let Some(p) = t.quiz_pointer {
             c = c.child(div().p_1().rounded_md().border_1().border_color(rgb(ACCENT)).text_color(rgb(ACCENT)).font_weight(FontWeight::BOLD).child(p));
         }
-        if let Some(r) = review_line(t.due_items, t.open_misconceptions) {
+        if let Some(r) = t.reviews {
             c = c.child(div().text_xs().text_color(rgb(DIM)).child(r));
         }
         c = c.child(
@@ -674,17 +578,16 @@ impl WorkspaceView {
                 .flex()
                 .flex_wrap()
                 .gap_2()
-                .child(button("run-probe", "Run probe", ACCENT).on_click(cx.listener(|this, _, _, _| this.send(ClientMsg::RunProbe))))
-                // Not tied to the input bar, so these work in Tier 0. Empty while both flags are off.
-                .children(task_buttons(&self.flags, !t.slice_id.is_empty()).into_iter().map(|(label, msg)| {
-                    let is_practice = matches!(msg, ClientMsg::Practice { .. });
-                    if is_practice && self.practice_btn.waiting(Instant::now()) {
+                // Run probe, then the flag-gated triggers.
+                .children(t.buttons.into_iter().map(|b| {
+                    if !b.enabled {
                         // No click handler: disabled until the practice aid lands or the wait times out.
-                        return button(label, "Working…", DIM).cursor_default();
+                        return button(b.id, b.label, DIM).cursor_default();
                     }
-                    button(label, label, ACCENT).on_click(cx.listener(move |this, _, _, cx| {
+                    let (msg, is_practice) = (b.msg.clone(), matches!(b.msg, ClientMsg::Practice { .. }));
+                    button(b.id, b.label, ACCENT).on_click(cx.listener(move |this, _, _, cx| {
                         if is_practice {
-                            if !this.practice_btn.click(Instant::now()) {
+                            if !this.s.practice_btn.click(Instant::now()) {
                                 return;
                             }
                             // Repaint when the wait expires so the button comes back on its own.
@@ -703,38 +606,37 @@ impl WorkspaceView {
     }
 
     fn glossary_card(&self) -> AnyElement {
-        let g = &self.glossary;
+        let g = self.s.view_glossary();
         let mut c = card("Glossary & Speech");
         let section = |t: &str| div().text_xs().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(t.to_uppercase());
-        // "This slice": vocabulary shown from slice start. "Earned": terms + story, added at green.
         c = c.child(section("This slice"));
-        if g.trigger_words.is_empty() && g.say_this_not_that.is_empty() {
-            c = c.child(div().text_color(rgb(DIM)).child("Words to use appear here when a slice starts."));
+        if let Some(empty) = g.slice_empty {
+            c = c.child(div().text_color(rgb(DIM)).child(empty));
         }
         if !g.trigger_words.is_empty() {
             c = c.child(div().flex().flex_wrap().gap_1().children(g.trigger_words.iter().map(|w| pill(w.clone(), ACCENT))));
         }
-        for s in &g.say_this_not_that {
+        for (avoid, say) in g.swaps {
             c = c.child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(row(div().text_color(rgb(RED)).child("Not:"), div().text_color(rgb(DIM)).child(format!("“{}”", s.avoid))))
-                    .child(row(div().text_color(rgb(GREEN)).child("Say:"), format!("“{}”", s.say))),
+                    .child(row(div().text_color(rgb(RED)).child("Not:"), div().text_color(rgb(DIM)).child(avoid)))
+                    .child(row(div().text_color(rgb(GREEN)).child("Say:"), say)),
             );
         }
         c = c.child(section("Earned"));
-        if g.terms.is_empty() && g.story.is_none() {
-            c = c.child(div().text_color(rgb(DIM)).child("Terms are earned: they appear here when a slice goes green."));
+        if let Some(empty) = g.earned_empty {
+            c = c.child(div().text_color(rgb(DIM)).child(empty));
         }
-        if let Some(story) = &g.story {
-            c = c.child(div().flex().flex_col().gap_1().child(div().text_xs().text_color(rgb(DIM)).child("Latest story")).child(div().italic().child(story.clone())));
+        if let Some(story) = g.story {
+            c = c.child(div().flex().flex_col().gap_1().child(div().text_xs().text_color(rgb(DIM)).child("Latest story")).child(div().italic().child(story)));
         }
-        for e in &g.terms {
-            let mut row = div().flex().flex_col().child(div().child(div().font_weight(FontWeight::BOLD).child(format!("{}: ", e.term))).child(div().text_color(rgb(TEXT)).child(e.definition.clone())));
-            if !e.avoid.is_empty() {
-                row = row.child(div().text_xs().text_color(rgb(DIM)).child(format!("avoid: {}", e.avoid.join(", "))));
+        for e in g.terms {
+            let mut row = div().flex().flex_col().child(div().child(div().font_weight(FontWeight::BOLD).child(e.term)).child(div().text_color(rgb(TEXT)).child(e.definition)));
+            if let Some(avoid) = e.avoid {
+                row = row.child(div().text_xs().text_color(rgb(DIM)).child(avoid));
             }
             c = c.child(row);
         }
@@ -742,33 +644,29 @@ impl WorkspaceView {
     }
 
     fn quiz_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let q = self.quiz.as_ref()?;
-        let title = match q.quiz.kind.as_str() {
-            "review" => "Review",
-            "warmup" => "Warmup",
-            _ => "Drill",
-        };
-        let mut c = card(title);
-        if !q.quiz.concept.is_empty() {
-            c = c.child(div().text_xs().text_color(rgb(DIM)).child(format!("concept · {}", q.quiz.concept)));
+        let q = self.s.view_quiz()?;
+        let mut c = card(q.title);
+        if let Some(concept) = q.concept {
+            c = c.child(div().text_xs().text_color(rgb(DIM)).child(concept));
         }
-        if let Some(p) = &q.quiz.prompt {
-            c = c.child(row(div().text_color(rgb(ACCENT)).child("Do:"), p.clone()));
+        if let Some(p) = q.prompt {
+            c = c.child(row(div().text_color(rgb(ACCENT)).child("Do:"), p));
         }
-        c = c.child(div().font_weight(FontWeight::BOLD).child(q.quiz.question.clone()));
-        for (pos, &orig) in q.order.iter().enumerate() {
-            let text = q.quiz.options[orig].clone();
-            let mut opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(text);
-            opt = match &q.result {
-                Some((_, right, _)) if orig == *right => opt.border_color(rgb(GREEN)).text_color(rgb(GREEN)),
-                Some(_) if q.chosen == Some(orig) => opt.border_color(rgb(RED)).text_color(rgb(RED)),
-                Some(_) => opt.border_color(rgb(BORDER)).text_color(rgb(DIM)),
-                None => {
-                    let id = q.quiz.id.clone();
+        c = c.child(div().font_weight(FontWeight::BOLD).child(q.question));
+        for (pos, o) in q.options.into_iter().enumerate() {
+            let mut opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(o.text);
+            opt = match o.state {
+                OptionState::Right => opt.border_color(rgb(GREEN)).text_color(rgb(GREEN)),
+                OptionState::WrongPick => opt.border_color(rgb(RED)).text_color(rgb(RED)),
+                OptionState::Other => opt.border_color(rgb(BORDER)).text_color(rgb(DIM)),
+                OptionState::Open(msg) => {
+                    let choice = o.choice;
                     opt.border_color(rgb(BORDER)).cursor_pointer().hover(|s| s.bg(rgb(0x2b3140))).on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(q) = this.quiz.as_mut().filter(|q| q.result.is_none() && q.chosen.is_none()) {
-                            q.chosen = Some(orig);
-                            this.send(ClientMsg::QuizAnswer { quiz_id: id.clone(), choice: orig });
+                        if let Some(q) = this.s.quiz.as_mut().filter(|q| q.result.is_none() && q.chosen.is_none()) {
+                            q.chosen = Some(choice);
+                            if let Some(m) = &msg {
+                                this.send(m.clone());
+                            }
                             cx.notify();
                         }
                     }))
@@ -776,12 +674,14 @@ impl WorkspaceView {
             };
             c = c.child(opt);
         }
-        if let Some((correct, _, expl)) = &q.result {
-            c = c.child(div().text_color(rgb(if *correct { GREEN } else { AMBER })).child(if *correct { "Correct." } else { "Not quite — the green one holds." }));
-            if let Some(e) = expl {
-                c = c.child(div().text_color(rgb(DIM)).child(e.clone()));
+        if let Some(r) = q.result {
+            c = c.child(div().text_color(rgb(hex(r.tone))).child(r.line));
+            if let Some(e) = r.explanation {
+                c = c.child(div().text_color(rgb(DIM)).child(e));
             }
-            c = c.child(button("advance", "Continue →", ACCENT).on_click(cx.listener(|this, _, _, _| this.send(ClientMsg::Advance))));
+        }
+        if let Some(b) = q.advance {
+            c = c.child(button(b.id, b.label, ACCENT).on_click(cx.listener(move |this, _, _, _| this.send(b.msg.clone()))));
         }
         Some(c.into_any_element())
     }
@@ -790,50 +690,51 @@ impl WorkspaceView {
     fn aid_cards(&self, diagram_w: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
         // Newest first: the aid just asked for is the one under the Task card.
-        for (i, p) in self.aids.pinned().iter().rev().enumerate() {
-            let id = p.aid.id.clone();
+        for (i, p) in self.s.view_aids().into_iter().enumerate() {
+            let id = p.id.clone();
             let mut right = div().flex().items_center().gap_2();
-            if is_practice(&p.aid.body) {
+            if p.practice_pill {
                 right = right.child(pill("practice", AMBER));
             }
             right = right.child(button("dismiss", "×", DIM).on_click(cx.listener({
                 let id = id.clone();
                 move |this, _, _, cx| {
-                    this.aids.dismiss(&id);
+                    this.s.aids.dismiss(&id);
                     cx.notify();
                 }
             })));
-            let header = div().flex().items_center().justify_between().gap_2().child(card_title(&p.aid.title).flex_1().min_w_0()).child(right.flex_shrink_0());
+            let header = div().flex().items_center().justify_between().gap_2().child(card_title(&p.title).flex_1().min_w_0()).child(right.flex_shrink_0());
             let mut c = card_shell().id(("aid", i)).child(header);
-            match &p.aid.body {
-                AidBody::Steps(steps) => {
+            match p.body {
+                AidBodyView::Steps(steps) => {
                     for (n, s) in steps.iter().enumerate() {
                         c = c.child(row(div().text_color(rgb(ACCENT)).child(format!("{}.", n + 1)), crate::markdown::styled(s, TEXT, cx)));
                     }
                 }
-                AidBody::Diagram(g) => {
-                    let l = diagram::layout(g, diagram_w);
+                AidBodyView::Diagram { lines, graph } => {
+                    let l = diagram::layout(&graph, diagram_w);
                     // Over the node cap (or nothing to draw) the text lines stay the fallback.
-                    c = c.child(if l.too_big || l.nodes.is_empty() { mono_block(&diagram_lines(g).join("\n")) } else { diagram_view(&l) });
+                    c = c.child(if l.too_big || l.nodes.is_empty() { mono_block(&lines.join("\n")) } else { diagram_view(&l) });
                 }
-                AidBody::Drill(q) => {
-                    c = c.child(div().font_weight(FontWeight::BOLD).child(q.question.clone()));
-                    if is_practice(&p.aid.body) {
-                        c = c.child(div().text_xs().text_color(rgb(DIM)).child(PRACTICE_NOTE));
+                AidBodyView::Drill { question, practice_note, assistant_note, options, result } => {
+                    c = c.child(div().font_weight(FontWeight::BOLD).child(question));
+                    if let Some(n) = practice_note {
+                        c = c.child(div().text_xs().text_color(rgb(DIM)).child(n));
                     }
-                    if assistant_written(&p.aid) {
-                        c = c.child(div().text_xs().text_color(rgb(AMBER)).child(ASSISTANT_NOTE));
+                    if let Some(n) = assistant_note {
+                        c = c.child(div().text_xs().text_color(rgb(AMBER)).child(n));
                     }
-                    for (pos, &orig) in p.order.iter().enumerate() {
-                        let mut opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(q.options[orig].clone());
-                        opt = match p.practice {
-                            Some(_) if orig == q.answer_index => opt.border_color(rgb(GREEN)).text_color(rgb(GREEN)),
-                            Some(r) if r.chosen == orig => opt.border_color(rgb(RED)).text_color(rgb(RED)),
-                            Some(_) => opt.border_color(rgb(BORDER)).text_color(rgb(DIM)),
-                            None => {
-                                let id = id.clone();
+                    for (pos, o) in options.into_iter().enumerate() {
+                        let mut opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(o.text);
+                        opt = match o.state {
+                            OptionState::Right => opt.border_color(rgb(GREEN)).text_color(rgb(GREEN)),
+                            OptionState::WrongPick => opt.border_color(rgb(RED)).text_color(rgb(RED)),
+                            OptionState::Other => opt.border_color(rgb(BORDER)).text_color(rgb(DIM)),
+                            // Local practice: never sends anything (the view's `Open(None)`).
+                            OptionState::Open(_) => {
+                                let (id, choice) = (id.clone(), o.choice);
                                 opt.border_color(rgb(BORDER)).cursor_pointer().hover(|s| s.bg(rgb(0x2b3140))).on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.aids.answer(&id, orig).is_some() {
+                                    if this.s.aids.answer(&id, choice).is_some() {
                                         cx.notify();
                                     }
                                 }))
@@ -841,10 +742,10 @@ impl WorkspaceView {
                         };
                         c = c.child(opt);
                     }
-                    if let Some(r) = p.practice {
-                        c = c.child(div().text_color(rgb(if r.correct { GREEN } else { AMBER })).child(if r.correct { "Correct." } else { "Not quite — the green one holds." }));
-                        if let Some(e) = &q.explanation {
-                            c = c.child(div().text_color(rgb(DIM)).child(e.clone()));
+                    if let Some(r) = result {
+                        c = c.child(div().text_color(rgb(hex(r.tone))).child(r.line));
+                        if let Some(e) = r.explanation {
+                            c = c.child(div().text_color(rgb(DIM)).child(e));
                         }
                     }
                 }
@@ -868,7 +769,7 @@ impl Render for WorkspaceView {
                 Section::Settings => dock.extend(self.settings_card(cx).map(IntoElement::into_any_element)),
                 // Empty while `generative_aids` is off.
                 Section::Aids => {
-                    first_aid = (!self.aids.pinned().is_empty()).then_some(dock.len());
+                    first_aid = (!self.s.aids.pinned().is_empty()).then_some(dock.len());
                     dock.extend(self.aid_cards(diagram_w, cx));
                 }
                 Section::Quiz => dock.extend(self.quiz_card(cx)),
@@ -889,7 +790,7 @@ impl Render for WorkspaceView {
             .track_scroll(&self.scroll)
             // Any click in the pane is the "next user action" that retires the pin notice.
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                if this.pin_notice.clear() {
+                if this.s.pin_notice.clear() {
                     cx.notify();
                 }
             }))
@@ -897,8 +798,7 @@ impl Render for WorkspaceView {
             .child(focus);
         // Root children before the dock: header, Focus, and the connection line when shown.
         let mut before_dock = 2;
-        if !self.connected {
-            let message = self.conn_error.clone().unwrap_or_else(|| "Starting the symbiote daemon…".into());
+        if let Some(message) = self.s.view_connection() {
             root = root.child(div().text_color(rgb(AMBER)).child(message));
             before_dock += 1;
         }

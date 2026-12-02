@@ -1,0 +1,46 @@
+Some(
+    QuizCardView {
+        title: "Drill",
+        concept: Some(
+            "concept · retries",
+        ),
+        prompt: Some(
+            "Wrap it",
+        ),
+        question: "Which holds?",
+        options: [
+            OptionView {
+                text: "right",
+                choice: 0,
+                state: Right,
+            },
+            OptionView {
+                text: "wrong one",
+                choice: 1,
+                state: Other,
+            },
+            OptionView {
+                text: "wrong two",
+                choice: 2,
+                state: Other,
+            },
+        ],
+        result: Some(
+            ResultView {
+                line: "Correct.",
+                tone: Green,
+                explanation: Some(
+                    "Because.",
+                ),
+            },
+        ),
+        advance: Some(
+            Button {
+                id: "advance",
+                label: "Continue →",
+                msg: Advance,
+                enabled: true,
+            },
+        ),
+    },
+)

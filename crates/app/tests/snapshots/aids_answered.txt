@@ -1,0 +1,81 @@
+[
+    AidCardView {
+        id: "practice",
+        title: "Practice: sentinel-errors",
+        practice_pill: true,
+        body: Drill {
+            question: "Does errors.Is see through %v?",
+            practice_note: Some(
+                "Practice — doesn't count toward the slice.",
+            ),
+            assistant_note: None,
+            options: [
+                OptionView {
+                    text: "No",
+                    choice: 0,
+                    state: Right,
+                },
+                OptionView {
+                    text: "Yes",
+                    choice: 1,
+                    state: Other,
+                },
+            ],
+            result: Some(
+                ResultView {
+                    line: "Correct.",
+                    tone: Green,
+                    explanation: Some(
+                        "%v drops the chain.",
+                    ),
+                },
+            ),
+        },
+    },
+    AidCardView {
+        id: "ai-drill",
+        title: "Drill (assistant)",
+        practice_pill: true,
+        body: Drill {
+            question: "Does errors.Is see through %v?",
+            practice_note: Some(
+                "Practice — doesn't count toward the slice.",
+            ),
+            assistant_note: Some(
+                "Assistant-written — may be wrong.",
+            ),
+            options: [
+                OptionView {
+                    text: "No",
+                    choice: 0,
+                    state: Right,
+                },
+                OptionView {
+                    text: "Yes",
+                    choice: 1,
+                    state: WrongPick,
+                },
+            ],
+            result: Some(
+                ResultView {
+                    line: "Not quite — the green one holds.",
+                    tone: Amber,
+                    explanation: Some(
+                        "%v drops the chain.",
+                    ),
+                },
+            ),
+        },
+    },
+    AidCardView {
+        id: "notes",
+        title: "Notes (assistant)",
+        practice_pill: false,
+        body: Steps(
+            [
+                "first",
+                "then `this`",
+            ],
+        ),
+    },
+]

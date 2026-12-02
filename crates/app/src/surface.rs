@@ -69,7 +69,7 @@ fn type_names() -> Vec<&'static str> {
     groups.concat()
 }
 
-enum Status {
+pub(crate) enum Status {
     /// Exact snippets that must appear in app non-test source.
     Wired(&'static [&'static str]),
     /// Not a UI concern; why.
@@ -79,11 +79,11 @@ enum Status {
 }
 use Status::{Gap, Internal, Wired};
 
-struct Entry {
-    key: &'static str,
-    region: &'static str,
+pub(crate) struct Entry {
+    pub(crate) key: &'static str,
+    pub(crate) region: &'static str,
     sees: &'static str,
-    status: Status,
+    pub(crate) status: Status,
 }
 
 const fn e(key: &'static str, region: &'static str, sees: &'static str, status: Status) -> Entry {
@@ -93,7 +93,7 @@ const fn e(key: &'static str, region: &'static str, sees: &'static str, status: 
 const CONTROL_ONLY: &str = "reply to `ClientMsg::Control`; the app never sends Control";
 
 #[rustfmt::skip]
-const CATALOGUE: &[Entry] = &[
+pub(crate) const CATALOGUE: &[Entry] = &[
     // ── Header ──
     e("UiMsg.Mode", "Header", "Tier pill: \"Tier 0\" (amber) or the model label (green)", Wired(&["UiMsg::Mode {"])),
     e("UiMsg.Mode.offline", "Header", "Pill colour; offline also disables the Focus input", Wired(&["self.offline = offline", "if self.offline {"])),
@@ -104,8 +104,8 @@ const CATALOGUE: &[Entry] = &[
     e("UiMsg.ConnectionStatus.error", "Header", "Line text, else \"Starting the symbiote daemon…\"", Wired(&["self.conn_error.clone().unwrap_or_else"])),
     // ── Focus ──
     e("UiMsg.SetFocus", "Focus", "Focus card body (Markdown)", Wired(&["UiMsg::SetFocus {"])),
-    e("UiMsg.SetFocus.text", "Focus", "Rendered Markdown answer/explanation", Wired(&["crate::markdown::render(&self.focus_text"])),
-    e("UiMsg.SetFocus.busy", "Focus", "\"…\" while the model is working", Wired(&["if self.focus_busy {"])),
+    e("UiMsg.SetFocus.text", "Focus", "Rendered Markdown answer/explanation", Wired(&["markdown: self.focus_text.clone()", "crate::markdown::render(&markdown"])),
+    e("UiMsg.SetFocus.busy", "Focus", "\"…\" while the model is working", Wired(&["busy: self.focus_busy", "if busy {"])),
     e("ClientMsg.Input", "Focus", "Enter in the Focus input (Tier 1 only) sends the text or slash command", Wired(&["ClientMsg::Input { text }"])),
     e("Slash./hint", "Focus", "Hint card + model nudge; advertised in the input placeholder", Wired(&["/hint"])),
     e("Slash./wait-what", "Focus", "Jargon-free re-explanation; advertised in the placeholder", Wired(&["/wait-what"])),
@@ -116,10 +116,10 @@ const CATALOGUE: &[Entry] = &[
     e("Slash./diagram", "Focus", "`/diagram [topic]`: concept diagram aid (education flag only); advertised in the placeholder", Wired(&["/diagram"])),
     // ── Track picker ──
     e("UiMsg.TrackPicker", "Track picker", "\"Pick a track\" card replaces the Task card", Wired(&["UiMsg::TrackPicker { tracks, allow_custom, message }", "fn picker_card"])),
-    e("UiMsg.TrackPicker.tracks", "Track picker", "One clickable row per track", Wired(&["for (i, t) in tracks.iter().enumerate()"])),
-    e("UiMsg.TrackPicker.allow_custom", "Track picker", "\"Or describe what you want to build…\" line", Wired(&["if *allow_custom {"])),
-    e("UiMsg.TrackPicker.message", "Track picker", "Amber message above the list", Wired(&["if let Some(m) = message {"])),
-    e("TrackInfo.id", "Track picker", "Click a row: starts that track", Wired(&["ClientMsg::StartTrack { track: id.clone() }"])),
+    e("UiMsg.TrackPicker.tracks", "Track picker", "One clickable row per track", Wired(&["tracks.iter().map(|t| TrackRow", "for (i, t) in v.tracks.iter().enumerate()"])),
+    e("UiMsg.TrackPicker.allow_custom", "Track picker", "\"Or describe what you want to build…\" line", Wired(&["allow_custom.then_some(", "if let Some(h) = v.custom_hint"])),
+    e("UiMsg.TrackPicker.message", "Track picker", "Amber message above the list", Wired(&["message: message.clone()", "if let Some(m) = &v.message"])),
+    e("TrackInfo.id", "Track picker", "Click a row: starts that track", Wired(&["ClientMsg::StartTrack { track: t.id.clone() }", "let msg = t.start.clone()"])),
     e("TrackInfo.title", "Track picker", "Row title (bold)", Wired(&["t.title.clone()"])),
     e("TrackInfo.capstone_goal", "Track picker", "Row subtitle", Wired(&["t.capstone_goal.clone()"])),
     e("TrackInfo.recommended", "Track picker", "\"Recommended\" pill + accent border", Wired(&["t.recommended.then("])),
@@ -132,32 +132,32 @@ const CATALOGUE: &[Entry] = &[
     e("TasksView.slice_id", "Task card", "\"slice · goal\" title; empty hides the slice block and Practice", Wired(&["t.slice_id, t.goal", "!t.slice_id.is_empty()"])),
     e("TasksView.goal", "Task card", "Goal in the slice title", Wired(&["t.slice_id, t.goal"])),
     e("TasksView.target_files", "Task card", "\"files: …\" line", Wired(&["t.target_files.join(\", \")"])),
-    e("TasksView.probe_cmd", "Task card", "Probe command with \"Run in terminal\" and \"Copy\"", Wired(&["let probe = t.probe_cmd.clone()", "t.type_command(&probe"])),
+    e("TasksView.probe_cmd", "Task card", "Probe command with \"Run in terminal\" and \"Copy\"", Wired(&["probe_cmd: t.probe_cmd.clone()", "let probe = s.probe_cmd.clone()", "t.type_command(&probe"])),
     e("TasksView.probe_status", "Task card", "GREEN/RED/RUNNING/VERIFYING pill; drives the quiz pointer", Wired(&["match t.probe_status.as_str()", "quiz_pointer(&t.probe_status"])),
-    e("TasksView.static_checks", "Task card", "One row per static check", Wired(&["t.static_checks.iter()"])),
-    e("TasksView.steps", "Task card", "Step list: ✓ done, ▸ next, ○ later", Wired(&["t.steps.iter().enumerate()"])),
+    e("TasksView.static_checks", "Task card", "One row per static check", Wired(&["t.static_checks.iter()", "s.checks.iter().enumerate()"])),
+    e("TasksView.steps", "Task card", "Step list: ✓ done, ▸ next, ○ later", Wired(&["t.steps.iter().enumerate()", "for st in &s.steps"])),
     e("TasksView.due_items", "Task card", "\"N reviews due\"", Wired(&["review_line(t.due_items, t.open_misconceptions)"])),
     e("TasksView.open_misconceptions", "Task card", "\"N misconceptions to revisit\"", Wired(&["review_line(t.due_items, t.open_misconceptions)"])),
-    e("TasksView.hint", "Task card", "Amber HINT box", Wired(&["if let Some(h) = &t.hint"])),
-    e("TasksView.stderr_pointer", "Task card", "Monospace error excerpt", Wired(&["if let Some(p) = &t.stderr_pointer"])),
-    e("TasksView.lesson", "Task card", "SHAPE block (Tier 0 lesson)", Wired(&["if let Some(l) = &t.lesson"])),
-    e("TasksView.anchor", "Task card", "Accent-bordered anchor box at the top", Wired(&["if let Some(a) = &t.anchor"])),
-    e("TasksView.notice", "Task card", "Amber notice line", Wired(&["if let Some(n) = &t.notice"])),
-    e("TasksView.lsp_errors", "Task card", "\"nvim lsp · …\" lines", Wired(&["for e in &t.lsp_errors"])),
-    e("Step.text", "Task card", "Step text (inline Markdown)", Wired(&["crate::markdown::styled(&s.text"])),
+    e("TasksView.hint", "Task card", "Amber HINT box", Wired(&["hint: t.hint.clone()", "if let Some(h) = t.hint"])),
+    e("TasksView.stderr_pointer", "Task card", "Monospace error excerpt", Wired(&["stderr_pointer: t.stderr_pointer.clone()", "if let Some(p) = &t.stderr_pointer"])),
+    e("TasksView.lesson", "Task card", "SHAPE block (Tier 0 lesson)", Wired(&["lesson: t.lesson.clone()", "if let Some(l) = &t.lesson"])),
+    e("TasksView.anchor", "Task card", "Accent-bordered anchor box at the top", Wired(&["anchor: t.anchor.as_ref()", "if let Some(a) = t.anchor"])),
+    e("TasksView.notice", "Task card", "Amber notice line", Wired(&["notice: t.notice.clone()", "if let Some(n) = t.notice"])),
+    e("TasksView.lsp_errors", "Task card", "\"nvim lsp · …\" lines", Wired(&["t.lsp_errors.iter().map(", "for e in t.lsp_errors"])),
+    e("Step.text", "Task card", "Step text (inline Markdown)", Wired(&["text: s.text.clone()", "crate::markdown::styled(&st.text"])),
     e("Step.done", "Task card", "✓ and dimmed when done", Wired(&["if s.done {"])),
-    e("CheckStatus.cmd", "Task card", "Friendly check label; raw command on Copy", Wired(&["check_label(&ch.cmd)", "copy_button((\"copy-check\", i), ch.cmd.clone(), cx)"])),
+    e("CheckStatus.cmd", "Task card", "Friendly check label; raw command on Copy", Wired(&["check_label(&ch.cmd)", "copy: ch.cmd.clone()", "copy_button((\"copy-check\", i), ch.copy.clone(), cx)"])),
     e("CheckStatus.status", "Task card", "pass/fail/running/pending, coloured", Wired(&["ch.status.as_str()"])),
     e("CheckStatus.output_head", "Task card", "First 6 output lines under a check", Wired(&["ch.output_head.lines()"])),
-    e("ClientMsg.RunProbe", "Task card", "\"Run probe\" button", Wired(&["this.send(ClientMsg::RunProbe)"])),
+    e("ClientMsg.RunProbe", "Task card", "\"Run probe\" button", Wired(&["msg: ClientMsg::RunProbe", "this.send(msg.clone())"])),
     e("ClientMsg.ShowMap", "Task card", "\"Show map\" button (architecture_map flag)", Wired(&["(\"Show map\", ClientMsg::ShowMap)", "this.send(msg.clone())"])),
     e("ClientMsg.Practice", "Task card", "\"Practice\" button (education flag, active slice; \"Working…\" until the aid lands). Topic only via /drill", Wired(&["(\"Practice\", ClientMsg::Practice { topic: None })", "this.send(msg.clone())", "self.practice_btn.waiting("])),
     e("ClientMsg.Practice.topic", "Task card", "Practice on a chosen topic", Gap("the Practice button always sends `topic: None`; a topic is reachable only by typing `/drill <topic>` in Tier 1 (Focus input is disabled in Tier 0)")),
     // ── Aids ──
     e("UiMsg.PushAid", "Aids", "Pinned card under the Task card; \"Pinned: <title> ↓\" notice", Wired(&["UiMsg::PushAid { aid }"])),
     e("UiMsg.PushAid.aid", "Aids", "Card content; max 3 pinned", Wired(&["self.aids.push(aid)"])),
-    e("Aid.id", "Aids", "\"×\" dismisses by id; same id replaces in place", Wired(&["this.aids.dismiss(&id)"])),
-    e("Aid.title", "Aids", "Card title; \"(assistant)\" suffix adds the may-be-wrong note", Wired(&["card_title(&p.aid.title)", "aid.title.ends_with(\"(assistant)\")"])),
+    e("Aid.id", "Aids", "\"×\" dismisses by id; same id replaces in place", Wired(&["id: p.aid.id.clone()", "this.s.aids.dismiss(&id)"])),
+    e("Aid.title", "Aids", "Card title; \"(assistant)\" suffix adds the may-be-wrong note", Wired(&["title: p.aid.title.clone()", "card_title(&p.title)", "aid.title.ends_with(\"(assistant)\")"])),
     e("Aid.body", "Aids", "Card body by kind", Wired(&["match &p.aid.body"])),
     e("AidBody.Steps", "Aids", "Numbered steps", Wired(&["AidBody::Steps(steps) =>"])),
     e("AidBody.Drill", "Aids", "Practice drill: \"practice\" pill, local answer only", Wired(&["AidBody::Drill(q) =>", "PRACTICE_NOTE"])),
@@ -165,29 +165,29 @@ const CATALOGUE: &[Entry] = &[
     e("Quiz.question", "Aids", "Drill question (bold)", Wired(&["q.question.clone()"])),
     e("Quiz.options", "Aids", "Shuffled clickable options", Wired(&["q.options[orig].clone()"])),
     e("Quiz.answer_index", "Aids", "Green option after answering", Wired(&["orig == q.answer_index"])),
-    e("Quiz.explanation", "Aids", "Explanation after answering", Wired(&["if let Some(e) = &q.explanation"])),
+    e("Quiz.explanation", "Aids", "Explanation after answering", Wired(&["explanation: q.explanation.clone()", "if let Some(e) = r.explanation"])),
     // ── Quiz ──
     e("UiMsg.PushQuiz", "Quiz", "Graded quiz card (None removes it)", Wired(&["UiMsg::PushQuiz { quiz }", "fn quiz_card"])),
     e("UiMsg.PushQuiz.quiz", "Quiz", "Same id keeps order and answer across reconnects", Wired(&["prev.quiz.id == q.id"])),
     e("QuizView.id", "Quiz", "Sent back with the answer", Wired(&["let id = q.quiz.id.clone()"])),
     e("QuizView.kind", "Quiz", "Card title: Drill / Review / Warmup", Wired(&["match q.quiz.kind.as_str()"])),
-    e("QuizView.prompt", "Quiz", "\"Do:\" row", Wired(&["if let Some(p) = &q.quiz.prompt"])),
+    e("QuizView.prompt", "Quiz", "\"Do:\" row", Wired(&["prompt: q.quiz.prompt.clone()", "if let Some(p) = q.prompt"])),
     e("QuizView.question", "Quiz", "Question (bold)", Wired(&["q.quiz.question.clone()"])),
     e("QuizView.options", "Quiz", "Shuffled clickable options", Wired(&["q.quiz.options[orig]"])),
     e("QuizView.concept", "Quiz", "\"concept · …\" line", Wired(&["format!(\"concept · {}\", q.quiz.concept)"])),
     e("ClientMsg.QuizAnswer", "Quiz", "Click an option (once)", Wired(&["ClientMsg::QuizAnswer { quiz_id: id.clone(), choice: orig }"])),
     e("UiMsg.QuizResult", "Quiz", "Marks the answer; shows \"Continue →\"", Wired(&["UiMsg::QuizResult { quiz_id, correct, correct_index, explanation }"])),
     e("UiMsg.QuizResult.quiz_id", "Quiz", "Ignored unless it matches the shown quiz", Wired(&["q.quiz.id == quiz_id"])),
-    e("UiMsg.QuizResult.correct", "Quiz", "\"Correct.\" / \"Not quite — the green one holds.\"", Wired(&["if *correct { \"Correct.\" }"])),
+    e("UiMsg.QuizResult.correct", "Quiz", "\"Correct.\" / \"Not quite — the green one holds.\"", Wired(&["result_line(*correct)", "if correct { \"Correct.\" }", "child(r.line)"])),
     e("UiMsg.QuizResult.correct_index", "Quiz", "Correct option turns green", Wired(&["Some((_, right, _)) if orig == *right"])),
-    e("UiMsg.QuizResult.explanation", "Quiz", "Dim explanation line", Wired(&["if let Some(e) = expl"])),
-    e("ClientMsg.Advance", "Quiz", "\"Continue →\" button", Wired(&["this.send(ClientMsg::Advance)"])),
+    e("UiMsg.QuizResult.explanation", "Quiz", "Dim explanation line", Wired(&["explanation: expl.clone()", "if let Some(e) = r.explanation"])),
+    e("ClientMsg.Advance", "Quiz", "\"Continue →\" button", Wired(&["msg: ClientMsg::Advance", "this.send(b.msg.clone())"])),
     // ── Glossary ──
     e("UiMsg.UpsertGlossary", "Glossary", "Glossary & Speech card, replaced whole", Wired(&["UiMsg::UpsertGlossary(g) => self.glossary = g"])),
-    e("GlossaryView.trigger_words", "Glossary", "\"This slice\" word pills", Wired(&["g.trigger_words.iter()"])),
-    e("GlossaryView.say_this_not_that", "Glossary", "\"Not: / Say:\" pairs", Wired(&["for s in &g.say_this_not_that"])),
-    e("GlossaryView.story", "Glossary", "\"Latest story\" (italic), under Earned", Wired(&["if let Some(story) = &g.story"])),
-    e("GlossaryView.terms", "Glossary", "Earned terms with definitions", Wired(&["for e in &g.terms"])),
+    e("GlossaryView.trigger_words", "Glossary", "\"This slice\" word pills", Wired(&["trigger_words: g.trigger_words.clone()", "g.trigger_words.iter()"])),
+    e("GlossaryView.say_this_not_that", "Glossary", "\"Not: / Say:\" pairs", Wired(&["g.say_this_not_that.iter().map(", "for (avoid, say) in g.swaps"])),
+    e("GlossaryView.story", "Glossary", "\"Latest story\" (italic), under Earned", Wired(&["story: g.story.clone()", "if let Some(story) = g.story"])),
+    e("GlossaryView.terms", "Glossary", "Earned terms with definitions", Wired(&["g.terms.iter()", "for e in g.terms"])),
     e("GlossaryEntry.term", "Glossary", "Term (bold)", Wired(&["format!(\"{}: \", e.term)"])),
     e("GlossaryEntry.definition", "Glossary", "Definition", Wired(&["e.definition.clone()"])),
     e("GlossaryEntry.avoid", "Glossary", "\"avoid: …\" line", Wired(&["e.avoid.join(\", \")"])),

@@ -9,6 +9,7 @@ mod settings;
 #[cfg(test)]
 mod surface;
 mod terminal;
+mod view;
 mod workspace;
 
 use gpui::{div, prelude::*, px, relative, rgb, size, App, Application, Bounds, Context, Entity, TitlebarOptions, Window, WindowBounds, WindowOptions};

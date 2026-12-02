@@ -1,0 +1,9 @@
+Online {
+    markdown: "An **answer** with `code`",
+    busy: true,
+    input: InputView {
+        text: "how do I▏",
+        tone: Text,
+        focused: true,
+    },
+}

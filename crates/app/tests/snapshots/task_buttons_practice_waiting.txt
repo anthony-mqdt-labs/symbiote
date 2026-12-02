@@ -1,0 +1,22 @@
+[
+    Button {
+        id: "run-probe",
+        label: "Run probe",
+        msg: RunProbe,
+        enabled: true,
+    },
+    Button {
+        id: "Show map",
+        label: "Show map",
+        msg: ShowMap,
+        enabled: true,
+    },
+    Button {
+        id: "Practice",
+        label: "Working…",
+        msg: Practice {
+            topic: None,
+        },
+        enabled: false,
+    },
+]

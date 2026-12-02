@@ -1,0 +1,119 @@
+Some(
+    TaskView {
+        pin_notice: None,
+        anchor: Some(
+            [
+                "You built Validate.",
+                "Now: retries.",
+            ],
+        ),
+        capstone: Some(
+            "Ring 1 · core — A durable job queue",
+        ),
+        slice: Some(
+            SliceView {
+                title: "01-retry · Retry failed jobs with backoff",
+                status: "RED",
+                status_tone: Red,
+                files: Some(
+                    "files: queue/retry.go, queue/retry_test.go",
+                ),
+                probe_cmd: "go test -run TestRetry ./queue/",
+                steps: [
+                    StepView {
+                        mark: "✓",
+                        mark_tone: Green,
+                        text: "Run the probe and read the `red`",
+                        text_tone: Dim,
+                    },
+                    StepView {
+                        mark: "▸",
+                        mark_tone: Accent,
+                        text: "Add **Retry**",
+                        text_tone: Text,
+                    },
+                    StepView {
+                        mark: "○",
+                        mark_tone: Dim,
+                        text: "Re-run the probe",
+                        text_tone: Text,
+                    },
+                ],
+                checks: [
+                    CheckView {
+                        status: "pass",
+                        tone: Green,
+                        label: "go vet",
+                        copy: "go vet ./...",
+                        output: None,
+                    },
+                    CheckView {
+                        status: "fail",
+                        tone: Red,
+                        label: "gofmt clean",
+                        copy: "test -z \"$(gofmt -l . | tee /dev/stderr)\"",
+                        output: Some(
+                            "l1\nl2\nl3\nl4\nl5\nl6",
+                        ),
+                    },
+                    CheckView {
+                        status: "running",
+                        tone: Accent,
+                        label: "clippy",
+                        copy: "cargo clippy",
+                        output: None,
+                    },
+                    CheckView {
+                        status: "pending",
+                        tone: Dim,
+                        label: "! grep -n TODO queue/",
+                        copy: "! grep -n TODO queue/",
+                        output: None,
+                    },
+                ],
+            },
+        ),
+        hint: Some(
+            "Wrap with %w.",
+        ),
+        stderr_pointer: Some(
+            "retry_test.go:14: got 0 retries\nwant 3",
+        ),
+        lsp_errors: [
+            "nvim lsp · queue/retry.go: 2 errors",
+            "nvim lsp · queue/job.go: 1 error",
+        ],
+        lesson: Some(
+            "A retry loop:\n  for i := 0; i < n; i++ { ... }",
+        ),
+        notice: Some(
+            "Parked 00-anchor; moved on.",
+        ),
+        quiz_pointer: None,
+        reviews: Some(
+            "2 reviews due · 1 misconception to revisit",
+        ),
+        buttons: [
+            Button {
+                id: "run-probe",
+                label: "Run probe",
+                msg: RunProbe,
+                enabled: true,
+            },
+            Button {
+                id: "Show map",
+                label: "Show map",
+                msg: ShowMap,
+                enabled: true,
+            },
+            Button {
+                id: "Practice",
+                label: "Practice",
+                msg: Practice {
+                    topic: None,
+                },
+                enabled: true,
+            },
+        ],
+    },
+)

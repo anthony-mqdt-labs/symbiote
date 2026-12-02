@@ -1,0 +1,29 @@
+Some(
+    TaskView {
+        pin_notice: None,
+        anchor: None,
+        capstone: None,
+        slice: None,
+        hint: None,
+        stderr_pointer: None,
+        lsp_errors: [],
+        lesson: None,
+        notice: None,
+        quiz_pointer: None,
+        reviews: None,
+        buttons: [
+            Button {
+                id: "run-probe",
+                label: "Run probe",
+                msg: RunProbe,
+                enabled: true,
+            },
+            Button {
+                id: "Show map",
+                label: "Show map",
+                msg: ShowMap,
+                enabled: true,
+            },
+        ],
+    },
+)

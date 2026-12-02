@@ -1,0 +1,197 @@
+# go_tier0 step 5: run_probe
+Screen {
+    header: HeaderView {
+        pill: "Tier 0",
+        pill_tone: Amber,
+    },
+    focus: Offline {
+        label: "No assistant connected — drills and probes still work. Connect one in Settings ⚙",
+    },
+    connection: None,
+    picker: None,
+    task: Some(
+        TaskView {
+            pin_notice: None,
+            anchor: None,
+            capstone: Some(
+                "Ring 0 · anchor — A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
+            ),
+            slice: Some(
+                SliceView {
+                    title: "00-anchor · Make Job.Validate reject empty and whitespace-only IDs",
+                    status: "GREEN",
+                    status_tone: Green,
+                    files: Some(
+                        "files: queue/validate.go, queue/validate_test.go",
+                    ),
+                    probe_cmd: "go test -run TestValidate ./queue/",
+                    steps: [
+                        StepView {
+                            mark: "✓",
+                            mark_tone: Green,
+                            text: "Run `go test -run TestValidate ./queue/` and read the red",
+                            text_tone: Dim,
+                        },
+                        StepView {
+                            mark: "✓",
+                            mark_tone: Green,
+                            text: "Edit queue/validate.go until the probe is green",
+                            text_tone: Dim,
+                        },
+                        StepView {
+                            mark: "✓",
+                            mark_tone: Green,
+                            text: "Static checks clean",
+                            text_tone: Dim,
+                        },
+                        StepView {
+                            mark: "▸",
+                            mark_tone: Accent,
+                            text: "Drill: Wrap the error as fmt.Errorf(\"validate: %w\", ErrMissingID) and re-run the probe. It stays green — see why.",
+                            text_tone: Text,
+                        },
+                    ],
+                    checks: [
+                        CheckView {
+                            status: "pass",
+                            tone: Green,
+                            label: "go vet",
+                            copy: "go vet ./...",
+                            output: None,
+                        },
+                        CheckView {
+                            status: "pass",
+                            tone: Green,
+                            label: "gofmt clean",
+                            copy: "test -z \"$(gofmt -l . | tee /dev/stderr)\"",
+                            output: None,
+                        },
+                    ],
+                },
+            ),
+            hint: None,
+            stderr_pointer: None,
+            lsp_errors: [],
+            lesson: None,
+            notice: None,
+            quiz_pointer: Some(
+                "Quiz ready ↓",
+            ),
+            reviews: None,
+            buttons: [
+                Button {
+                    id: "run-probe",
+                    label: "Run probe",
+                    msg: RunProbe,
+                    enabled: true,
+                },
+                Button {
+                    id: "Show map",
+                    label: "Show map",
+                    msg: ShowMap,
+                    enabled: true,
+                },
+                Button {
+                    id: "Practice",
+                    label: "Practice",
+                    msg: Practice {
+                        topic: None,
+                    },
+                    enabled: true,
+                },
+            ],
+        },
+    ),
+    aids: [],
+    quiz: Some(
+        QuizCardView {
+            title: "Drill",
+            concept: Some(
+                "concept · sentinel-errors",
+            ),
+            prompt: Some(
+                "Wrap the error as fmt.Errorf(\"validate: %w\", ErrMissingID) and re-run the probe. It stays green — see why.",
+            ),
+            question: "Validate now returns fmt.Errorf(\"validate: %w\", ErrMissingID). What does errors.Is(err, ErrMissingID) report?",
+            options: [
+                OptionView {
+                    text: "true — %w keeps ErrMissingID in the chain errors.Is walks",
+                    choice: 0,
+                    state: Open(
+                        Some(
+                            QuizAnswer {
+                                quiz_id: "00-anchor:drill",
+                                choice: 0,
+                            },
+                        ),
+                    ),
+                },
+                OptionView {
+                    text: "false — the wrapped error is a different value",
+                    choice: 1,
+                    state: Open(
+                        Some(
+                            QuizAnswer {
+                                quiz_id: "00-anchor:drill",
+                                choice: 1,
+                            },
+                        ),
+                    ),
+                },
+                OptionView {
+                    text: "true, but only if the messages are identical",
+                    choice: 2,
+                    state: Open(
+                        Some(
+                            QuizAnswer {
+                                quiz_id: "00-anchor:drill",
+                                choice: 2,
+                            },
+                        ),
+                    ),
+                },
+                OptionView {
+                    text: "it panics because err is not comparable",
+                    choice: 3,
+                    state: Open(
+                        Some(
+                            QuizAnswer {
+                                quiz_id: "00-anchor:drill",
+                                choice: 3,
+                            },
+                        ),
+                    ),
+                },
+            ],
+            result: None,
+            advance: None,
+        },
+    ),
+    glossary: GlossaryCardView {
+        slice_empty: None,
+        trigger_words: [
+            "sentinel error",
+            "errors.Is",
+            "input validation",
+        ],
+        swaps: [
+            (
+                "“it checks if the string is bad”",
+                "“Validate returns the ErrMissingID sentinel, so callers branch with errors.Is instead of string matching”",
+            ),
+        ],
+        earned_empty: None,
+        story: Some(
+            "Jobs with blank IDs could slip into the queue and collide downstream. I added a Validate method returning a sentinel error, verified with a table-driven test that errors.Is matches it.",
+        ),
+        terms: [
+            TermView {
+                term: "Sentinel error: ",
+                definition: "A package-level error value (var ErrX = errors.New(...)) that callers match with errors.Is.",
+                avoid: Some(
+                    "avoid: error string, error code",
+                ),
+            },
+        ],
+    },
+}

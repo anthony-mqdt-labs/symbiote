@@ -1,0 +1,28 @@
+Screen {
+    header: HeaderView {
+        pill: "Tier 0",
+        pill_tone: Amber,
+    },
+    focus: Offline {
+        label: "connecting…",
+    },
+    connection: Some(
+        "Starting the symbiote daemon…",
+    ),
+    picker: None,
+    task: None,
+    aids: [],
+    quiz: None,
+    glossary: GlossaryCardView {
+        slice_empty: Some(
+            "Words to use appear here when a slice starts.",
+        ),
+        trigger_words: [],
+        swaps: [],
+        earned_empty: Some(
+            "Terms are earned: they appear here when a slice goes green.",
+        ),
+        story: None,
+        terms: [],
+    },
+}
