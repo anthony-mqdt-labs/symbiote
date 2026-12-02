@@ -2,7 +2,7 @@
 //! deterministic: no GPUI types, so the same `Graph` always yields the same `Layout`.
 //! Layered (Sugiyama-lite): longest-path layers, barycenter ordering, rows wrap at `max_w`.
 
-use symbiote_core::model::Graph;
+use symbiote_core::model::{Graph, GraphNode};
 
 /// Above this the card falls back to the text lines (`aid::diagram_lines`).
 pub const MAX_NODES: usize = 40;
@@ -102,11 +102,13 @@ pub fn layout(g: &Graph, max_w: f32) -> Layout {
 
     let box_max = MAX_BOX_W.min(max_w).max(MIN_BOX_W);
     let max_chars = ((box_max - PAD_X) / CHAR_W).floor().max(1.0) as usize;
+    let shown = display_labels(&nodes.iter().map(|&nd| nd.clone()).collect::<Vec<_>>());
     let mut boxes: Vec<NodeBox> = nodes
         .iter()
-        .map(|nd| {
-            let count = nd.label.chars().count();
-            let label = if count > max_chars { nd.label.chars().take(max_chars - 1).chain(['…']).collect() } else { nd.label.clone() };
+        .zip(shown)
+        .map(|(nd, full)| {
+            let count = full.chars().count();
+            let label = if count > max_chars { full.chars().take(max_chars - 1).chain(['…']).collect() } else { full };
             let w = (label.chars().count() as f32 * CHAR_W + PAD_X).clamp(MIN_BOX_W, box_max);
             NodeBox { id: nd.id.clone(), label, x: 0.0, y: 0.0, w, h: BOX_H }
         })
@@ -186,6 +188,34 @@ pub fn layout(g: &Graph, max_w: f32) -> Layout {
     }
     let width = boxes.iter().map(|b| b.x + b.w).fold(0.0, f32::max);
     Layout { nodes: boxes, edges: segs, width, height: (y - GAP_Y).max(0.0), too_big: false, layers: layer }
+}
+
+/// Labels to show per node, parallel to `nodes`. Unique labels stay as-is; a label shared with a
+/// node of a different id becomes the shortest `/`-suffix of its id that no such node shares
+/// (`src/key.rs` vs `tests/key.rs`), or the whole id if none does.
+pub fn display_labels(nodes: &[GraphNode]) -> Vec<String> {
+    // Byte index where the last `k` segments of `id` start (0 = whole id).
+    let suffix = |id: &str, k: usize| id.rmatch_indices('/').nth(k - 1).map_or(0, |(i, _)| i + 1);
+    nodes
+        .iter()
+        .map(|n| {
+            let rivals: Vec<&str> = nodes.iter().filter(|m| m.label == n.label && m.id != n.id).map(|m| m.id.as_str()).collect();
+            if rivals.is_empty() {
+                return n.label.clone();
+            }
+            let segs = n.id.split('/').count();
+            (1..=segs)
+                .map(|k| &n.id[suffix(&n.id, k)..])
+                .find(|s| rivals.iter().all(|r| *r != *s && !r.ends_with(&format!("/{s}"))))
+                .unwrap_or(&n.id)
+                .to_string()
+        })
+        .collect()
+}
+
+/// First line of the text fallback when the graph is too big to draw.
+pub fn fallback_header(files: usize) -> String {
+    format!("{files} files — too many to draw; showing connections as text")
 }
 
 /// Edge kinds present in the layout, sorted: the legend shows only these.
@@ -303,6 +333,55 @@ mod tests {
         let mut g = graph(&["a", "b", "c"], &[("a", "b"), ("b", "c")]);
         g.edges[1].kind = "imports".into();
         assert_eq!(legend_kinds(&layout(&g, 400.0)), ["calls", "imports"]);
+    }
+
+    fn gn(id: &str) -> GraphNode {
+        GraphNode { id: id.into(), label: id.rsplit('/').next().unwrap().into() }
+    }
+
+    fn labels(ids: &[&str]) -> Vec<String> {
+        display_labels(&ids.iter().map(|i| gn(i)).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn display_labels_unique_names_stay_short() {
+        assert_eq!(labels(&["src/main.rs", "src/lib.rs", "a/b/c/util.rs"]), ["main.rs", "lib.rs", "util.rs"]);
+    }
+
+    #[test]
+    fn display_labels_src_vs_tests() {
+        assert_eq!(labels(&["src/key.rs", "tests/key.rs", "src/main.rs"]), ["src/key.rs", "tests/key.rs", "main.rs"]);
+        assert_eq!(labels(&["src/index/mod.rs", "src/mod.rs"]), ["index/mod.rs", "src/mod.rs"]);
+    }
+
+    #[test]
+    fn display_labels_three_way_collision_needs_two_segments() {
+        assert_eq!(labels(&["a/src/x.rs", "b/src/x.rs", "tests/x.rs"]), ["a/src/x.rs", "b/src/x.rs", "tests/x.rs"]);
+        assert_eq!(labels(&["a/x.rs", "b/x.rs", "c/x.rs"]), ["a/x.rs", "b/x.rs", "c/x.rs"]);
+    }
+
+    #[test]
+    fn display_labels_deeply_nested() {
+        assert_eq!(labels(&["p/q/r/s/t/mod.rs", "p/q/r/z/t/mod.rs", "mod.rs"]), ["s/t/mod.rs", "z/t/mod.rs", "mod.rs"]);
+        // One id is a suffix of another: the shorter falls back to its whole id.
+        assert_eq!(labels(&["x/mod.rs", "y/x/mod.rs"]), ["x/mod.rs", "y/x/mod.rs"]);
+        // Duplicate ids are the same file, not a collision.
+        assert_eq!(labels(&["src/a.rs", "src/a.rs"]), ["a.rs", "a.rs"]);
+    }
+
+    #[test]
+    fn colliding_box_labels_are_distinct_and_deterministic() {
+        let g = Graph { nodes: vec![gn("tests/key.rs"), gn("src/key.rs"), gn("src/main.rs")], edges: vec![] };
+        let l = layout(&g, 400.0);
+        assert_eq!(l, layout(&g, 400.0));
+        assert_eq!(node(&l, "src/key.rs").label, "src/key.rs");
+        assert_eq!(node(&l, "tests/key.rs").label, "tests/key.rs");
+        assert_eq!(node(&l, "src/main.rs").label, "main.rs");
+    }
+
+    #[test]
+    fn fallback_header_says_why() {
+        assert_eq!(fallback_header(57), "57 files — too many to draw; showing connections as text");
     }
 
     #[test]

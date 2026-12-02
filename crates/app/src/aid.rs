@@ -82,19 +82,28 @@ impl Aids {
     }
 }
 
-/// Static text form of a diagram: one sorted `from ─kind→ to` line per edge (node labels where
-/// known), then nodes with no edges, capped at `MAX_DIAGRAM_LINES` plus a "+N more" line.
+/// Static text form of a diagram: a "too many to draw" header when over `diagram::MAX_NODES`
+/// files, then one sorted `from ─kind→ to` line per edge (display labels where known, see
+/// `diagram::display_labels`), then nodes with no edges, capped at `MAX_DIAGRAM_LINES` plus a
+/// "+N more" line. Sorted throughout, so input order never changes the output.
 pub fn diagram_lines(g: &Graph) -> Vec<String> {
-    let label = |id: &str| g.nodes.iter().find(|n| n.id == id).map_or(id, |n| n.label.as_str()).to_string();
+    let shown = crate::diagram::display_labels(&g.nodes);
+    let label = |id: &str| g.nodes.iter().position(|n| n.id == id).map_or(id, |i| shown[i].as_str()).to_string();
     let mut lines: Vec<String> = g.edges.iter().map(|e| format!("{} ─{}→ {}", label(&e.from), e.kind, label(&e.to))).collect();
     lines.sort();
-    let mut lone: Vec<String> = g.nodes.iter().filter(|n| !g.edges.iter().any(|e| e.from == n.id || e.to == n.id)).map(|n| n.label.clone()).collect();
+    lines.dedup();
+    let mut lone: Vec<String> = g.nodes.iter().filter(|n| !g.edges.iter().any(|e| e.from == n.id || e.to == n.id)).map(|n| label(&n.id)).collect();
     lone.sort();
+    lone.dedup();
     lines.extend(lone);
     if lines.len() > MAX_DIAGRAM_LINES {
         let more = lines.len() - MAX_DIAGRAM_LINES;
         lines.truncate(MAX_DIAGRAM_LINES);
         lines.push(format!("+{more} more"));
+    }
+    let files: std::collections::BTreeSet<&str> = g.nodes.iter().map(|n| n.id.as_str()).collect();
+    if files.len() > crate::diagram::MAX_NODES {
+        lines.insert(0, crate::diagram::fallback_header(files.len()));
     }
     lines
 }
@@ -252,5 +261,25 @@ mod tests {
         let lines = diagram_lines(&big);
         assert_eq!(lines.len(), MAX_DIAGRAM_LINES + 1);
         assert_eq!(lines.last().unwrap(), "+10 more");
+    }
+
+    #[test]
+    fn too_big_fallback_has_header_qualified_labels_and_stable_cap() {
+        let n = |id: &str| GraphNode { id: id.into(), label: id.rsplit('/').next().unwrap().into() };
+        let e = |f: &str, t: &str| GraphEdge { from: f.into(), to: t.into(), kind: "imports".into() };
+        let mut nodes: Vec<GraphNode> = (0..45).map(|i| n(&format!("src/z{i:02}.rs"))).collect();
+        nodes.extend([n("src/main.rs"), n("src/index/mod.rs"), n("src/mod.rs")]);
+        let mut edges = vec![e("src/main.rs", "src/index/mod.rs"), e("src/main.rs", "src/mod.rs")];
+        edges.extend((0..45).map(|i| e("src/main.rs", &format!("src/z{i:02}.rs"))));
+        let lines = diagram_lines(&Graph { nodes: nodes.clone(), edges: edges.clone() });
+        assert_eq!(lines[0], "48 files — too many to draw; showing connections as text");
+        assert!(lines.contains(&"main.rs ─imports→ index/mod.rs".to_string()), "{lines:?}");
+        assert!(lines.contains(&"main.rs ─imports→ src/mod.rs".to_string()), "{lines:?}");
+        assert_eq!(lines.len(), 1 + MAX_DIAGRAM_LINES + 1);
+        assert_eq!(lines.last().unwrap(), "+17 more");
+        // Input order never changes the output.
+        nodes.reverse();
+        edges.reverse();
+        assert_eq!(diagram_lines(&Graph { nodes, edges }), lines);
     }
 }
