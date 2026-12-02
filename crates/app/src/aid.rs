@@ -2,6 +2,7 @@
 //! aid cards. In memory only — never persisted, gone on restart. Drill answers are local practice:
 //! this module holds no client and sends nothing, so practice can never count as proof.
 
+use std::time::{Duration, Instant};
 use symbiote_core::model::{Aid, AidBody, Config, Graph};
 
 pub const MAX_PINNED: usize = 3;
@@ -106,6 +107,47 @@ pub fn diagram_lines(g: &Graph) -> Vec<String> {
         lines.insert(0, crate::diagram::fallback_header(files.len()));
     }
     lines
+}
+
+/// Dim line under a practice drill's question, so it never reads as the graded quiz.
+pub const PRACTICE_NOTE: &str = "Practice — doesn't count toward the slice.";
+
+/// Every drill aid is practice (graded drills come as `Quiz`, not as an aid): it gets the
+/// coloured "practice" pill and `PRACTICE_NOTE`. Other aid kinds get neither.
+pub fn is_practice(body: &AidBody) -> bool {
+    matches!(body, AidBody::Drill(_))
+}
+
+/// How long the Practice button stays in "working…" with no answer from the daemon.
+pub const PRACTICE_WAIT: Duration = Duration::from_secs(20);
+
+/// Practice button feedback: idle → waiting(started_at) on click → idle when a practice aid
+/// arrives or `PRACTICE_WAIT` passes. Local UI state only.
+#[derive(Default)]
+pub struct PracticeButton {
+    since: Option<Instant>,
+}
+
+impl PracticeButton {
+    pub fn waiting(&self, now: Instant) -> bool {
+        self.since.is_some_and(|t| now.duration_since(t) < PRACTICE_WAIT)
+    }
+
+    /// `true` if the click should go to the daemon; `false` while already waiting.
+    pub fn click(&mut self, now: Instant) -> bool {
+        if self.waiting(now) {
+            return false;
+        }
+        self.since = Some(now);
+        true
+    }
+
+    /// The daemon's practice answer: a drill or steps aid whose id starts with "practice".
+    pub fn on_aid(&mut self, aid: &Aid) {
+        if aid.id.starts_with("practice") && matches!(aid.body, AidBody::Drill(_) | AidBody::Steps(_)) {
+            self.since = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -245,6 +287,39 @@ mod tests {
         a.push(drill("e"));
         assert_eq!(a.answer("e", 0), Some(Practice { chosen: 0, correct: true }));
         assert_eq!(a.answer("missing", 0), None);
+    }
+
+    #[test]
+    fn only_drill_aids_get_the_practice_marker() {
+        assert!(is_practice(&drill("practice").body));
+        assert!(!is_practice(&steps("practice", "P").body));
+        assert!(PRACTICE_NOTE.contains("doesn't count"));
+    }
+
+    #[test]
+    fn practice_button_waits_until_aid_or_timeout() {
+        let t0 = Instant::now();
+        let mut b = PracticeButton::default();
+        assert!(!b.waiting(t0));
+        assert!(b.click(t0));
+        assert!(b.waiting(t0 + Duration::from_secs(5)));
+        // Repeat click while waiting is swallowed.
+        assert!(!b.click(t0 + Duration::from_secs(5)));
+        // Unrelated aids don't end the wait.
+        b.on_aid(&steps("hint", "H"));
+        b.on_aid(&drill("other"));
+        assert!(b.waiting(t0 + Duration::from_secs(6)));
+        // The practice answer does.
+        b.on_aid(&drill("practice"));
+        assert!(!b.waiting(t0 + Duration::from_secs(6)));
+        // Steps fallback ends it too.
+        assert!(b.click(t0));
+        b.on_aid(&steps("practice", "P"));
+        assert!(!b.waiting(t0));
+        // Timeout: idle again, clickable again.
+        assert!(b.click(t0));
+        assert!(!b.waiting(t0 + PRACTICE_WAIT));
+        assert!(b.click(t0 + PRACTICE_WAIT));
     }
 
     /// Practice is not proof: the non-test half of this module must have no route to the daemon.

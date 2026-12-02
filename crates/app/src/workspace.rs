@@ -1,12 +1,13 @@
 //! Collaborative Workspace pane: Focus Region (Tier 1) + the pinned Phase 1 UI objects.
 //! Not a chat log — every object is replaced in place by typed daemon messages.
 
-use crate::aid::{diagram_lines, Aids};
+use crate::aid::{diagram_lines, is_practice, Aids, PracticeButton, PRACTICE_NOTE, PRACTICE_WAIT};
 use crate::client::Client;
 use crate::diagram::{self, Layout};
 use crate::terminal::TerminalView;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
+use std::time::Instant;
 use gpui::{canvas, div, point, prelude::*, px, rgb, PathBuilder, AnyElement, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
 use symbiote_core::model::*;
 
@@ -46,6 +47,7 @@ pub struct WorkspaceView {
     conn_error: Option<String>,
     /// Ephemeral, flag-gated; empty (and unrendered) while `generative_aids` is off.
     aids: Aids,
+    practice_btn: PracticeButton,
     /// From the last `ConfigChanged`; gates the Task-card trigger buttons.
     flags: Flags,
     /// Last `ConfigChanged` in full, for the Settings card.
@@ -247,6 +249,7 @@ impl WorkspaceView {
             connected: false,
             conn_error: None,
             aids: Aids::default(),
+            practice_btn: PracticeButton::default(),
             flags: Flags::default(),
             config: Config::default(),
             settings_open: crate::settings::open_by_default(),
@@ -301,7 +304,10 @@ impl WorkspaceView {
                 self.flags = config.flags.clone();
                 self.config = config;
             }
-            UiMsg::PushAid { aid } => self.aids.push(aid),
+            UiMsg::PushAid { aid } => {
+                self.practice_btn.on_aid(&aid);
+                self.aids.push(aid);
+            }
             UiMsg::ControlResult { .. } => {}
         }
         cx.notify();
@@ -642,7 +648,28 @@ impl WorkspaceView {
                 .gap_2()
                 .child(button("run-probe", "Run probe", ACCENT).on_click(cx.listener(|this, _, _, _| this.send(ClientMsg::RunProbe))))
                 // Not tied to the input bar, so these work in Tier 0. Empty while both flags are off.
-                .children(task_buttons(&self.flags, !t.slice_id.is_empty()).into_iter().map(|(label, msg)| button(label, label, ACCENT).on_click(cx.listener(move |this, _, _, _| this.send(msg.clone()))))),
+                .children(task_buttons(&self.flags, !t.slice_id.is_empty()).into_iter().map(|(label, msg)| {
+                    let is_practice = matches!(msg, ClientMsg::Practice { .. });
+                    if is_practice && self.practice_btn.waiting(Instant::now()) {
+                        // No click handler: disabled until the practice aid lands or the wait times out.
+                        return button(label, "Working…", DIM).cursor_default();
+                    }
+                    button(label, label, ACCENT).on_click(cx.listener(move |this, _, _, cx| {
+                        if is_practice {
+                            if !this.practice_btn.click(Instant::now()) {
+                                return;
+                            }
+                            // Repaint when the wait expires so the button comes back on its own.
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(PRACTICE_WAIT).await;
+                                let _ = this.update(cx, |_, cx| cx.notify());
+                            })
+                            .detach();
+                            cx.notify();
+                        }
+                        this.send(msg.clone());
+                    }))
+                })),
         );
         Some(c.into_any_element())
     }
@@ -737,10 +764,9 @@ impl WorkspaceView {
         // Newest first: the aid just asked for is the one under the Task card.
         for (i, p) in self.aids.pinned().iter().rev().enumerate() {
             let id = p.aid.id.clone();
-            let is_drill = matches!(p.aid.body, AidBody::Drill(_));
             let mut right = div().flex().items_center().gap_2();
-            if is_drill {
-                right = right.child(pill("practice", DIM));
+            if is_practice(&p.aid.body) {
+                right = right.child(pill("practice", AMBER));
             }
             right = right.child(button("dismiss", "×", DIM).on_click(cx.listener({
                 let id = id.clone();
@@ -764,6 +790,9 @@ impl WorkspaceView {
                 }
                 AidBody::Drill(q) => {
                     c = c.child(div().font_weight(FontWeight::BOLD).child(q.question.clone()));
+                    if is_practice(&p.aid.body) {
+                        c = c.child(div().text_xs().text_color(rgb(DIM)).child(PRACTICE_NOTE));
+                    }
                     for (pos, &orig) in p.order.iter().enumerate() {
                         let mut opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(q.options[orig].clone());
                         opt = match p.practice {
