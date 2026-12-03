@@ -99,6 +99,11 @@ def replay(app, out, journey, smoke=False):
             subprocess.run(["sips", "-Z", "1440", png], check=True, stdout=subprocess.DEVNULL)  # halve repo weight
             if not png.exists():
                 sys.exit(f"{journey}: no screenshot for step {n}")
+            # Every recorded step changes the screen, so a shot identical to the first is a stale
+            # frame: GPUI stopped drawing because another window covered this one.
+            first = out / journey / f"{min(steps):02}.png"
+            if n != min(steps) and png.read_bytes() == first.read_bytes():
+                sys.exit(f"{journey}: step {n} looks like step {min(steps)} (window covered? keep it in front)")
             shots.append({"journey": journey, "step": n, "title": titles.get(n, ""), "file": f"{journey}/{n:02}.png"})
             print(f"{journey} step {n:2}: {titles.get(n, '')}")
     finally:
