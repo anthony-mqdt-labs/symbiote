@@ -99,15 +99,28 @@ endpoints = [
 Never put keys in the file or in the URL — URLs with `?query` are rejected. Saves are picked up
 within ~5 seconds; a bad edit is rejected and the previous config stays live.
 
+## The side pane
+
+From top to bottom:
+
+- **Status band:** red while the probe fails, green when it passes, amber while it runs. It shows
+  the probe command, **Run probe**, **Run in terminal** and **Copy**, and the first useful line of
+  the failure.
+- **Task:** what the slice asks for, the **Next:** step, and your progress (✓ done, ● now, ○ to do).
+- **Help, Map, Practice:** one card at a time; use ‹ › to page. A dot on a tab means a new card
+  arrived there.
+- **Say:** the words for this slice. Click to open the full glossary and your stories.
+- **Ask:** questions to the assistant (Tier 1). Type `/` to see the commands.
+
 ## Architecture map, practice and experimental features
 
-**Show map** (on the Task card) draws how your project's Go, Rust or TypeScript files depend on each
+**Show map** (in the Map tab) draws how your project's Go, Rust or TypeScript files depend on each
 other — it is built locally from your files and works offline. It is on by default. It never maps
 your home folder or `/`, and never looks inside Documents, Desktop, Downloads or Library; open a
 project folder instead. With an assistant connected (Tier 1), Show map also asks for a short note on
 the seams between files — that request sends file paths and the usual learner context (see Privacy).
 
-**Practice** (on the Task card) shows a practice question for the current slice. It never counts
+**Practice** (in the Practice tab) shows a practice question for the current slice. It never counts
 toward the slice — the card says so — and your answer stays in the app. With an assistant
 connected, `/drill <topic>` asks it for a practice question on any topic and `/diagram <topic>`
 for a small concept diagram (both labelled "(assistant)"). If you get stuck on the same failure,
@@ -115,7 +128,8 @@ Symbiote may offer practice once per slice; it never does right after you return
 Practice is on by default.
 
 **Assistant cards** (Tier 1 only): when you ask a question, `/hint` or `/wait-what`, the
-assistant may pin a small card — steps, a practice question or a diagram — beside its answer.
+assistant may add a small card (steps, a practice question or a diagram) to the Help, Practice or
+Map tab.
 These cards are titled "(assistant)", never replace the map or practice cards, and are the first
 to go when the dock is full. Model-written practice questions say "Assistant-written — may be
 wrong." Nothing the assistant pins counts toward the slice. On by default.
