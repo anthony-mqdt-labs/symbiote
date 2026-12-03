@@ -56,7 +56,8 @@ Workspace UI objects are implemented sequentially—each brought to production q
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Desktop split-pane topology, embedded PTY + `zsh`/`fsnotify` observer, Collaborative Workspace UI objects & mutations, `.symbiote/` schemas, Tier 1 (`spark`) vs. Tier 0 fallback, JIT Slice Compiler + `_verify/` contract.
 - [WORKFLOW.md](WORKFLOW.md) — Adaptive 4-persona state machine, Speech & Engineering Story Coach, 5 Capability Rings, Cold Return Protocol, and user escape hatches.
 - [PROMPT.md](PROMPT.md) — Drop-in `SYMBIOTE_PROMPT` for agentic collaborators (`AGENTS.md` / `CLAUDE.md`).
-- [STATUS.md](STATUS.md) — Current implementation status, verification evidence, productization gaps, and open decisions.
+- [STATUS.md](STATUS.md) — Lasting record: what is implemented, verification evidence, productization gaps, and the canonical open decisions. Update it when one of those facts changes, not every session.
+- [CONTINUE.md](CONTINUE.md) — Session handoff: where the last session stopped, open branches, and the next steps. Read it first when resuming; overwrite it at the end of each session. Do not put lasting facts here.
 - [BRAINSTORM-2026-11-29.md](BRAINSTORM-2026-11-29.md) — Working directions, potential features and guiding vision for Symbiote; no schema commitments until real use proves the need.
 - [ROADMAP.md](ROADMAP.md), [ARCHITECTURE-NEXT.md](ARCHITECTURE-NEXT.md), [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md) — proposed next phase: chunks, architecture and agent workflow.
 - `docs/agents/` — orchestrator, task-agent and chunk-audit prompts.

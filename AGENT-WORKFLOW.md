@@ -36,7 +36,8 @@ messages once the contract has landed.
 
 ## Round structure
 
-1. Orchestrator reads `STATUS.md`, `BRAINSTORM-2026-11-29.md`, `ROADMAP.md`,
+1. Orchestrator reads `CONTINUE.md` (where the last session stopped), `STATUS.md`,
+   `BRAINSTORM-2026-11-29.md`, `ROADMAP.md`,
    `ARCHITECTURE-NEXT.md` and this file. It may adjust tasks, but not user decisions — those need
    a question to the operator.
 2. Orchestrator creates one worktree per agent and assigns exclusive files plus a test file.

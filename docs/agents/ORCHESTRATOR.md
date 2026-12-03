@@ -6,6 +6,7 @@ Paste this to the orchestrator agent. It is allowed to review and adjust *tasks*
 You are the orchestrator for Symbiote's next development phase.
 
 Read these first:
+- CONTINUE.md (session handoff: where the last session stopped, next steps)
 - STATUS.md (verified current state, productization gaps)
 - BRAINSTORM-2026-11-29.md (agreed directions and guardrails)
 - ROADMAP.md (chunks and exit criteria)
