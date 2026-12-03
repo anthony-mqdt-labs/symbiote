@@ -79,6 +79,11 @@ The order matters: capture before changing anything.
    to say "hands off". Until it runs, the surface audit (Phase 0) and the journey goldens (Phase 2)
    are the regression net. `winshot.sh` now picks the app process's largest window, because the
    first-found window was a 500×500 auxiliary one.
+   **Render smoke (2026-12-03):** `scripts/replay-gallery.py --smoke <app> <out>` replays every
+   journey step without screenshots and fails if the app dies (~15 s, takes focus, so T2). Added
+   after the direction C prototype passed every fast check but panicked the first time a task was
+   painted (GPUI: "hover style already set"). Neither the snapshots nor `scripts/smoke.sh` paint a
+   task. Run it before merging any painter change.
 2. **Protocol freeze.** Golden transcripts per journey (normalized ids and timings). UI work should
    need no protocol changes; any it does need show up as explicit diffs.
    Done: `crates/core/tests/journeys.rs` (helpers shared with `daemon_e2e` in `tests/support/mod.rs`)

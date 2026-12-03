@@ -4,7 +4,11 @@ capture one screenshot per step. Only run when the operator asks AND says "hands
 takes focus while it runs (~20 s per journey). GPUI stops drawing occluded windows, so a background
 window never shows anything past its first frame (tried 2026-12-02: stale and blank captures).
 
-    python3 -I scripts/replay-gallery.py <symbiote-app binary> <out dir> [journey ...]
+    python3 -I scripts/replay-gallery.py [--smoke] <symbiote-app binary> <out dir> [journey ...]
+
+--smoke: no screenshots. Replays every step and fails if the app dies (a render panic only shows
+when a state is painted; tests and scripts/smoke.sh never paint a task). ~15 s, still takes focus.
+App logs go to <out dir>/logs either way.
 
 Stands in for the daemon: listens on <root>/.symbiote/symbiote.sock before the app starts, so the
 app connects instead of spawning one (client.rs). Writes <out>/<journey>/NN.png and <out>/manifest.json.
@@ -39,7 +43,7 @@ def step_titles(journey):
     return {int(m[1]): m[2].strip() for m in re.finditer(r"^## step (\d+):?(.*)$", g.read_text(), re.M)} if g.exists() else {}
 
 
-def replay(app, out, journey):
+def replay(app, out, journey, smoke=False):
     lines = (REPO / f"fixtures/journeys/{journey}.jsonl").read_text().splitlines()
     steps = {}
     for raw in lines:
@@ -66,12 +70,12 @@ def replay(app, out, journey):
             threading.Thread(target=lambda: [None for _ in f], daemon=True).start()
 
     threading.Thread(target=accept, daemon=True).start()
+    out.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, SYMBIOTE_CONFIG=str(root / "none.toml"),
-               SYMBIOTE_LOG_DIR=os.environ.get("REPLAY_LOG_DIR", str(root / "logs")), SYMBIOTE_BIN="/usr/bin/false")
+               SYMBIOTE_LOG_DIR=str(out / "logs"), SYMBIOTE_BIN="/usr/bin/false")
     proc = subprocess.Popen([app, str(root)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     shots = []
     try:
-        out.mkdir(parents=True, exist_ok=True)
         log = open(out / "winshot.log", "a")  # candidate windows per capture, to audit the pick
         deadline = time.time() + 30
         while not ui and time.time() < deadline:
@@ -84,7 +88,12 @@ def replay(app, out, journey):
         for n in sorted(steps):
             for m in steps[n]:
                 ui[0].sendall((json.dumps(m).replace("<root>", str(root)) + "\n").encode())
-            time.sleep(SETTLE_S)
+            time.sleep(0.7 if smoke else SETTLE_S)
+            if proc.poll() is not None:
+                sys.exit(f"{journey}: app exited at step {n} (code {proc.returncode}); panic in {out / 'logs'}")
+            if smoke:
+                print(f"{journey} step {n:2}: alive")
+                continue
             png = out / journey / f"{n:02}.png"
             subprocess.run([REPO / "scripts/winshot.sh", png, str(proc.pid)], check=True, stdout=subprocess.DEVNULL, stderr=log)
             subprocess.run(["sips", "-Z", "1440", png], check=True, stdout=subprocess.DEVNULL)  # halve repo weight
@@ -102,11 +111,16 @@ def replay(app, out, journey):
 
 
 def main():
-    if len(sys.argv) < 3:
+    args = [a for a in sys.argv[1:] if a != "--smoke"]
+    smoke = len(args) < len(sys.argv) - 1
+    if len(args) < 2:
         sys.exit(__doc__)
-    app, out = sys.argv[1], Path(sys.argv[2])
-    journeys = sys.argv[3:] or ["go_tier0", "go_tier1", "go_tier1_offline"]
-    shots = [s for j in journeys for s in replay(app, out, j)]
+    app, out = args[0], Path(args[1])
+    journeys = args[2:] or ["go_tier0", "go_tier1", "go_tier1_offline"]
+    shots = [s for j in journeys for s in replay(app, out, j, smoke)]
+    if smoke:
+        print(f"SMOKE OK: {len(journeys)} journeys replayed, app alive after every step")
+        return
     commit = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     (out / "manifest.json").write_text(json.dumps({"commit": commit, "inputs_sha256": inputs_hash(), "shots": shots}, indent=1) + "\n")
     print(f"{len(shots)} screenshots, manifest at {out / 'manifest.json'}")
