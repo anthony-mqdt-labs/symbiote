@@ -1,0 +1,77 @@
+DockView {
+    tabs: [
+        TabView {
+            tab: Help,
+            label: "Help",
+            active: false,
+            unread: false,
+            count: 1,
+        },
+        TabView {
+            tab: Map,
+            label: "Map",
+            active: true,
+            unread: false,
+            count: 2,
+        },
+        TabView {
+            tab: Practice,
+            label: "Practice",
+            active: false,
+            unread: false,
+            count: 0,
+        },
+    ],
+    card: Some(
+        Aid(
+            AidCardView {
+                id: "map",
+                title: "Map",
+                assistant: false,
+                practice_pill: false,
+                body: Diagram {
+                    lines: [
+                        "retry.go ─calls→ job.go",
+                    ],
+                    graph: Graph {
+                        nodes: [
+                            GraphNode {
+                                id: "retry.go",
+                                label: "retry.go",
+                            },
+                            GraphNode {
+                                id: "job.go",
+                                label: "job.go",
+                            },
+                        ],
+                        edges: [
+                            GraphEdge {
+                                from: "retry.go",
+                                to: "job.go",
+                                kind: "calls",
+                            },
+                        ],
+                    },
+                },
+            },
+        ),
+    ),
+    page: Some(
+        PageView {
+            at: "2 of 2",
+            prev: Some(
+                "aid:map-notes",
+            ),
+            next: None,
+        },
+    ),
+    empty: None,
+    action: Some(
+        Button {
+            id: "Show map",
+            label: "Show map",
+            msg: ShowMap,
+            enabled: true,
+        },
+    ),
+}

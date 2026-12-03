@@ -1,0 +1,38 @@
+DockView {
+    tabs: [
+        TabView {
+            tab: Help,
+            label: "Help",
+            active: false,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Map,
+            label: "Map",
+            active: true,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Practice,
+            label: "Practice",
+            active: false,
+            unread: false,
+            count: 0,
+        },
+    ],
+    card: None,
+    page: None,
+    empty: Some(
+        "Show map draws the files this slice touches.",
+    ),
+    action: Some(
+        Button {
+            id: "Show map",
+            label: "Show map",
+            msg: ShowMap,
+            enabled: true,
+        },
+    ),
+}

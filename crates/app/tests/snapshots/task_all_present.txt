@@ -1,24 +1,36 @@
 Some(
     TaskView {
-        pin_notice: None,
+        band: BandView {
+            status: "Failing",
+            tone: Red,
+            probe_cmd: Some(
+                "go test -run TestRetry ./queue/",
+            ),
+            run: Button {
+                id: "run-probe",
+                label: "Run probe",
+                msg: RunProbe,
+                enabled: true,
+            },
+            stderr_pointer: Some(
+                "retry_test.go:14: got 0 retries\nwant 3",
+            ),
+        },
         anchor: Some(
             [
                 "You built Validate.",
                 "Now: retries.",
             ],
         ),
-        capstone: Some(
-            "Ring 1 · core — A durable job queue",
-        ),
         slice: Some(
             SliceView {
-                title: "01-retry · Retry failed jobs with backoff",
-                status: "RED",
-                status_tone: Red,
+                title: "Retry failed jobs with backoff",
+                next: Some(
+                    "Next: Add **Retry**",
+                ),
                 files: Some(
                     "files: queue/retry.go, queue/retry_test.go",
                 ),
-                probe_cmd: "go test -run TestRetry ./queue/",
                 steps: [
                     StepView {
                         mark: "✓",
@@ -27,8 +39,8 @@ Some(
                         text_tone: Dim,
                     },
                     StepView {
-                        mark: "▸",
-                        mark_tone: Accent,
+                        mark: "●",
+                        mark_tone: Text,
                         text: "Add **Retry**",
                         text_tone: Text,
                     },
@@ -41,14 +53,14 @@ Some(
                 ],
                 checks: [
                     CheckView {
-                        status: "pass",
+                        mark: "✓",
                         tone: Green,
                         label: "go vet",
                         copy: "go vet ./...",
                         output: None,
                     },
                     CheckView {
-                        status: "fail",
+                        mark: "✗",
                         tone: Red,
                         label: "gofmt clean",
                         copy: "test -z \"$(gofmt -l . | tee /dev/stderr)\"",
@@ -57,14 +69,14 @@ Some(
                         ),
                     },
                     CheckView {
-                        status: "running",
-                        tone: Accent,
+                        mark: "●",
+                        tone: Amber,
                         label: "clippy",
                         copy: "cargo clippy",
                         output: None,
                     },
                     CheckView {
-                        status: "pending",
+                        mark: "○",
                         tone: Dim,
                         label: "! grep -n TODO queue/",
                         copy: "! grep -n TODO queue/",
@@ -73,19 +85,13 @@ Some(
                 ],
             },
         ),
-        hint: Some(
-            "Wrap with %w.",
-        ),
-        stderr_pointer: Some(
-            "retry_test.go:14: got 0 retries\nwant 3",
+        part: Some(
+            "Part 2 · core · A durable job queue",
         ),
         lsp_errors: [
             "nvim lsp · queue/retry.go: 2 errors",
             "nvim lsp · queue/job.go: 1 error",
         ],
-        lesson: Some(
-            "A retry loop:\n  for i := 0; i < n; i++ { ... }",
-        ),
         notice: Some(
             "Parked 00-anchor; moved on.",
         ),
@@ -93,27 +99,5 @@ Some(
         reviews: Some(
             "2 reviews due · 1 misconception to revisit",
         ),
-        buttons: [
-            Button {
-                id: "run-probe",
-                label: "Run probe",
-                msg: RunProbe,
-                enabled: true,
-            },
-            Button {
-                id: "Show map",
-                label: "Show map",
-                msg: ShowMap,
-                enabled: true,
-            },
-            Button {
-                id: "Practice",
-                label: "Practice",
-                msg: Practice {
-                    topic: None,
-                },
-                enabled: true,
-            },
-        ],
     },
 )

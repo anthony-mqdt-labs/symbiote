@@ -1,7 +1,7 @@
 (
     HeaderView {
-        pill: "Tier 0",
-        pill_tone: Amber,
+        pill: "Offline",
+        pill_tone: Dim,
     },
     Offline {
         label: "No assistant connected",

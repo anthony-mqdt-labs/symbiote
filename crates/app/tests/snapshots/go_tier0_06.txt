@@ -1,30 +1,35 @@
 # go_tier0 step 6: quiz_answer 0
 Screen {
     header: HeaderView {
-        pill: "Tier 0",
-        pill_tone: Amber,
-    },
-    focus: Offline {
-        label: "No assistant connected — drills and probes still work. Connect one in Settings ⚙",
+        pill: "Offline",
+        pill_tone: Dim,
     },
     connection: None,
     picker: None,
     task: Some(
         TaskView {
-            pin_notice: None,
+            band: BandView {
+                status: "Passing",
+                tone: Green,
+                probe_cmd: Some(
+                    "go test -run TestValidate ./queue/",
+                ),
+                run: Button {
+                    id: "run-probe",
+                    label: "Run probe",
+                    msg: RunProbe,
+                    enabled: true,
+                },
+                stderr_pointer: None,
+            },
             anchor: None,
-            capstone: Some(
-                "Ring 0 · anchor — A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
-            ),
             slice: Some(
                 SliceView {
-                    title: "00-anchor · Make Job.Validate reject empty and whitespace-only IDs",
-                    status: "GREEN",
-                    status_tone: Green,
+                    title: "Make Job.Validate reject empty and whitespace-only IDs",
+                    next: None,
                     files: Some(
                         "files: queue/validate.go, queue/validate_test.go",
                     ),
-                    probe_cmd: "go test -run TestValidate ./queue/",
                     steps: [
                         StepView {
                             mark: "✓",
@@ -53,14 +58,14 @@ Screen {
                     ],
                     checks: [
                         CheckView {
-                            status: "pass",
+                            mark: "✓",
                             tone: Green,
                             label: "go vet",
                             copy: "go vet ./...",
                             output: None,
                         },
                         CheckView {
-                            status: "pass",
+                            mark: "✓",
                             tone: Green,
                             label: "gofmt clean",
                             copy: "test -z \"$(gofmt -l . | tee /dev/stderr)\"",
@@ -69,40 +74,17 @@ Screen {
                     ],
                 },
             ),
-            hint: None,
-            stderr_pointer: None,
+            part: Some(
+                "Part 1 · anchor · A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
+            ),
             lsp_errors: [],
-            lesson: None,
             notice: None,
             quiz_pointer: Some(
                 "Quiz answered · Continue ↓",
             ),
             reviews: None,
-            buttons: [
-                Button {
-                    id: "run-probe",
-                    label: "Run probe",
-                    msg: RunProbe,
-                    enabled: true,
-                },
-                Button {
-                    id: "Show map",
-                    label: "Show map",
-                    msg: ShowMap,
-                    enabled: true,
-                },
-                Button {
-                    id: "Practice",
-                    label: "Practice",
-                    msg: Practice {
-                        topic: None,
-                    },
-                    enabled: true,
-                },
-            ],
         },
     ),
-    aids: [],
     quiz: Some(
         QuizCardView {
             title: "Drill",
@@ -154,31 +136,47 @@ Screen {
             ),
         },
     ),
+    dock: DockView {
+        tabs: [
+            TabView {
+                tab: Help,
+                label: "Help",
+                active: true,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Map,
+                label: "Map",
+                active: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Practice,
+                label: "Practice",
+                active: false,
+                unread: false,
+                count: 0,
+            },
+        ],
+        card: None,
+        page: None,
+        empty: Some(
+            "Hints, the shape of the fix and assistant notes appear here.",
+        ),
+        action: None,
+    },
     glossary: GlossaryCardView {
-        slice_empty: None,
-        trigger_words: [
+        chips: [
             "sentinel error",
             "errors.Is",
             "input validation",
         ],
-        swaps: [
-            (
-                "“it checks if the string is bad”",
-                "“Validate returns the ErrMissingID sentinel, so callers branch with errors.Is instead of string matching”",
-            ),
-        ],
-        earned_empty: None,
-        story: Some(
-            "Jobs with blank IDs could slip into the queue and collide downstream. I added a Validate method returning a sentinel error, verified with a table-driven test that errors.Is matches it.",
-        ),
-        terms: [
-            TermView {
-                term: "Sentinel error: ",
-                definition: "A package-level error value (var ErrX = errors.New(...)) that callers match with errors.Is.",
-                avoid: Some(
-                    "avoid: error string, error code",
-                ),
-            },
-        ],
+        toggle: "Glossary · 1 earned",
+        detail: None,
+    },
+    focus: Offline {
+        label: "No assistant connected — drills and probes still work. Connect one in Settings ⚙",
     },
 }

@@ -1,0 +1,58 @@
+DockView {
+    tabs: [
+        TabView {
+            tab: Help,
+            label: "Help",
+            active: false,
+            unread: false,
+            count: 1,
+        },
+        TabView {
+            tab: Map,
+            label: "Map",
+            active: true,
+            unread: false,
+            count: 2,
+        },
+        TabView {
+            tab: Practice,
+            label: "Practice",
+            active: false,
+            unread: false,
+            count: 0,
+        },
+    ],
+    card: Some(
+        Aid(
+            AidCardView {
+                id: "map-notes",
+                title: "Map notes (assistant)",
+                assistant: true,
+                practice_pill: false,
+                body: Steps(
+                    [
+                        "retry.go wraps job.go",
+                    ],
+                ),
+            },
+        ),
+    ),
+    page: Some(
+        PageView {
+            at: "1 of 2",
+            prev: None,
+            next: Some(
+                "aid:map",
+            ),
+        },
+    ),
+    empty: None,
+    action: Some(
+        Button {
+            id: "Show map",
+            label: "Show map",
+            msg: ShowMap,
+            enabled: true,
+        },
+    ),
+}

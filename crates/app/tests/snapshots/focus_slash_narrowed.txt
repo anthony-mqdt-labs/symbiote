@@ -1,0 +1,19 @@
+Online {
+    markdown: "An **answer** with `code`",
+    busy: true,
+    input: InputView {
+        text: "/d▏",
+        tone: Text,
+        focused: true,
+        commands: [
+            (
+                "/drill",
+                "/drill [topic]: a practice drill",
+            ),
+            (
+                "/diagram",
+                "/diagram [topic]: a concept diagram",
+            ),
+        ],
+    },
+}

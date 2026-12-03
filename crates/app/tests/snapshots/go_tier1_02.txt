@@ -1,40 +1,41 @@
 # go_tier1 step 2: input question
 Screen {
     header: HeaderView {
-        pill: "tier1 · fake-model",
-        pill_tone: Green,
-    },
-    focus: Online {
-        markdown: "Check `Number.isInteger(cents)` first.",
-        busy: false,
-        input: InputView {
-            text: "Ask, or /hint /wait-what /mock /next /retro /drill /diagram",
-            tone: Dim,
-            focused: false,
-        },
+        pill: "Assistant: tier1 · fake-model",
+        pill_tone: Assistant,
     },
     connection: None,
     picker: None,
     task: Some(
         TaskView {
-            pin_notice: None,
+            band: BandView {
+                status: "Failing",
+                tone: Red,
+                probe_cmd: Some(
+                    "go test -run TestValidate ./queue/",
+                ),
+                run: Button {
+                    id: "run-probe",
+                    label: "Run probe",
+                    msg: RunProbe,
+                    enabled: true,
+                },
+                stderr_pointer: None,
+            },
             anchor: None,
-            capstone: Some(
-                "Ring 0 · anchor — A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
-            ),
             slice: Some(
                 SliceView {
-                    title: "00-anchor · Make Job.Validate reject empty and whitespace-only IDs",
-                    status: "RED",
-                    status_tone: Red,
+                    title: "Make Job.Validate reject empty and whitespace-only IDs",
+                    next: Some(
+                        "Next: Run `go test -run TestValidate ./queue/` and read the red",
+                    ),
                     files: Some(
                         "files: queue/validate.go, queue/validate_test.go",
                     ),
-                    probe_cmd: "go test -run TestValidate ./queue/",
                     steps: [
                         StepView {
-                            mark: "▸",
-                            mark_tone: Accent,
+                            mark: "●",
+                            mark_tone: Text,
                             text: "Run `go test -run TestValidate ./queue/` and read the red",
                             text_tone: Text,
                         },
@@ -53,14 +54,14 @@ Screen {
                     ],
                     checks: [
                         CheckView {
-                            status: "pending",
+                            mark: "○",
                             tone: Dim,
                             label: "go vet",
                             copy: "go vet ./...",
                             output: None,
                         },
                         CheckView {
-                            status: "pending",
+                            mark: "○",
                             tone: Dim,
                             label: "gofmt clean",
                             copy: "test -z \"$(gofmt -l . | tee /dev/stderr)\"",
@@ -69,56 +70,64 @@ Screen {
                     ],
                 },
             ),
-            hint: None,
-            stderr_pointer: None,
+            part: Some(
+                "Part 1 · anchor · A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
+            ),
             lsp_errors: [],
-            lesson: None,
             notice: None,
             quiz_pointer: None,
             reviews: None,
-            buttons: [
-                Button {
-                    id: "run-probe",
-                    label: "Run probe",
-                    msg: RunProbe,
-                    enabled: true,
-                },
-                Button {
-                    id: "Show map",
-                    label: "Show map",
-                    msg: ShowMap,
-                    enabled: true,
-                },
-                Button {
-                    id: "Practice",
-                    label: "Practice",
-                    msg: Practice {
-                        topic: None,
-                    },
-                    enabled: true,
-                },
-            ],
         },
     ),
-    aids: [],
     quiz: None,
+    dock: DockView {
+        tabs: [
+            TabView {
+                tab: Help,
+                label: "Help",
+                active: true,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Map,
+                label: "Map",
+                active: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Practice,
+                label: "Practice",
+                active: false,
+                unread: false,
+                count: 0,
+            },
+        ],
+        card: None,
+        page: None,
+        empty: Some(
+            "Hints, the shape of the fix and assistant notes appear here.",
+        ),
+        action: None,
+    },
     glossary: GlossaryCardView {
-        slice_empty: None,
-        trigger_words: [
+        chips: [
             "sentinel error",
             "errors.Is",
             "input validation",
         ],
-        swaps: [
-            (
-                "“it checks if the string is bad”",
-                "“Validate returns the ErrMissingID sentinel, so callers branch with errors.Is instead of string matching”",
-            ),
-        ],
-        earned_empty: Some(
-            "Terms are earned: they appear here when a slice goes green.",
-        ),
-        story: None,
-        terms: [],
+        toggle: "Glossary",
+        detail: None,
+    },
+    focus: Online {
+        markdown: "Check `Number.isInteger(cents)` first.",
+        busy: false,
+        input: InputView {
+            text: "Ask, or type / for commands",
+            tone: Dim,
+            focused: false,
+            commands: [],
+        },
     },
 }

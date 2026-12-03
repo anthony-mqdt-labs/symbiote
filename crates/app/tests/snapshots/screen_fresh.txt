@@ -1,28 +1,51 @@
 Screen {
     header: HeaderView {
-        pill: "Tier 0",
-        pill_tone: Amber,
-    },
-    focus: Offline {
-        label: "connecting…",
+        pill: "Offline",
+        pill_tone: Dim,
     },
     connection: Some(
         "Starting the symbiote daemon…",
     ),
     picker: None,
     task: None,
-    aids: [],
     quiz: None,
+    dock: DockView {
+        tabs: [
+            TabView {
+                tab: Help,
+                label: "Help",
+                active: true,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Map,
+                label: "Map",
+                active: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Practice,
+                label: "Practice",
+                active: false,
+                unread: false,
+                count: 0,
+            },
+        ],
+        card: None,
+        page: None,
+        empty: Some(
+            "Hints, the shape of the fix and assistant notes appear here.",
+        ),
+        action: None,
+    },
     glossary: GlossaryCardView {
-        slice_empty: Some(
-            "Words to use appear here when a slice starts.",
-        ),
-        trigger_words: [],
-        swaps: [],
-        earned_empty: Some(
-            "Terms are earned: they appear here when a slice goes green.",
-        ),
-        story: None,
-        terms: [],
+        chips: [],
+        toggle: "Glossary",
+        detail: None,
+    },
+    focus: Offline {
+        label: "connecting…",
     },
 }

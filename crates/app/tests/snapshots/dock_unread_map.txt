@@ -1,0 +1,23 @@
+[
+    TabView {
+        tab: Help,
+        label: "Help",
+        active: true,
+        unread: false,
+        count: 1,
+    },
+    TabView {
+        tab: Map,
+        label: "Map",
+        active: false,
+        unread: true,
+        count: 2,
+    },
+    TabView {
+        tab: Practice,
+        label: "Practice",
+        active: false,
+        unread: false,
+        count: 0,
+    },
+]

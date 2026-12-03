@@ -1,0 +1,40 @@
+DockView {
+    tabs: [
+        TabView {
+            tab: Help,
+            label: "Help",
+            active: false,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Map,
+            label: "Map",
+            active: false,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Practice,
+            label: "Practice",
+            active: true,
+            unread: false,
+            count: 0,
+        },
+    ],
+    card: None,
+    page: None,
+    empty: Some(
+        "Practice drills appear here. They don't count toward the slice.",
+    ),
+    action: Some(
+        Button {
+            id: "Practice",
+            label: "Working…",
+            msg: Practice {
+                topic: None,
+            },
+            enabled: false,
+        },
+    ),
+}

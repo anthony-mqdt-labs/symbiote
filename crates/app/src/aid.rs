@@ -1,5 +1,5 @@
-//! Ephemeral aid cards (ARCHITECTURE-NEXT §3): plain-data state behind the workspace's pinned
-//! aid cards. In memory only — never persisted, gone on restart. Drill answers are local practice:
+//! Ephemeral aid cards (ARCHITECTURE-NEXT §3): plain-data state behind the workspace's dock
+//! (Help · Map · Practice). In memory only — never persisted, gone on restart. Drill answers are local practice:
 //! this module holds no client and sends nothing, so practice can never count as proof.
 
 use std::time::{Duration, Instant};
@@ -182,28 +182,79 @@ impl PracticeButton {
     }
 }
 
-/// How long "Pinned: <title> ↓" stays on the Task card without a user action.
-pub const PIN_NOTICE_TTL: Duration = Duration::from_secs(10);
-
-/// One-line Task-card notice that a card was just pinned (it may land below the fold).
-/// Cleared by the next user action or after `PIN_NOTICE_TTL`. Local UI state only.
-#[derive(Default)]
-pub struct PinNotice {
-    shown: Option<(String, Instant)>,
+/// The three tabs of the dock under the task: one card visible at a time, so a new card replaces
+/// rather than stacks below the fold.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DockTab {
+    #[default]
+    Help,
+    Map,
+    Practice,
 }
 
-impl PinNotice {
-    pub fn pinned(&mut self, title: &str, now: Instant) {
-        self.shown = Some((format!("Pinned: {title} ↓"), now));
+pub const TABS: [DockTab; 3] = [DockTab::Help, DockTab::Map, DockTab::Practice];
+
+impl DockTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            DockTab::Help => "Help",
+            DockTab::Map => "Map",
+            DockTab::Practice => "Practice",
+        }
+    }
+}
+
+/// Which tab an aid lands in: diagrams and map notes in Map; drills and the practice offer or
+/// fallback in Practice; everything else (assistant notes) in Help.
+pub fn aid_tab(aid: &Aid) -> DockTab {
+    match &aid.body {
+        AidBody::Diagram(_) => DockTab::Map,
+        AidBody::Drill(_) => DockTab::Practice,
+        AidBody::Steps(_) if aid.id.starts_with("map") => DockTab::Map,
+        AidBody::Steps(_) if aid.id.starts_with("practice") => DockTab::Practice,
+        AidBody::Steps(_) => DockTab::Help,
+    }
+}
+
+/// Dock state: the open tab, the card each tab shows (by key, so it survives other cards coming
+/// and going), and an unread dot per tab. Local UI state only.
+#[derive(Default)]
+pub struct Dock {
+    pub active: DockTab,
+    shown: [Option<String>; 3],
+    unread: [bool; 3],
+}
+
+impl Dock {
+    pub fn open(&mut self, tab: DockTab) {
+        self.active = tab;
+        self.unread[tab as usize] = false;
     }
 
-    pub fn line(&self, now: Instant) -> Option<&str> {
-        self.shown.as_ref().filter(|(_, at)| now.duration_since(*at) < PIN_NOTICE_TTL).map(|(s, _)| s.as_str())
+    pub fn show(&mut self, tab: DockTab, key: &str) {
+        self.shown[tab as usize] = Some(key.to_string());
     }
 
-    /// `true` if a notice was set (the caller repaints).
-    pub fn clear(&mut self) -> bool {
-        self.shown.take().is_some()
+    pub fn shown(&self, tab: DockTab) -> Option<&str> {
+        self.shown[tab as usize].as_deref()
+    }
+
+    pub fn unread(&self, tab: DockTab) -> bool {
+        self.unread[tab as usize]
+    }
+
+    /// A card arrived in `tab`: it becomes that tab's visible card. If another tab is open, `tab`
+    /// gets a dot, unless the open tab is empty: then the dock switches (nothing to interrupt).
+    pub fn arrived(&mut self, tab: DockTab, key: &str, active_empty: bool) {
+        self.show(tab, key);
+        if tab == self.active {
+            return;
+        }
+        if active_empty {
+            self.open(tab);
+        } else {
+            self.unread[tab as usize] = true;
+        }
     }
 }
 
@@ -368,19 +419,33 @@ mod tests {
     }
 
     #[test]
-    fn pin_notice_shows_until_action_or_timeout() {
-        let t0 = Instant::now();
-        let mut n = PinNotice::default();
-        assert_eq!(n.line(t0), None);
-        assert!(!n.clear());
-        n.pinned("Map", t0);
-        assert_eq!(n.line(t0 + Duration::from_secs(3)), Some("Pinned: Map ↓"));
-        assert_eq!(n.line(t0 + PIN_NOTICE_TTL), None, "expires");
-        n.pinned("Practice: x", t0);
-        assert!(n.clear(), "a user action clears it");
-        assert_eq!(n.line(t0), None);
+    fn dock_dots_a_background_tab_and_switches_from_an_empty_one() {
+        let mut d = Dock::default();
+        assert_eq!(d.active, DockTab::Help);
+        // Help is empty: the map arriving switches to it, no dot.
+        d.arrived(DockTab::Map, "aid:map", true);
+        assert_eq!((d.active, d.unread(DockTab::Map)), (DockTab::Map, false));
+        assert_eq!(d.shown(DockTab::Map), Some("aid:map"));
+        // Map has a card: a practice drill gets a dot instead of taking over.
+        d.arrived(DockTab::Practice, "aid:practice", false);
+        assert_eq!((d.active, d.unread(DockTab::Practice)), (DockTab::Map, true));
+        // Arriving in the open tab: shown, no dot.
+        d.arrived(DockTab::Map, "aid:map-notes", false);
+        assert_eq!((d.shown(DockTab::Map), d.unread(DockTab::Map)), (Some("aid:map-notes"), false));
+        d.open(DockTab::Practice);
+        assert!(!d.unread(DockTab::Practice), "opening clears the dot");
         let mut off = Aids::default();
-        assert!(!off.push(steps("x", "X")), "flag off: nothing pinned, no notice");
+        assert!(!off.push(steps("x", "X")), "flag off: nothing pinned, nothing arrives");
+    }
+
+    #[test]
+    fn aids_land_in_their_tab() {
+        let diagram = Aid { id: "map".into(), title: "Map".into(), body: AidBody::Diagram(Graph { nodes: vec![], edges: vec![] }) };
+        assert_eq!(aid_tab(&diagram), DockTab::Map);
+        assert_eq!(aid_tab(&steps("map-notes", "Map notes (assistant)")), DockTab::Map);
+        assert_eq!(aid_tab(&drill("ai-drill")), DockTab::Practice);
+        assert_eq!(aid_tab(&steps("practice-offer", "Practice?")), DockTab::Practice);
+        assert_eq!(aid_tab(&steps("notes", "Notes (assistant)")), DockTab::Help);
     }
 
     #[test]
