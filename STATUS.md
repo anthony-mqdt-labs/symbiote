@@ -1,41 +1,4 @@
-# Symbiote — Status
-
-## Handoff (2026-12-03)
-
-**main @3b1a5a8 = v0.10.0, released and verified** (zip sha256 `9cbe4f49…`, codesign OK). Pushed;
-the tree is clean. Gate: 223 tests, clippy (3 known warnings), smoke, verify-track 30 ✓.
-
-**Done this session (UX epic, see docs/UX-EPIC-PREP.md):**
-- Phase 0: surface audit (`crates/app/src/surface.rs`). A compiler-enforced catalogue of every
-  wire field and slash command, with a check that each one is wired, and a generated
-  `docs/UX-STATES.md`.
-- Phase 1: replay gallery (`scripts/replay-gallery.py`, plus `--smoke` render check), baseline in
-  `docs/ux-baseline/` (direction C UI).
-- Phase 2: journey goldens (`crates/core/tests/journeys.rs`, `fixtures/journeys/`).
-- Phase 3: view/paint split (`crates/app/src/view.rs`, semantic snapshots).
-- Phase 4: brief `docs/UX-BRIEF.md`. **Direction C (split instrument) merged**: drawer under the
-  terminal, full-width status band, side pane restyle.
-
-**Open, in order:**
-1. **Branch `probe-terminal-and-hint` (93dafae), not merged.** One Run probe button that runs in
-   a separate Probe shell (a drawer tab; never types into the user's terminal), plus Show hint at
-   every tier with no confirm (Tier 0 `/hint` now shows the slice hint). Tests are green, but
-   nobody has clicked it yet. Check by hand: `git checkout probe-terminal-and-hint && cargo run
-   -p symbiote-app -- /tmp/try-probe`; pick Go, click Run probe twice, open the Probe tab, click
-   Show hint. Risks: the first-run command is typed ahead into a shell that is still starting;
-   a `cd` in the Probe shell changes where later runs happen. Then merge, gate, push, and cut 0.11.
-2. **Phase 5 user testing** on v0.10.0 (`docs/USER-TESTING.md`, `user-testing` skill).
-3. Known gap: practice topic only through `/drill <topic>` (UX-STATES).
-4. CI render probe: branch `heavy-render-probe` needs the operator to run `gh auth refresh -s
-   workflow`.
-
-**Rules learned:** heavy tests (gallery, render smoke) only on the operator's "hands off". They
-take focus, and GPUI stops drawing covered windows. Never change the user's active view, and no
-confirm prompts. Branches: `ux-direction-a` (pushed, reference), `ux-direction-c` (merged).
-
----
-
-## Earlier status (2026-11-29)
+# Symbiote — Status (2026-11-29)
 
 Phase 1 is **feature-complete against the spec** and heavily tested. It is a working developer
 preview, **not yet a consumer product**: the hard technical core exists, but distribution,
