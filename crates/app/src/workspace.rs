@@ -64,8 +64,10 @@ fn band_colors(t: Tone) -> (u32, u32) {
 }
 
 /// Restyle an action for the status band: a translucent dark chip that works on any band colour.
+/// Background only: `button()` already set the hover style, and GPUI panics if a div gets a second
+/// one ("hover style already set").
 fn on_band(b: Stateful<Div>) -> Stateful<Div> {
-    b.bg(rgba(0x0000_0033)).hover(|s| s.bg(rgba(0x0000_0055)))
+    b.bg(rgba(0x0000_0033))
 }
 
 pub struct WorkspaceView {
