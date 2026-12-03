@@ -81,6 +81,12 @@ struct GridSize {
     rows: usize,
 }
 
+/// Grid that fits the canvas, measured every frame; a change resizes the term and the PTY (so the
+/// shell gets SIGWINCH), e.g. when the drawer under the terminal opens or closes.
+fn grid_for(w: f32, h: f32, cell_w: f32, cell_h: f32) -> GridSize {
+    GridSize { cols: ((w / cell_w).floor() as usize).max(2), rows: ((h / cell_h).floor() as usize).max(2) }
+}
+
 impl Dimensions for GridSize {
     fn total_lines(&self) -> usize {
         self.rows
@@ -492,7 +498,7 @@ impl Render for TerminalView {
                         let fid = ts.resolve_font(&font(family));
                         let cell_w = ts.advance(fid, fs, 'm').map(|s| s.width).unwrap_or(px(8.0));
                         let cell_h = px((FONT_SIZE * LINE_HEIGHT).round());
-                        let g = GridSize { cols: ((bounds.size.width / cell_w).floor() as usize).max(2), rows: ((bounds.size.height / cell_h).floor() as usize).max(2) };
+                        let g = grid_for(f32::from(bounds.size.width), f32::from(bounds.size.height), f32::from(cell_w), f32::from(cell_h));
                         let mut m = metrics.get();
                         if m.size != Some(g) {
                             term.lock().resize(g);
@@ -833,6 +839,22 @@ mod tests {
 
     fn ks(s: &str) -> Keystroke {
         Keystroke::parse(s).unwrap()
+    }
+
+    /// The drawer's rows come out of the terminal grid: the left column is the terminal (flex_1)
+    /// over the drawer (tab bar + 1 px rule, plus the body when expanded), and the canvas inside
+    /// the terminal's 6 px padding is what `grid_for` measures each frame.
+    #[test]
+    fn drawer_takes_rows_from_the_terminal_grid() {
+        use crate::workspace::{DRAWER_BAR_H, DRAWER_BODY_H};
+        let (win_h, col_w, pad, cell_w) = (900.0, 920.0, 12.0, 8.0);
+        let cell_h = (FONT_SIZE * LINE_HEIGHT).round();
+        let collapsed = grid_for(col_w - pad, win_h - (DRAWER_BAR_H + 1.0) - pad, cell_w, cell_h);
+        let open = grid_for(col_w - pad, win_h - (DRAWER_BAR_H + 1.0) - DRAWER_BODY_H - pad, cell_w, cell_h);
+        assert_eq!((collapsed.cols, collapsed.rows), (113, 50));
+        assert_eq!((open.cols, open.rows), (113, 30), "opening the drawer takes 340 px = 20 rows; columns unchanged");
+        assert_ne!(collapsed, open, "a different grid is what triggers term.resize + Msg::Resize to the PTY");
+        assert_eq!(grid_for(col_w, 10.0, cell_w, cell_h).rows, 2, "a tiny terminal clamps to 2 rows");
     }
 
     #[test]

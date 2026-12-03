@@ -1,34 +1,41 @@
 # go_tier0 step 7: advance
 Screen {
     header: HeaderView {
-        pill: "Tier 0",
-        pill_tone: Amber,
-    },
-    focus: Offline {
-        label: "No assistant connected — drills and probes still work. Connect one in Settings ⚙",
+        pill: "Offline",
+        pill_tone: Dim,
     },
     connection: None,
     picker: None,
     task: Some(
         TaskView {
-            pin_notice: None,
+            band: BandView {
+                status: "Failing",
+                tone: Red,
+                probe_cmd: Some(
+                    "go test -race -run TestEnqueue ./queue/",
+                ),
+                run: Button {
+                    id: "run-probe",
+                    label: "Run probe",
+                    msg: RunProbe,
+                    enabled: true,
+                },
+                stderr_pointer: None,
+            },
             anchor: None,
-            capstone: Some(
-                "Ring 1 · tracer-bullets — A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
-            ),
             slice: Some(
                 SliceView {
-                    title: "01-bounded-enqueue · Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity",
-                    status: "RED",
-                    status_tone: Red,
+                    title: "Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity",
+                    next: Some(
+                        "Next: Run `go test -race -run TestEnqueue ./queue/` and read the red",
+                    ),
                     files: Some(
                         "files: queue/queue.go, queue/queue_test.go",
                     ),
-                    probe_cmd: "go test -race -run TestEnqueue ./queue/",
                     steps: [
                         StepView {
-                            mark: "▸",
-                            mark_tone: Accent,
+                            mark: "●",
+                            mark_tone: Text,
                             text: "Run `go test -race -run TestEnqueue ./queue/` and read the red",
                             text_tone: Text,
                         },
@@ -47,14 +54,14 @@ Screen {
                     ],
                     checks: [
                         CheckView {
-                            status: "pending",
+                            mark: "○",
                             tone: Dim,
                             label: "go vet",
                             copy: "go vet ./...",
                             output: None,
                         },
                         CheckView {
-                            status: "pending",
+                            mark: "○",
                             tone: Dim,
                             label: "gofmt clean",
                             copy: "test -z \"$(gofmt -l . | tee /dev/stderr)\"",
@@ -63,69 +70,55 @@ Screen {
                     ],
                 },
             ),
-            hint: None,
-            stderr_pointer: None,
-            lsp_errors: [],
-            lesson: Some(
-                "select {\ncase ch <- v:      // room in the buffer: sent\n    return nil\ndefault:           // buffer full: don't wait\n    return ErrFull\n}\nlen(ch) is the number of buffered elements right now.\n",
+            part: Some(
+                "Part 2 · tracer-bullets · A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
             ),
+            lsp_errors: [],
             notice: Some(
                 "Slice 00-anchor done ✓ — next: Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity",
             ),
             quiz_pointer: None,
             reviews: None,
-            buttons: [
-                Button {
-                    id: "run-probe",
-                    label: "Run probe",
-                    msg: RunProbe,
-                    enabled: true,
-                },
-                Button {
-                    id: "Show map",
-                    label: "Show map",
-                    msg: ShowMap,
-                    enabled: true,
-                },
-                Button {
-                    id: "Practice",
-                    label: "Practice",
-                    msg: Practice {
-                        topic: None,
-                    },
-                    enabled: true,
-                },
-            ],
         },
     ),
-    aids: [],
     quiz: None,
+    drawer: DrawerView {
+        tabs: [
+            TabView {
+                tab: Map,
+                label: "Map",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Help,
+                label: "Help",
+                open: false,
+                unread: true,
+                count: 1,
+            },
+            TabView {
+                tab: Practice,
+                label: "Practice",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+        ],
+        body: None,
+    },
     glossary: GlossaryCardView {
-        slice_empty: None,
-        trigger_words: [
+        chips: [
             "backpressure",
             "bounded buffer",
             "non-blocking send",
             "load shedding",
         ],
-        swaps: [
-            (
-                "“the queue just gets full sometimes”",
-                "“the queue applies backpressure: at capacity TryEnqueue fails fast with ErrFull so producers can shed or retry”",
-            ),
-        ],
-        earned_empty: None,
-        story: Some(
-            "Jobs with blank IDs could slip into the queue and collide downstream. I added a Validate method returning a sentinel error, verified with a table-driven test that errors.Is matches it.",
-        ),
-        terms: [
-            TermView {
-                term: "Sentinel error: ",
-                definition: "A package-level error value (var ErrX = errors.New(...)) that callers match with errors.Is.",
-                avoid: Some(
-                    "avoid: error string, error code",
-                ),
-            },
-        ],
+        toggle: "Glossary · 1 earned",
+        detail: None,
+    },
+    focus: Offline {
+        label: "No assistant connected — drills and probes still work. Connect one in Settings ⚙",
     },
 }

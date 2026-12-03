@@ -1,8 +1,0 @@
-[
-    Button {
-        id: "run-probe",
-        label: "Run probe",
-        msg: RunProbe,
-        enabled: true,
-    },
-]

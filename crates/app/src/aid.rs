@@ -1,5 +1,5 @@
-//! Ephemeral aid cards (ARCHITECTURE-NEXT §3): plain-data state behind the workspace's pinned
-//! aid cards. In memory only — never persisted, gone on restart. Drill answers are local practice:
+//! Ephemeral aid cards (ARCHITECTURE-NEXT §3): plain-data state behind the drawer
+//! under the terminal (Map · Help · Practice). In memory only — never persisted, gone on restart. Drill answers are local practice:
 //! this module holds no client and sends nothing, so practice can never count as proof.
 
 use std::time::{Duration, Instant};
@@ -182,28 +182,89 @@ impl PracticeButton {
     }
 }
 
-/// How long "Pinned: <title> ↓" stays on the Task card without a user action.
-pub const PIN_NOTICE_TTL: Duration = Duration::from_secs(10);
-
-/// One-line Task-card notice that a card was just pinned (it may land below the fold).
-/// Cleared by the next user action or after `PIN_NOTICE_TTL`. Local UI state only.
-#[derive(Default)]
-pub struct PinNotice {
-    shown: Option<(String, Instant)>,
+/// The three tabs of the drawer under the terminal (UX direction C), in tab-bar order. One card
+/// visible at a time, so a new card replaces rather than stacks.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DrawerTab {
+    #[default]
+    Map,
+    Help,
+    Practice,
 }
 
-impl PinNotice {
-    pub fn pinned(&mut self, title: &str, now: Instant) {
-        self.shown = Some((format!("Pinned: {title} ↓"), now));
+pub const TABS: [DrawerTab; 3] = [DrawerTab::Map, DrawerTab::Help, DrawerTab::Practice];
+
+impl DrawerTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            DrawerTab::Map => "Map",
+            DrawerTab::Help => "Help",
+            DrawerTab::Practice => "Practice",
+        }
+    }
+}
+
+/// Which tab an aid lands in: diagrams and map notes in Map; drills and the practice offer or
+/// fallback in Practice; everything else (assistant notes) in Help.
+pub fn aid_tab(aid: &Aid) -> DrawerTab {
+    match &aid.body {
+        AidBody::Diagram(_) => DrawerTab::Map,
+        AidBody::Drill(_) => DrawerTab::Practice,
+        AidBody::Steps(_) if aid.id.starts_with("map") => DrawerTab::Map,
+        AidBody::Steps(_) if aid.id.starts_with("practice") => DrawerTab::Practice,
+        AidBody::Steps(_) => DrawerTab::Help,
+    }
+}
+
+/// Drawer state: whether the body is expanded, the selected tab, the card each tab shows (by key,
+/// so it survives other cards coming and going), and an unread dot per tab. Local UI state only.
+/// Only the learner opens the drawer; an arriving card never does (they may be typing in the
+/// terminal, whose rows the open drawer takes).
+#[derive(Default)]
+pub struct Drawer {
+    pub active: DrawerTab,
+    /// The body is showing. Collapsed by default: only the tab bar takes terminal rows.
+    pub expanded: bool,
+    shown: [Option<String>; 3],
+    unread: [bool; 3],
+}
+
+impl Drawer {
+    /// The learner's own action (a tab click, Show map, Practice, /diagram, /drill): open on `tab`.
+    pub fn open(&mut self, tab: DrawerTab) {
+        self.active = tab;
+        self.expanded = true;
+        self.unread[tab as usize] = false;
     }
 
-    pub fn line(&self, now: Instant) -> Option<&str> {
-        self.shown.as_ref().filter(|(_, at)| now.duration_since(*at) < PIN_NOTICE_TTL).map(|(s, _)| s.as_str())
+    /// A tab click: the open tab collapses the drawer; any other tab opens it there.
+    pub fn toggle(&mut self, tab: DrawerTab) {
+        if self.expanded && self.active == tab {
+            self.expanded = false;
+        } else {
+            self.open(tab);
+        }
     }
 
-    /// `true` if a notice was set (the caller repaints).
-    pub fn clear(&mut self) -> bool {
-        self.shown.take().is_some()
+    pub fn show(&mut self, tab: DrawerTab, key: &str) {
+        self.shown[tab as usize] = Some(key.to_string());
+    }
+
+    pub fn shown(&self, tab: DrawerTab) -> Option<&str> {
+        self.shown[tab as usize].as_deref()
+    }
+
+    pub fn unread(&self, tab: DrawerTab) -> bool {
+        self.unread[tab as usize]
+    }
+
+    /// A card arrived in `tab`: it becomes that tab's visible card. Unless the learner is looking
+    /// at that tab right now, it gets a dot. Never opens the drawer or switches tabs.
+    pub fn arrived(&mut self, tab: DrawerTab, key: &str) {
+        self.show(tab, key);
+        if !(self.expanded && self.active == tab) {
+            self.unread[tab as usize] = true;
+        }
     }
 }
 
@@ -368,19 +429,42 @@ mod tests {
     }
 
     #[test]
-    fn pin_notice_shows_until_action_or_timeout() {
-        let t0 = Instant::now();
-        let mut n = PinNotice::default();
-        assert_eq!(n.line(t0), None);
-        assert!(!n.clear());
-        n.pinned("Map", t0);
-        assert_eq!(n.line(t0 + Duration::from_secs(3)), Some("Pinned: Map ↓"));
-        assert_eq!(n.line(t0 + PIN_NOTICE_TTL), None, "expires");
-        n.pinned("Practice: x", t0);
-        assert!(n.clear(), "a user action clears it");
-        assert_eq!(n.line(t0), None);
+    fn drawer_opens_only_on_the_learners_action() {
+        let mut d = Drawer::default();
+        assert_eq!((d.active, d.expanded), (DrawerTab::Map, false), "collapsed by default");
+        // Collapsed: the map arriving dots its tab; the drawer stays shut.
+        d.arrived(DrawerTab::Map, "aid:map");
+        assert_eq!((d.expanded, d.unread(DrawerTab::Map)), (false, true));
+        assert_eq!(d.shown(DrawerTab::Map), Some("aid:map"));
+        // A tab click opens it there and clears the dot.
+        d.toggle(DrawerTab::Map);
+        assert_eq!((d.expanded, d.active, d.unread(DrawerTab::Map)), (true, DrawerTab::Map, false));
+        // Arriving in the visible tab: shown, no dot.
+        d.arrived(DrawerTab::Map, "aid:map-notes");
+        assert_eq!((d.shown(DrawerTab::Map), d.unread(DrawerTab::Map)), (Some("aid:map-notes"), false));
+        // Another tab: a dot, no switch.
+        d.arrived(DrawerTab::Practice, "aid:practice");
+        assert_eq!((d.active, d.unread(DrawerTab::Practice)), (DrawerTab::Map, true));
+        d.toggle(DrawerTab::Map);
+        assert!(!d.expanded, "clicking the open tab collapses");
+        // Collapsed on the selected tab: still a dot, the card isn't visible.
+        d.arrived(DrawerTab::Map, "aid:map2");
+        assert!(d.unread(DrawerTab::Map));
+        d.toggle(DrawerTab::Help);
+        d.toggle(DrawerTab::Practice);
+        assert_eq!((d.expanded, d.active, d.unread(DrawerTab::Practice)), (true, DrawerTab::Practice, false), "another tab switches and stays open");
         let mut off = Aids::default();
-        assert!(!off.push(steps("x", "X")), "flag off: nothing pinned, no notice");
+        assert!(!off.push(steps("x", "X")), "flag off: nothing pinned, nothing arrives");
+    }
+
+    #[test]
+    fn aids_land_in_their_tab() {
+        let diagram = Aid { id: "map".into(), title: "Map".into(), body: AidBody::Diagram(Graph { nodes: vec![], edges: vec![] }) };
+        assert_eq!(aid_tab(&diagram), DrawerTab::Map);
+        assert_eq!(aid_tab(&steps("map-notes", "Map notes (assistant)")), DrawerTab::Map);
+        assert_eq!(aid_tab(&drill("ai-drill")), DrawerTab::Practice);
+        assert_eq!(aid_tab(&steps("practice-offer", "Practice?")), DrawerTab::Practice);
+        assert_eq!(aid_tab(&steps("notes", "Notes (assistant)")), DrawerTab::Help);
     }
 
     #[test]

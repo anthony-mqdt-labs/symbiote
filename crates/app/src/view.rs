@@ -3,18 +3,24 @@
 //! strings, tones and buttons a painter in workspace.rs draws. No GPUI here, so every region is
 //! snapshot-tested (tests below; files in crates/app/tests/snapshots/). Painters only add styling.
 //! Every view field is read by a painter: an unread one is a dead-code warning.
+//!
+//! Layout (UX direction C, "split instrument"): the left column is the terminal with a drawer
+//! under it (tab bar Map · Help · Practice, always visible; body collapsible). The right pane is
+//! the header, a full-width status band filled by the probe result, the task, the graded quiz, a glossary
+//! chip strip, and the Focus reply and input at the bottom.
 
-use crate::aid::{assistant_written, diagram_lines, is_practice, Aids, PinNotice, PracticeButton, ASSISTANT_NOTE, PRACTICE_NOTE};
+use crate::aid::{aid_tab, assistant_written, diagram_lines, is_practice, Aids, Drawer, DrawerTab, PinnedAid, PracticeButton, ASSISTANT_NOTE, PRACTICE_NOTE, TABS};
 use crate::workspace::{check_label, quiz_pointer, review_line, seed, shuffled, task_buttons};
 use std::time::Instant;
 use symbiote_core::model::*;
 
-/// Colour by name; workspace.rs maps each to its rgb.
+/// Colour by name; workspace.rs maps each to its rgb. Colour means state; `Assistant` marks what
+/// the model wrote.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tone {
     Text,
     Dim,
-    Accent,
+    Assistant,
     Red,
     Green,
     Amber,
@@ -39,15 +45,17 @@ pub struct UiState {
     pub tasks: Option<TasksView>,
     pub picker: Option<(Vec<TrackInfo>, bool, Option<String>)>,
     pub glossary: GlossaryView,
+    /// The chip strip is expanded into the full glossary.
+    pub glossary_open: bool,
     pub quiz: Option<QuizState>,
     pub connected: bool,
     pub conn_error: Option<String>,
     /// Ephemeral, flag-gated; empty (and unrendered) while `generative_aids` is off.
     pub aids: Aids,
     pub practice_btn: PracticeButton,
-    /// "Pinned: <title> ↓" on the Task card: new cards can land below the fold.
-    pub pin_notice: PinNotice,
-    /// From the last `ConfigChanged`; gates the Task-card trigger buttons.
+    /// Open tab, visible card per tab, unread dots.
+    pub drawer: Drawer,
+    /// From the last `ConfigChanged`; gates the drawer's Show map / Practice buttons.
     pub flags: Flags,
     /// Last `ConfigChanged` in full, for the Settings card.
     pub config: Config,
@@ -64,20 +72,20 @@ impl Default for UiState {
             tasks: None,
             picker: None,
             glossary: GlossaryView::default(),
+            glossary_open: false,
             quiz: None,
             connected: false,
             conn_error: None,
             aids: Aids::default(),
             practice_btn: PracticeButton::default(),
-            pin_notice: PinNotice::default(),
+            drawer: Drawer::default(),
             flags: Flags::default(),
             config: Config::default(),
         }
     }
 }
 
-/// A clickable action that talks to the daemon. Enabled buttons are painted in the accent
-/// colour; disabled ones dim, with no click handler.
+/// A clickable action that talks to the daemon. Disabled ones are dim, with no click handler.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Button {
     pub id: &'static str,
@@ -99,13 +107,26 @@ pub enum FocusView {
     Online { markdown: String, busy: bool, input: InputView },
 }
 
-/// The Focus input line; Enter sends `ClientMsg::Input`.
+/// The Focus input line at the bottom; Enter sends `ClientMsg::Input`.
 #[derive(Debug)]
 pub struct InputView {
     pub text: String,
     pub tone: Tone,
     pub focused: bool,
+    /// (command, what it does), listed while the input starts with "/".
+    pub commands: Vec<(&'static str, &'static str)>,
 }
+
+/// Daemon slash commands, listed under the input when it starts with "/".
+pub const SLASH_COMMANDS: [(&str, &str); 7] = [
+    ("/hint", "a hint for this step"),
+    ("/wait-what", "explain that again, plainly"),
+    ("/mock", "one interview question; your next message is graded"),
+    ("/next", "park this slice and move on"),
+    ("/retro", "ideas to improve your setup"),
+    ("/drill", "/drill [topic]: a practice drill"),
+    ("/diagram", "/diagram [topic]: a concept diagram"),
+];
 
 #[derive(Debug)]
 pub struct PickerView {
@@ -124,29 +145,38 @@ pub struct TrackRow {
 
 #[derive(Debug)]
 pub struct TaskView {
-    pub pin_notice: Option<String>,
+    pub band: BandView,
     pub anchor: Option<Vec<String>>,
-    pub capstone: Option<String>,
     /// `None` while there is no active slice (the slice block is hidden).
     pub slice: Option<SliceView>,
-    pub hint: Option<String>,
-    pub stderr_pointer: Option<String>,
+    /// "Part N · ring name · capstone".
+    pub part: Option<String>,
     pub lsp_errors: Vec<String>,
-    pub lesson: Option<String>,
     pub notice: Option<String>,
     pub quiz_pointer: Option<&'static str>,
     pub reviews: Option<String>,
-    pub buttons: Vec<Button>,
 }
 
-/// The probe command has "Run in terminal" and "Copy" next to it.
+/// The status band across the top of the pane: the probe result is its fill. "Run probe" (the
+/// daemon runs it) sits on the band's first line; the probe command has "Run in terminal" and
+/// "Copy" next to it; then the error pointer.
+#[derive(Debug)]
+pub struct BandView {
+    pub status: &'static str,
+    pub tone: Tone,
+    /// `None` with no active slice.
+    pub probe_cmd: Option<String>,
+    pub run: Button,
+    pub stderr_pointer: Option<String>,
+}
+
 #[derive(Debug)]
 pub struct SliceView {
+    /// The goal, without the slice id.
     pub title: String,
-    pub status: &'static str,
-    pub status_tone: Tone,
+    /// "Next: <current step>"; `None` once every step is done.
+    pub next: Option<String>,
     pub files: Option<String>,
-    pub probe_cmd: String,
     pub steps: Vec<StepView>,
     pub checks: Vec<CheckView>,
 }
@@ -160,10 +190,11 @@ pub struct StepView {
     pub text_tone: Tone,
 }
 
-/// One static check; `copy` is the raw command its Copy button copies.
+/// One static check, shown as a step in the progress row; `copy` is the raw command its Copy
+/// button copies.
 #[derive(Debug)]
 pub struct CheckView {
-    pub status: String,
+    pub mark: &'static str,
     pub tone: Tone,
     pub label: String,
     pub copy: String,
@@ -205,11 +236,62 @@ pub struct ResultView {
     pub explanation: Option<String>,
 }
 
-/// A pinned aid card; its "×" dismisses `id`.
+/// The drawer under the terminal: the tab bar (always shown) and, when expanded, the body.
+#[derive(Debug)]
+pub struct DrawerView {
+    pub tabs: Vec<TabView>,
+    /// `None` while collapsed: only the tab bar takes terminal rows.
+    pub body: Option<DrawerBody>,
+}
+
+/// The open tab: one card, ‹ › paging when it has several.
+#[derive(Debug)]
+pub struct DrawerBody {
+    pub card: Option<DrawerCard>,
+    /// Map tab: the newest map notes, beside the diagram.
+    pub side: Option<DrawerCard>,
+    pub page: Option<PageView>,
+    /// Shown when the open tab has no card.
+    pub empty: Option<&'static str>,
+    /// The open tab's trigger: Show map (Map) or Practice (Practice), flag-gated.
+    pub action: Option<Button>,
+}
+
+#[derive(Debug)]
+pub struct TabView {
+    pub tab: DrawerTab,
+    pub label: &'static str,
+    /// The drawer is expanded on this tab; a click on it collapses the drawer.
+    pub open: bool,
+    /// A card arrived while this tab wasn't showing.
+    pub unread: bool,
+    pub count: usize,
+}
+
+/// "2 of 3"; `prev`/`next` are the card keys the arrows show.
+#[derive(Debug)]
+pub struct PageView {
+    pub at: String,
+    pub prev: Option<String>,
+    pub next: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum DrawerCard {
+    /// `TasksView.hint`.
+    Hint(String),
+    /// `TasksView.lesson`: the shape of the fix (Tier 0).
+    Lesson(String),
+    Aid(AidCardView),
+}
+
+/// An aid card; its "×" dismisses `id`.
 #[derive(Debug)]
 pub struct AidCardView {
     pub id: String,
     pub title: String,
+    /// Model-written: painted in the assistant colour.
+    pub assistant: bool,
     pub practice_pill: bool,
     pub body: AidBodyView,
 }
@@ -223,10 +305,17 @@ pub enum AidBodyView {
     Drill { question: String, practice_note: Option<&'static str>, assistant_note: Option<&'static str>, options: Vec<OptionView>, result: Option<ResultView> },
 }
 
+/// The slim strip above the input: "Say" chips; a click expands the full glossary.
 #[derive(Debug)]
 pub struct GlossaryCardView {
+    pub chips: Vec<String>,
+    pub toggle: String,
+    pub detail: Option<GlossaryDetail>,
+}
+
+#[derive(Debug)]
+pub struct GlossaryDetail {
     pub slice_empty: Option<&'static str>,
-    pub trigger_words: Vec<String>,
     /// ("Not:" phrase, "Say:" phrase), quoted.
     pub swaps: Vec<(String, String)>,
     pub earned_empty: Option<&'static str>,
@@ -245,10 +334,58 @@ fn result_line(correct: bool) -> (&'static str, Tone) {
     (if correct { "Correct." } else { "Not quite — the green one holds." }, if correct { Tone::Green } else { Tone::Amber })
 }
 
+const HINT_KEY: &str = "task:hint";
+const LESSON_KEY: &str = "task:lesson";
+
+/// The tab a trigger button opens.
+fn button_tab(m: &ClientMsg) -> Option<DrawerTab> {
+    match m {
+        ClientMsg::ShowMap => Some(DrawerTab::Map),
+        ClientMsg::Practice { .. } => Some(DrawerTab::Practice),
+        _ => None,
+    }
+}
+
+fn aid_card(p: &PinnedAid) -> AidCardView {
+    AidCardView {
+        id: p.aid.id.clone(),
+        title: p.aid.title.clone(),
+        assistant: assistant_written(&p.aid),
+        practice_pill: is_practice(&p.aid.body),
+        body: match &p.aid.body {
+            AidBody::Steps(steps) => AidBodyView::Steps(steps.clone()),
+            AidBody::Diagram(g) => AidBodyView::Diagram { lines: diagram_lines(g), graph: g.clone() },
+            AidBody::Drill(q) => AidBodyView::Drill {
+                question: q.question.clone(),
+                practice_note: is_practice(&p.aid.body).then_some(PRACTICE_NOTE),
+                assistant_note: assistant_written(&p.aid).then_some(ASSISTANT_NOTE),
+                options: p
+                    .order
+                    .iter()
+                    .map(|&orig| OptionView {
+                        text: q.options[orig].clone(),
+                        choice: orig,
+                        state: match p.practice {
+                            Some(_) if orig == q.answer_index => OptionState::Right,
+                            Some(r) if r.chosen == orig => OptionState::WrongPick,
+                            Some(_) => OptionState::Other,
+                            None => OptionState::Open(None),
+                        },
+                    })
+                    .collect(),
+                result: p.practice.map(|r| {
+                    let (line, tone) = result_line(r.correct);
+                    ResultView { line, tone, explanation: q.explanation.clone() }
+                }),
+            },
+        },
+    }
+}
+
 impl UiState {
-    /// Folds in one daemon message. `true` when an aid was pinned: the caller scrolls to it and
-    /// repaints when the pin notice expires. The terminal font is the caller's.
-    pub fn apply(&mut self, m: UiMsg, now: Instant) -> bool {
+    /// Folds in one daemon message. A new card (aid, hint, lesson) lands in its drawer tab. The
+    /// terminal font is the caller's.
+    pub fn apply(&mut self, m: UiMsg) {
         match m {
             UiMsg::Mode { offline, label, reason, .. } => {
                 self.offline = offline;
@@ -261,8 +398,16 @@ impl UiState {
             }
             UiMsg::SetTasks(t) => {
                 self.aids.on_slice(&t.slice_id, &t.probe_status);
+                let (old_hint, old_lesson) = self.tasks.as_ref().map(|o| (o.hint.clone(), o.lesson.clone())).unwrap_or_default();
+                let (new_hint, new_lesson) = (t.hint.is_some() && t.hint != old_hint, t.lesson.is_some() && t.lesson != old_lesson);
                 self.tasks = Some(t);
                 self.picker = None;
+                if new_lesson {
+                    self.drawer.arrived(DrawerTab::Help, LESSON_KEY);
+                }
+                if new_hint {
+                    self.drawer.arrived(DrawerTab::Help, HINT_KEY);
+                }
             }
             UiMsg::TrackPicker { tracks, allow_custom, message } => {
                 self.picker = Some((tracks, allow_custom, message));
@@ -293,20 +438,44 @@ impl UiState {
             }
             UiMsg::PushAid { aid } => {
                 self.practice_btn.on_aid(&aid);
-                let title = aid.title.clone();
+                let (tab, key) = (aid_tab(&aid), format!("aid:{}", aid.id));
                 if self.aids.push(aid) {
-                    self.pin_notice.pinned(&title, now);
-                    return true;
+                    self.drawer.arrived(tab, &key);
                 }
             }
             UiMsg::ControlResult { .. } => {}
         }
-        false
+    }
+
+    /// The local effect of clicking a daemon button, before its message is sent. `false`: the
+    /// click is swallowed (Practice already waiting). Show map and Practice open the drawer on
+    /// their tab: the learner asked, so the drawer may take terminal rows.
+    pub fn clicked(&mut self, msg: &ClientMsg, now: Instant) -> bool {
+        if matches!(msg, ClientMsg::Practice { .. }) && !self.practice_btn.click(now) {
+            return false;
+        }
+        if let Some(tab) = button_tab(msg) {
+            self.drawer.open(tab);
+        }
+        true
+    }
+
+    /// The local effect of sending Focus input: `/diagram` and `/drill` open the drawer on the
+    /// tab their card lands in.
+    pub fn submitted(&mut self, text: &str) {
+        match text.split_whitespace().next() {
+            Some("/diagram") => self.drawer.open(DrawerTab::Map),
+            Some("/drill") => self.drawer.open(DrawerTab::Practice),
+            _ => {}
+        }
     }
 
     pub fn view_header(&self) -> HeaderView {
         // Offline, the Focus region shows the daemon's own label; the pill stays short.
-        HeaderView { pill: if self.offline { "Tier 0".to_string() } else { self.mode_label.clone() }, pill_tone: if self.offline { Tone::Amber } else { Tone::Green } }
+        if self.offline {
+            return HeaderView { pill: "Offline".into(), pill_tone: Tone::Dim };
+        }
+        HeaderView { pill: format!("Assistant: {}", self.mode_label), pill_tone: Tone::Assistant }
     }
 
     /// `input`: the text typed so far; `focused`: the input has keyboard focus.
@@ -314,12 +483,14 @@ impl UiState {
         if self.offline {
             return FocusView::Offline { label: self.mode_label.clone() };
         }
-        let placeholder = "Ask, or /hint /wait-what /mock /next /retro /drill /diagram";
+        let placeholder = "Ask, or type / for commands";
         let (text, tone) = if input.is_empty() && !focused { (placeholder.to_string(), Tone::Dim) } else { (format!("{}{}", input, if focused { "▏" } else { "" }), Tone::Text) };
-        FocusView::Online { markdown: self.focus_text.clone(), busy: self.focus_busy, input: InputView { text, tone, focused } }
+        let word = input.split_whitespace().next().unwrap_or("");
+        let commands = if input.starts_with('/') { SLASH_COMMANDS.iter().copied().filter(|(c, _)| c.starts_with(word)).collect() } else { vec![] };
+        FocusView::Online { markdown: self.focus_text.clone(), busy: self.focus_busy, input: InputView { text, tone, focused, commands } }
     }
 
-    /// The amber line under Focus while the daemon is down.
+    /// The amber line under the header while the daemon is down.
     pub fn view_connection(&self) -> Option<String> {
         if !self.connected {
             return Some(self.conn_error.clone().unwrap_or_else(|| "Starting the symbiote daemon…".into()));
@@ -336,67 +507,65 @@ impl UiState {
         })
     }
 
-    pub fn view_task(&self, now: Instant) -> Option<TaskView> {
+    pub fn view_task(&self) -> Option<TaskView> {
         let t = self.tasks.as_ref()?;
-        let (status, status_tone) = match t.probe_status.as_str() {
-            "green" => ("GREEN", Tone::Green),
-            "red" => ("RED", Tone::Red),
-            "running" => ("RUNNING", Tone::Accent),
-            "verifying" => ("VERIFYING", Tone::Accent),
-            _ => ("—", Tone::Dim),
+        let has_slice = !t.slice_id.is_empty();
+        let (status, tone) = match t.probe_status.as_str() {
+            "green" => ("Passing", Tone::Green),
+            "red" => ("Failing", Tone::Red),
+            "running" => ("Running", Tone::Amber),
+            "verifying" => ("Verifying", Tone::Amber),
+            _ => ("Not run yet", Tone::Dim),
         };
-        let slice = (!t.slice_id.is_empty()).then(|| {
+        let band = BandView {
+            status,
+            tone,
+            probe_cmd: has_slice.then(|| t.probe_cmd.clone()),
+            run: Button { id: "run-probe", label: "Run probe", msg: ClientMsg::RunProbe, enabled: true },
+            stderr_pointer: t.stderr_pointer.clone(),
+        };
+        let slice = has_slice.then(|| {
             let next = t.steps.iter().position(|s| !s.done);
             let steps = t.steps.iter().enumerate()
                 .map(|(i, s)| {
-                    let (mark, mark_tone) = if s.done { ("✓", Tone::Green) } else if Some(i) == next { ("▸", Tone::Accent) } else { ("○", Tone::Dim) };
+                    let (mark, mark_tone) = if s.done { ("✓", Tone::Green) } else if Some(i) == next { ("●", Tone::Text) } else { ("○", Tone::Dim) };
                     StepView { mark, mark_tone, text: s.text.clone(), text_tone: if s.done { Tone::Dim } else { Tone::Text } }
                 })
                 .collect();
             let checks = t.static_checks.iter()
-                .map(|ch| CheckView {
-                    status: ch.status.clone(),
-                    tone: match ch.status.as_str() {
-                        "pass" => Tone::Green,
-                        "fail" => Tone::Red,
-                        "running" => Tone::Accent,
-                        _ => Tone::Dim,
-                    },
-                    label: check_label(&ch.cmd).to_string(),
-                    copy: ch.cmd.clone(),
-                    output: (!ch.output_head.is_empty()).then(|| ch.output_head.lines().take(6).collect::<Vec<_>>().join("\n")),
+                .map(|ch| {
+                    let (mark, tone) = match ch.status.as_str() {
+                        "pass" => ("✓", Tone::Green),
+                        "fail" => ("✗", Tone::Red),
+                        "running" => ("●", Tone::Amber),
+                        _ => ("○", Tone::Dim),
+                    };
+                    CheckView {
+                        mark,
+                        tone,
+                        label: check_label(&ch.cmd).to_string(),
+                        copy: ch.cmd.clone(),
+                        output: (!ch.output_head.is_empty()).then(|| ch.output_head.lines().take(6).collect::<Vec<_>>().join("\n")),
+                    }
                 })
                 .collect();
             SliceView {
-                title: format!("{} · {}", t.slice_id, t.goal),
-                status,
-                status_tone,
+                title: t.goal.clone(),
+                next: next.map(|i| format!("Next: {}", t.steps[i].text)),
                 files: (!t.target_files.is_empty()).then(|| format!("files: {}", t.target_files.join(", "))),
-                probe_cmd: t.probe_cmd.clone(),
                 steps,
                 checks,
             }
         });
-        let mut buttons = vec![Button { id: "run-probe", label: "Run probe", msg: ClientMsg::RunProbe, enabled: true }];
-        // Not tied to the input bar, so these work in Tier 0. Empty while both flags are off.
-        for (label, msg) in task_buttons(&self.flags, !t.slice_id.is_empty()) {
-            // Disabled until the practice aid lands or the wait times out.
-            let waiting = matches!(msg, ClientMsg::Practice { .. }) && self.practice_btn.waiting(now);
-            buttons.push(Button { id: label, label: if waiting { "Working…" } else { label }, msg, enabled: !waiting });
-        }
         Some(TaskView {
-            pin_notice: self.pin_notice.line(now).map(str::to_string),
+            band,
             anchor: t.anchor.as_ref().map(|a| a.lines().map(str::to_string).collect()),
-            capstone: (!t.capstone.is_empty()).then(|| format!("Ring {} · {} — {}", t.ring, t.ring_name, t.capstone)),
             slice,
-            hint: t.hint.clone(),
-            stderr_pointer: t.stderr_pointer.clone(),
+            part: (!t.capstone.is_empty()).then(|| format!("Part {} · {} · {}", t.ring + 1, t.ring_name, t.capstone)),
             lsp_errors: t.lsp_errors.iter().map(|e| format!("nvim lsp · {e}")).collect(),
-            lesson: t.lesson.clone(),
             notice: t.notice.clone(),
             quiz_pointer: quiz_pointer(&t.probe_status, self.quiz.as_ref().map(|q| q.result.is_some())),
             reviews: review_line(t.due_items, t.open_misconceptions),
-            buttons,
         })
     }
 
@@ -437,60 +606,86 @@ impl UiState {
         })
     }
 
-    /// Pinned aids, newest first: the aid just asked for is the one under the Task card.
-    /// Drill answers stay local (`Aids::answer`); nothing is sent to the daemon.
-    pub fn view_aids(&self) -> Vec<AidCardView> {
-        self.aids
-            .pinned()
+    /// One tab's cards with their keys, in paging order. Help: the hint, assistant notes (newest
+    /// first), the lesson. Map and Practice: their aids, newest first. Drill answers stay local
+    /// (`Aids::answer`); nothing is sent to the daemon.
+    fn drawer_cards(&self, tab: DrawerTab) -> Vec<(String, DrawerCard)> {
+        let t = self.tasks.as_ref();
+        let mut v = vec![];
+        if let Some(h) = t.and_then(|t| t.hint.clone()).filter(|_| tab == DrawerTab::Help) {
+            v.push((HINT_KEY.to_string(), DrawerCard::Hint(h)));
+        }
+        v.extend(self.aids.pinned().iter().rev().filter(|p| aid_tab(&p.aid) == tab).map(|p| (format!("aid:{}", p.aid.id), DrawerCard::Aid(aid_card(p)))));
+        if let Some(l) = t.and_then(|t| t.lesson.clone()).filter(|_| tab == DrawerTab::Help) {
+            v.push((LESSON_KEY.to_string(), DrawerCard::Lesson(l)));
+        }
+        v
+    }
+
+    pub fn view_drawer(&self, now: Instant) -> DrawerView {
+        let tabs = TABS
             .iter()
-            .rev()
-            .map(|p| AidCardView {
-                id: p.aid.id.clone(),
-                title: p.aid.title.clone(),
-                practice_pill: is_practice(&p.aid.body),
-                body: match &p.aid.body {
-                    AidBody::Steps(steps) => AidBodyView::Steps(steps.clone()),
-                    AidBody::Diagram(g) => AidBodyView::Diagram { lines: diagram_lines(g), graph: g.clone() },
-                    AidBody::Drill(q) => AidBodyView::Drill {
-                        question: q.question.clone(),
-                        practice_note: is_practice(&p.aid.body).then_some(PRACTICE_NOTE),
-                        assistant_note: assistant_written(&p.aid).then_some(ASSISTANT_NOTE),
-                        options: p
-                            .order
-                            .iter()
-                            .map(|&orig| OptionView {
-                                text: q.options[orig].clone(),
-                                choice: orig,
-                                state: match p.practice {
-                                    Some(_) if orig == q.answer_index => OptionState::Right,
-                                    Some(r) if r.chosen == orig => OptionState::WrongPick,
-                                    Some(_) => OptionState::Other,
-                                    None => OptionState::Open(None),
-                                },
-                            })
-                            .collect(),
-                        result: p.practice.map(|r| {
-                            let (line, tone) = result_line(r.correct);
-                            ResultView { line, tone, explanation: q.explanation.clone() }
-                        }),
-                    },
-                },
+            .map(|&tab| {
+                let count = self.drawer_cards(tab).len();
+                TabView { tab, label: tab.label(), open: self.drawer.expanded && tab == self.drawer.active, unread: self.drawer.unread(tab) && count > 0, count }
             })
-            .collect()
+            .collect();
+        DrawerView { tabs, body: self.drawer.expanded.then(|| self.drawer_body(now)) }
+    }
+
+    fn drawer_body(&self, now: Instant) -> DrawerBody {
+        let active = self.drawer.active;
+        let mut cards = self.drawer_cards(active);
+        // Map: with a diagram to show, the newest map notes sit beside it instead of on a page.
+        let is_diagram = |c: &DrawerCard| matches!(c, DrawerCard::Aid(a) if matches!(a.body, AidBodyView::Diagram { .. }));
+        let is_notes = |c: &DrawerCard| matches!(c, DrawerCard::Aid(a) if matches!(a.body, AidBodyView::Steps(_)));
+        let side = (active == DrawerTab::Map && cards.iter().any(|(_, c)| is_diagram(c))).then(|| cards.iter().position(|(_, c)| is_notes(c))).flatten().map(|i| cards.remove(i).1);
+        let keys: Vec<String> = cards.iter().map(|(k, _)| k.clone()).collect();
+        let at = self.drawer.shown(active).and_then(|k| keys.iter().position(|x| x == k)).unwrap_or(0);
+        let page = (keys.len() > 1).then(|| PageView { at: format!("{} of {}", at + 1, keys.len()), prev: at.checked_sub(1).map(|i| keys[i].clone()), next: keys.get(at + 1).cloned() });
+        let card = (at < cards.len()).then(|| cards.swap_remove(at).1);
+        // Not tied to the input bar, so these work in Tier 0. None while the tab's flag is off.
+        let has_slice = self.tasks.as_ref().map(|t| !t.slice_id.is_empty());
+        let action = has_slice.and_then(|has_slice| {
+            task_buttons(&self.flags, has_slice).into_iter().find(|(_, m)| button_tab(m) == Some(active)).map(|(label, msg)| {
+                // Disabled until the practice aid lands or the wait times out.
+                let waiting = matches!(msg, ClientMsg::Practice { .. }) && self.practice_btn.waiting(now);
+                Button { id: label, label: if waiting { "Working…" } else { label }, msg, enabled: !waiting }
+            })
+        });
+        DrawerBody {
+            empty: card.is_none().then_some(match active {
+                DrawerTab::Help => "Hints, the shape of the fix and assistant notes appear here.",
+                DrawerTab::Map => "Show map draws the files this slice touches.",
+                DrawerTab::Practice => "Practice drills appear here. They don't count toward the slice.",
+            }),
+            card,
+            side,
+            page,
+            action,
+        }
     }
 
     pub fn view_glossary(&self) -> GlossaryCardView {
         let g = &self.glossary;
+        let toggle = match (self.glossary_open, g.terms.len()) {
+            (true, _) => "Hide glossary".to_string(),
+            (false, 0) => "Glossary".to_string(),
+            (false, n) => format!("Glossary · {n} earned"),
+        };
         // "This slice": vocabulary shown from slice start. "Earned": terms + story, added at green.
         GlossaryCardView {
-            slice_empty: (g.trigger_words.is_empty() && g.say_this_not_that.is_empty()).then_some("Words to use appear here when a slice starts."),
-            trigger_words: g.trigger_words.clone(),
-            swaps: g.say_this_not_that.iter().map(|s| (format!("“{}”", s.avoid), format!("“{}”", s.say))).collect(),
-            earned_empty: (g.terms.is_empty() && g.story.is_none()).then_some("Terms are earned: they appear here when a slice goes green."),
-            story: g.story.clone(),
-            terms: g.terms.iter()
-                .map(|e| TermView { term: format!("{}: ", e.term), definition: e.definition.clone(), avoid: (!e.avoid.is_empty()).then(|| format!("avoid: {}", e.avoid.join(", "))) })
-                .collect(),
+            chips: g.trigger_words.clone(),
+            toggle,
+            detail: self.glossary_open.then(|| GlossaryDetail {
+                slice_empty: (g.trigger_words.is_empty() && g.say_this_not_that.is_empty()).then_some("Words to use appear here when a slice starts."),
+                swaps: g.say_this_not_that.iter().map(|s| (format!("“{}”", s.avoid), format!("“{}”", s.say))).collect(),
+                earned_empty: (g.terms.is_empty() && g.story.is_none()).then_some("Terms are earned: they appear here when a slice goes green."),
+                story: g.story.clone(),
+                terms: g.terms.iter()
+                    .map(|e| TermView { term: format!("{}: ", e.term), definition: e.definition.clone(), avoid: (!e.avoid.is_empty()).then(|| format!("avoid: {}", e.avoid.join(", "))) })
+                    .collect(),
+            }),
         }
     }
 }
@@ -498,7 +693,7 @@ impl UiState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aid::{PIN_NOTICE_TTL, PRACTICE_WAIT};
+    use crate::aid::PRACTICE_WAIT;
     use std::path::{Path, PathBuf};
 
     /// The whole pane top to bottom, minus Settings (not split: it reads the config file and env).
@@ -506,25 +701,25 @@ mod tests {
     #[allow(dead_code)] // read through Debug only
     struct Screen {
         header: HeaderView,
-        focus: FocusView,
         connection: Option<String>,
         picker: Option<PickerView>,
         task: Option<TaskView>,
-        aids: Vec<AidCardView>,
         quiz: Option<QuizCardView>,
+        drawer: DrawerView,
         glossary: GlossaryCardView,
+        focus: FocusView,
     }
 
     fn screen(s: &UiState, now: Instant) -> String {
         let v = Screen {
             header: s.view_header(),
-            focus: s.view_focus("", false),
             connection: s.view_connection(),
             picker: s.view_picker(),
-            task: s.view_task(now),
-            aids: s.view_aids(),
+            task: s.view_task(),
             quiz: s.view_quiz(),
+            drawer: s.view_drawer(now),
             glossary: s.view_glossary(),
+            focus: s.view_focus("", false),
         };
         format!("{v:#?}\n")
     }
@@ -559,31 +754,34 @@ mod tests {
         assert!(msgs.iter().all(|(n, _)| *n < labels.len()), "{name}: fixture has steps the golden doesn't name");
         let mut s = UiState::default();
         // client.rs reports the connection before the daemon's first message.
-        s.apply(UiMsg::ConnectionStatus { connected: true, error: None }, now);
+        s.apply(UiMsg::ConnectionStatus { connected: true, error: None });
         for (i, label) in labels.iter().enumerate() {
             let (n, action) = label.split_once(": ").unwrap();
             assert_eq!(n.parse::<usize>().unwrap(), i, "{name}: step labels out of order");
-            // Each step is a user action, which retires the pin notice.
-            s.pin_notice.clear();
             if let (Some(c), Some(q)) = (action.strip_prefix("quiz_answer "), s.quiz.as_mut()) {
                 q.chosen = Some(c.parse().unwrap());
             }
-            if action == "practice" {
-                s.practice_btn.click(now);
+            match action {
+                "practice" => assert!(s.clicked(&ClientMsg::Practice { topic: None }, now)),
+                "show_map" => assert!(s.clicked(&ClientMsg::ShowMap, now)),
+                _ => {}
+            }
+            if let Some(text) = action.strip_prefix("input ") {
+                s.submitted(text);
             }
             for (_, m) in msgs.iter().filter(|(k, _)| *k == i) {
-                s.apply(m.clone(), now);
+                s.apply(m.clone());
             }
             unshuffle(&mut s);
             out.push((format!("{name}_{i:02}"), format!("# {name} step {label}\n{}", screen(&s, now))));
         }
     }
 
-    fn state(msgs: Vec<UiMsg>, now: Instant) -> UiState {
+    fn state(msgs: Vec<UiMsg>) -> UiState {
         let mut s = UiState::default();
-        s.apply(UiMsg::ConnectionStatus { connected: true, error: None }, now);
+        s.apply(UiMsg::ConnectionStatus { connected: true, error: None });
         for m in msgs {
-            s.apply(m, now);
+            s.apply(m);
         }
         unshuffle(&mut s);
         s
@@ -622,6 +820,16 @@ mod tests {
         UiMsg::PushAid { aid: Aid { id: id.into(), title: title.into(), body: AidBody::Drill(quiz) } }
     }
 
+    fn map_aid() -> UiMsg {
+        let n = |id: &str| GraphNode { id: id.into(), label: id.into() };
+        let graph = Graph { nodes: vec![n("retry.go"), n("job.go")], edges: vec![GraphEdge { from: "retry.go".into(), to: "job.go".into(), kind: "calls".into() }] };
+        UiMsg::PushAid { aid: Aid { id: "map".into(), title: "Map".into(), body: AidBody::Diagram(graph) } }
+    }
+
+    fn map_notes() -> UiMsg {
+        UiMsg::PushAid { aid: Aid { id: "map-notes".into(), title: "Map notes (assistant)".into(), body: AidBody::Steps(vec!["retry.go wraps job.go".into()]) } }
+    }
+
     fn dbg(v: impl std::fmt::Debug) -> String {
         format!("{v:#?}\n")
     }
@@ -637,23 +845,26 @@ mod tests {
 
         // Connection.
         case("screen_fresh", screen(&UiState::default(), now));
-        let lost = state(vec![UiMsg::ConnectionStatus { connected: false, error: Some("daemon exited (code 1); restarting…".into()) }], now);
+        let lost = state(vec![UiMsg::ConnectionStatus { connected: false, error: Some("daemon exited (code 1); restarting…".into()) }]);
         case("connection_lost", dbg(lost.view_connection()));
 
         // Header and Focus, offline vs online.
-        let off = state(vec![UiMsg::Mode { llm_mode: "tier0_offline".into(), offline: true, label: "No assistant connected".into(), reason: Some("nothing listening".into()) }], now);
+        let off = state(vec![UiMsg::Mode { llm_mode: "tier0_offline".into(), offline: true, label: "No assistant connected".into(), reason: Some("nothing listening".into()) }]);
         case("focus_offline", dbg((off.view_header(), off.view_focus("typed while offline", true))));
-        let busy = state(vec![online(), UiMsg::SetFocus { text: "An **answer** with `code`".into(), busy: true }], now);
+        let busy = state(vec![online(), UiMsg::SetFocus { text: "An **answer** with `code`".into(), busy: true }]);
         case("focus_online_busy", dbg((busy.view_header(), busy.view_focus("", false))));
         case("focus_online_typing", dbg(busy.view_focus("how do I", true)));
+        // "/" lists every command; more letters narrow it.
+        case("focus_slash_all", dbg(busy.view_focus("/", true)));
+        case("focus_slash_narrowed", dbg(busy.view_focus("/d", true)));
 
         // Track picker.
         let track = |id: &str, rec| TrackInfo { id: id.into(), title: format!("{id} track"), capstone_goal: format!("{id} capstone"), recommended: rec };
-        let picker = |allow_custom, message: Option<&str>| state(vec![UiMsg::TrackPicker { tracks: vec![track("go", true), track("rust", false)], allow_custom, message: message.map(Into::into) }], now);
+        let picker = |allow_custom, message: Option<&str>| state(vec![UiMsg::TrackPicker { tracks: vec![track("go", true), track("rust", false)], allow_custom, message: message.map(Into::into) }]);
         case("picker_message_custom", dbg(picker(true, Some("That track failed to load; pick another.")).view_picker()));
         case("picker_plain", dbg(picker(false, None).view_picker()));
 
-        // Task card: every optional field present, then all absent.
+        // Task: every optional field present, then all absent.
         let full = TasksView {
             target_files: vec!["queue/retry.go".into(), "queue/retry_test.go".into()],
             static_checks: vec![
@@ -672,51 +883,96 @@ mod tests {
             lsp_errors: vec!["queue/retry.go: 2 errors".into(), "queue/job.go: 1 error".into()],
             ..tasks("red")
         };
-        case("task_all_present", dbg(state(vec![config(Flags::default()), UiMsg::SetTasks(full)], now).view_task(now)));
-        case("task_all_absent", dbg(state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView { probe_status: "unknown".into(), ..TasksView::default() })], now).view_task(now)));
+        let mut all = state(vec![config(Flags::default()), UiMsg::SetTasks(full)]);
+        case("task_all_present", dbg(all.view_task()));
+        // The hint and lesson arrived: Help gets a dot, the drawer stays collapsed.
+        case("drawer_collapsed_help_dot", dbg(all.view_drawer(now)));
+        // The learner clicks Help: the hint first, the lesson last, paged.
+        all.drawer.toggle(DrawerTab::Help);
+        case("drawer_help_hint_and_lesson", dbg(all.view_drawer(now)));
+        let mut lesson = all;
+        lesson.drawer.show(DrawerTab::Help, LESSON_KEY);
+        case("drawer_help_paged_to_lesson", dbg(lesson.view_drawer(now)));
+        case("task_all_absent", dbg(state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView { probe_status: "unknown".into(), ..TasksView::default() })]).view_task()));
         for st in ["green", "red", "running", "verifying", "unknown"] {
-            let v = state(vec![UiMsg::SetTasks(tasks(st))], now).view_task(now).unwrap().slice.unwrap();
-            case(&format!("task_probe_{st}"), dbg((v.status, v.status_tone)));
+            let b = state(vec![UiMsg::SetTasks(tasks(st))]).view_task().unwrap().band;
+            case(&format!("task_probe_{st}"), dbg((b.status, b.tone)));
         }
 
-        // Task buttons: Practice waiting, then back; flags off. No slice: task_all_absent.
-        let mut wait = state(vec![config(Flags::default()), UiMsg::SetTasks(tasks("red"))], now);
-        wait.practice_btn.click(now);
-        case("task_buttons_practice_waiting", dbg(wait.view_task(now).unwrap().buttons));
-        case("task_buttons_practice_wait_over", dbg(wait.view_task(now + PRACTICE_WAIT).unwrap().buttons));
+        // Drawer buttons: Practice waiting, then back; flags off. No slice: no buttons.
+        let mut wait = state(vec![config(Flags::default()), UiMsg::SetTasks(tasks("red"))]);
+        assert!(wait.clicked(&ClientMsg::Practice { topic: None }, now));
+        assert!(!wait.clicked(&ClientMsg::Practice { topic: None }, now), "a second click while waiting is swallowed");
+        case("drawer_practice_waiting", dbg(wait.view_drawer(now)));
+        case("drawer_practice_wait_over", dbg(wait.view_drawer(now + PRACTICE_WAIT).body.unwrap().action));
+        let mut map = state(vec![config(Flags::default()), UiMsg::SetTasks(tasks("red"))]);
+        map.clicked(&ClientMsg::ShowMap, now);
+        case("drawer_map_empty", dbg(map.view_drawer(now)));
         let off_flags = Flags { generative_aids: false, architecture_map: false, education: false };
-        case("task_buttons_flags_off", dbg(state(vec![config(off_flags), UiMsg::SetTasks(tasks("red"))], now).view_task(now).unwrap().buttons));
+        let mut off = state(vec![config(off_flags), UiMsg::SetTasks(tasks("red"))]);
+        let off_actions: Vec<Option<Button>> = TABS.iter().map(|&t| {
+            off.drawer.open(t);
+            off.view_drawer(now).body.unwrap().action
+        }).collect();
+        case("drawer_buttons_flags_off", dbg(off_actions));
+        let mut no_slice = state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView::default())]);
+        no_slice.drawer.open(DrawerTab::Practice);
+        case("drawer_practice_no_slice", dbg(no_slice.view_drawer(now).body.unwrap().action));
 
-        // Pin notice: shown on pin, gone after its TTL.
-        let pinned = state(vec![config(Flags::default()), UiMsg::SetTasks(tasks("red")), drill("practice", "Practice: retries")], now);
-        case("task_pin_notice", dbg((pinned.view_task(now).unwrap().pin_notice, pinned.view_task(now + PIN_NOTICE_TTL).unwrap().pin_notice)));
+        // Unread dots: the hint and the map land while the drawer is collapsed; it stays shut.
+        let mut unread = state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView { hint: Some("Wrap with %w.".into()), ..tasks("red") })]);
+        unread.drawer.toggle(DrawerTab::Help);
+        // The learner reads the hint in Help; the map arrives: a dot on Map, no switch.
+        unread.apply(map_aid());
+        unread.apply(map_notes());
+        case("drawer_unread_map", dbg(unread.view_drawer(now)));
+        // Clicking Map opens it there: the diagram at full width, the notes beside it.
+        unread.drawer.toggle(DrawerTab::Map);
+        case("drawer_map_with_notes", dbg(unread.view_drawer(now)));
+        // Clicking the open tab collapses the drawer.
+        unread.drawer.toggle(DrawerTab::Map);
+        case("drawer_map_toggled_closed", dbg(unread.view_drawer(now)));
+        // Collapsed, nothing arrives open: a fresh map card only dots its tab.
+        let mut fresh = state(vec![config(Flags::default()), UiMsg::SetTasks(tasks("red")), map_aid()]);
+        case("drawer_collapsed_map_dot", dbg(fresh.view_drawer(now)));
+        // The learner's own actions open the drawer: /diagram on Map, /drill on Practice; plain
+        // input doesn't.
+        fresh.submitted("how do retries work?");
+        let plain = fresh.drawer.expanded;
+        fresh.submitted("/drill sentinel-errors");
+        let drill_tab = (fresh.drawer.expanded, fresh.drawer.active);
+        fresh.drawer.toggle(DrawerTab::Practice);
+        fresh.submitted("/diagram retries");
+        case("drawer_user_action_opens", dbg((("plain input opens", plain), ("/drill opens", drill_tab), fresh.view_drawer(now))));
 
         // Graded quiz: unanswered, correct, incorrect.
-        case("quiz_unanswered", dbg(state(vec![quiz("warmup", Some("Run the probe again"), "retries")], now).view_quiz()));
-        let mut right = state(vec![quiz("drill", Some("Wrap it"), "retries")], now);
+        case("quiz_unanswered", dbg(state(vec![quiz("warmup", Some("Run the probe again"), "retries")]).view_quiz()));
+        let mut right = state(vec![quiz("drill", Some("Wrap it"), "retries")]);
         right.quiz.as_mut().unwrap().chosen = Some(0);
-        right.apply(UiMsg::QuizResult { quiz_id: "q1".into(), correct: true, correct_index: 0, explanation: Some("Because.".into()) }, now);
+        right.apply(UiMsg::QuizResult { quiz_id: "q1".into(), correct: true, correct_index: 0, explanation: Some("Because.".into()) });
         case("quiz_correct", dbg(right.view_quiz()));
-        let mut wrong = state(vec![quiz("review", None, "")], now);
+        let mut wrong = state(vec![quiz("review", None, "")]);
         wrong.quiz.as_mut().unwrap().chosen = Some(2);
-        wrong.apply(UiMsg::QuizResult { quiz_id: "q1".into(), correct: false, correct_index: 0, explanation: None }, now);
+        wrong.apply(UiMsg::QuizResult { quiz_id: "q1".into(), correct: false, correct_index: 0, explanation: None });
         case("quiz_incorrect", dbg(wrong.view_quiz()));
 
-        // Aids: steps, an assistant drill answered wrong, a practice drill answered right.
-        let mut aids = state(
-            vec![
-                config(Flags::default()),
-                UiMsg::PushAid { aid: Aid { id: "notes".into(), title: "Notes (assistant)".into(), body: AidBody::Steps(vec!["first".into(), "then `this`".into()]) } },
-                drill("ai-drill", "Drill (assistant)"),
-                drill("practice", "Practice: sentinel-errors"),
-            ],
-            now,
-        );
+        // Aids: steps, an assistant drill answered wrong, a practice drill answered right. Every
+        // card of every tab, as the drawer would page through them.
+        let mut aids = state(vec![
+            config(Flags::default()),
+            UiMsg::PushAid { aid: Aid { id: "notes".into(), title: "Notes (assistant)".into(), body: AidBody::Steps(vec!["first".into(), "then `this`".into()]) } },
+            drill("ai-drill", "Drill (assistant)"),
+            drill("practice", "Practice: sentinel-errors"),
+        ]);
         aids.aids.answer("ai-drill", 1);
         aids.aids.answer("practice", 0);
-        case("aids_answered", dbg(aids.view_aids()));
+        let every: Vec<(String, DrawerCard)> = TABS.iter().flat_map(|&t| aids.drawer_cards(t)).collect();
+        case("aids_answered", dbg(every));
+        // The learner opens Practice: the newest drill, paged.
+        aids.drawer.toggle(DrawerTab::Practice);
+        case("drawer_practice_open", dbg(aids.view_drawer(now)));
 
-        // Glossary with every part.
+        // Glossary: the strip, then expanded with every part.
         let g = GlossaryView {
             terms: vec![
                 GlossaryEntry { term: "Sentinel error".into(), definition: "A package-level error value.".into(), avoid: vec!["error code".into(), "error string".into()] },
@@ -726,7 +982,10 @@ mod tests {
             say_this_not_that: vec![Swap { avoid: "try again".into(), say: "retry with backoff".into() }],
             story: Some("Jobs failed once and were lost; now they retry.".into()),
         };
-        case("glossary_full", dbg(state(vec![UiMsg::UpsertGlossary(g)], now).view_glossary()));
+        let mut gl = state(vec![UiMsg::UpsertGlossary(g)]);
+        case("glossary_strip", dbg(gl.view_glossary()));
+        gl.glossary_open = true;
+        case("glossary_full", dbg(gl.view_glossary()));
         out
     }
 
@@ -784,9 +1043,9 @@ mod tests {
     /// Wired catalogue entries (surface.rs) of the split regions, each with text that a snapshot
     /// only contains when that feature is shown (in the state the entry names).
     const SHOWN_BY: &[(&str, &str)] = &[
-        ("UiMsg.Mode", "pill_tone: Green"),
+        ("UiMsg.Mode", "pill_tone: Assistant"),
         ("UiMsg.Mode.offline", "Offline {"),
-        ("UiMsg.Mode.label", "pill: \"Tier 1 · qwen3-coder\""),
+        ("UiMsg.Mode.label", "pill: \"Assistant: Tier 1 · qwen3-coder\""),
         ("UiMsg.ConnectionStatus", "connection: Some("),
         ("UiMsg.ConnectionStatus.connected", "connection: None"),
         ("UiMsg.ConnectionStatus.error", "daemon exited (code 1)"),
@@ -794,13 +1053,13 @@ mod tests {
         ("UiMsg.SetFocus.text", "An **answer** with `code`"),
         ("UiMsg.SetFocus.busy", "busy: true"),
         ("ClientMsg.Input", "text: \"how do I▏\""),
-        ("Slash./hint", "/hint"),
-        ("Slash./wait-what", "/wait-what"),
-        ("Slash./mock", "/mock"),
-        ("Slash./next", "/next"),
-        ("Slash./retro", "/retro"),
-        ("Slash./drill", "/drill"),
-        ("Slash./diagram", "/diagram"),
+        ("Slash./hint", "\"/hint\","),
+        ("Slash./wait-what", "\"/wait-what\","),
+        ("Slash./mock", "\"/mock\","),
+        ("Slash./next", "\"/next\","),
+        ("Slash./retro", "\"/retro\","),
+        ("Slash./drill", "\"/drill\","),
+        ("Slash./diagram", "\"/diagram\","),
         ("UiMsg.TrackPicker", "picker: Some("),
         ("UiMsg.TrackPicker.tracks", "TrackRow {"),
         ("UiMsg.TrackPicker.allow_custom", "custom_hint: Some("),
@@ -811,28 +1070,28 @@ mod tests {
         ("TrackInfo.recommended", "recommended: true"),
         ("ClientMsg.StartTrack", "StartTrack {"),
         ("UiMsg.SetTasks", "task: Some("),
-        ("TasksView.capstone", "Ring 1 · core — A durable job queue"),
-        ("TasksView.ring", "Ring 1 ·"),
-        ("TasksView.ring_name", "· core —"),
-        ("TasksView.slice_id", "01-retry · "),
-        ("TasksView.goal", "· Retry failed jobs with backoff"),
+        ("TasksView.capstone", "Part 2 · core · A durable job queue"),
+        ("TasksView.ring", "Part 2 ·"),
+        ("TasksView.ring_name", "· core ·"),
+        ("TasksView.slice_id", "slice: Some("),
+        ("TasksView.goal", "title: \"Retry failed jobs with backoff\""),
         ("TasksView.target_files", "files: queue/retry.go, queue/retry_test.go"),
-        ("TasksView.probe_cmd", "probe_cmd: \"go test -run TestRetry ./queue/\""),
-        ("TasksView.probe_status", "\"VERIFYING\""),
+        ("TasksView.probe_cmd", "\"go test -run TestRetry ./queue/\""),
+        ("TasksView.probe_status", "\"Verifying\""),
         ("TasksView.static_checks", "CheckView {"),
         ("TasksView.steps", "StepView {"),
         ("TasksView.due_items", "2 reviews due"),
         ("TasksView.open_misconceptions", "1 misconception to revisit"),
-        ("TasksView.hint", "hint: Some("),
+        ("TasksView.hint", "Hint("),
         ("TasksView.stderr_pointer", "stderr_pointer: Some("),
-        ("TasksView.lesson", "lesson: Some("),
+        ("TasksView.lesson", "Lesson("),
         ("TasksView.anchor", "anchor: Some("),
         ("TasksView.notice", "notice: Some("),
         ("TasksView.lsp_errors", "nvim lsp · queue/retry.go: 2 errors"),
         ("Step.text", "Add **Retry**"),
         ("Step.done", "mark: \"✓\""),
         ("CheckStatus.cmd", "label: \"gofmt clean\""),
-        ("CheckStatus.status", "status: \"fail\""),
+        ("CheckStatus.status", "mark: \"✗\""),
         ("CheckStatus.output_head", "output: Some("),
         ("ClientMsg.RunProbe", "msg: RunProbe"),
         ("ClientMsg.ShowMap", "msg: ShowMap"),
@@ -876,15 +1135,15 @@ mod tests {
         ("Swap.say", "“retry with backoff”"),
     ];
 
-    /// Proves: every wired catalogue entry of a split region (Header, Focus, Track picker, Task
-    /// card, Aids, Quiz, Glossary) has a SHOWN_BY marker, and some snapshot produced this run
+    /// Proves: every wired catalogue entry of a split region (Header, Focus, Track picker, Status
+    /// band, Task, Drawer, Quiz, Glossary) has a SHOWN_BY marker, and some snapshot produced this run
     /// contains it. So a view that stops showing a feature, or a case table that stops reaching
     /// it, fails here. Doesn't prove the marker text can only come from that feature: markers are
     /// chosen to be specific, and the per-case snapshots catch the rest.
     #[test]
     fn every_wired_feature_of_a_split_region_shows_in_a_snapshot() {
         use crate::surface::{Status, CATALOGUE};
-        let split = ["Header", "Focus", "Track picker", "Task card", "Aids", "Quiz", "Glossary"];
+        let split = ["Header", "Focus", "Track picker", "Status band", "Task", "Drawer", "Quiz", "Glossary"];
         let all: String = cases().into_iter().map(|(_, t)| t).collect();
         let mut bad = vec![];
         for e in CATALOGUE.iter().filter(|e| split.contains(&e.region) && matches!(e.status, Status::Wired(_))) {

@@ -1,4 +1,4 @@
-//! Symbiote desktop app: terminal pane (60%) + Collaborative Workspace pane (40%).
+//! Symbiote desktop app: terminal with its drawer (left) + Collaborative Workspace pane (right, fixed width).
 //! Usage: symbiote-app [PROJECT_DIR]   (default: $SYMBIOTE_ROOT, then cwd; a Finder launch → ~/Symbiote)
 
 mod aid;
@@ -12,7 +12,7 @@ mod terminal;
 mod view;
 mod workspace;
 
-use gpui::{div, prelude::*, px, relative, rgb, size, App, Application, Bounds, Context, Entity, TitlebarOptions, Window, WindowBounds, WindowOptions};
+use gpui::{div, prelude::*, px, rgb, size, App, Application, Bounds, Context, Entity, TitlebarOptions, Window, WindowBounds, WindowOptions};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -51,18 +51,24 @@ impl Root {
         let client = client::Client::start(root, tx);
         let weak = terminal.downgrade();
         let workspace = cx.new(|cx| WorkspaceView::new(client, rx, weak, cx));
+        // The drawer is painted here, from the workspace's state: re-render when it changes.
+        cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         Self { terminal, workspace }
     }
 }
 
 impl Render for Root {
-    fn render(&mut self, _w: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    /// Left column: the terminal over the drawer. The terminal takes whatever height the drawer
+    /// leaves (flex_1 + min_h_0); its canvas re-measures every frame and resizes the PTY, so
+    /// opening or closing the drawer changes the shell's rows. Right: the fixed-width pane.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let drawer = self.workspace.update(cx, |w, cx| w.drawer(window, cx));
         div()
             .flex()
             .size_full()
             .bg(rgb(terminal::BG))
-            .child(div().w(relative(0.6)).h_full().child(self.terminal.clone()))
-            .child(div().w(relative(0.4)).h_full().border_l_1().border_color(rgb(0x2f3440)).child(self.workspace.clone()))
+            .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(self.terminal.clone())).child(drawer))
+            .child(div().w(px(workspace::PANE_W)).flex_shrink_0().h_full().border_l_1().border_color(rgb(0x2a2c31)).child(self.workspace.clone()))
     }
 }
 

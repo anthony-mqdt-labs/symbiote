@@ -1,0 +1,10 @@
+Some(
+    Button {
+        id: "Practice",
+        label: "Practice",
+        msg: Practice {
+            topic: None,
+        },
+        enabled: true,
+    },
+)

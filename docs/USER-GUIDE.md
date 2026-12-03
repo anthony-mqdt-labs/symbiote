@@ -99,15 +99,41 @@ endpoints = [
 Never put keys in the file or in the URL — URLs with `?query` are rejected. Saves are picked up
 within ~5 seconds; a bad edit is rejected and the previous config stays live.
 
+## The window
+
+The terminal is on the left. Under it is the **drawer**, and the side pane is on the right.
+
+**The drawer** has three tabs: **Map**, **Help** and **Practice**. The tab row is always there; the
+drawer itself stays closed until you open it, so the terminal keeps its rows. Click a tab to open
+the drawer on that tab, and click the same tab again to close it. Each tab shows one card at a time;
+use ‹ › to page. A dot on a tab means a new card arrived there. A new card never opens the drawer by
+itself, because you may be typing in the terminal. Your own actions do open it: **Show map**,
+**Practice**, `/diagram` and `/drill` open the drawer on their tab.
+
+- **Map:** the architecture map at the drawer's full width, with the assistant's map notes beside
+  it.
+- **Help:** the hint, assistant cards, and the shape of the fix.
+- **Practice:** practice questions and the practice offer.
+
+**The side pane**, from top to bottom:
+
+- **Status band:** a full-width band across the top whose colour is the probe result — red
+  **Failing**, green **Passing**, amber **Running** or **Verifying**, grey **Not run yet**. The
+  word is large with **Run probe** beside it; under it, the probe command with **Run in terminal**
+  and **Copy**; at the bottom of the band, the first useful line of the failure.
+- **Task:** what the slice asks for, the **Next:** step, and your progress (✓ done, ● now, ○ to do).
+- **Say:** the words for this slice. Click to open the full glossary and your stories.
+- **Ask:** questions to the assistant (Tier 1). Type `/` to see the commands.
+
 ## Architecture map, practice and experimental features
 
-**Show map** (on the Task card) draws how your project's Go, Rust or TypeScript files depend on each
+**Show map** (in the drawer's Map tab) draws how your project's Go, Rust or TypeScript files depend on each
 other — it is built locally from your files and works offline. It is on by default. It never maps
 your home folder or `/`, and never looks inside Documents, Desktop, Downloads or Library; open a
 project folder instead. With an assistant connected (Tier 1), Show map also asks for a short note on
 the seams between files — that request sends file paths and the usual learner context (see Privacy).
 
-**Practice** (on the Task card) shows a practice question for the current slice. It never counts
+**Practice** (in the drawer's Practice tab) shows a practice question for the current slice. It never counts
 toward the slice — the card says so — and your answer stays in the app. With an assistant
 connected, `/drill <topic>` asks it for a practice question on any topic and `/diagram <topic>`
 for a small concept diagram (both labelled "(assistant)"). If you get stuck on the same failure,
@@ -115,9 +141,10 @@ Symbiote may offer practice once per slice; it never does right after you return
 Practice is on by default.
 
 **Assistant cards** (Tier 1 only): when you ask a question, `/hint` or `/wait-what`, the
-assistant may pin a small card — steps, a practice question or a diagram — beside its answer.
+assistant may add a small card (steps, a practice question or a diagram) to the drawer's Help,
+Practice or Map tab; the tab gets a dot.
 These cards are titled "(assistant)", never replace the map or practice cards, and are the first
-to go when the dock is full. Model-written practice questions say "Assistant-written — may be
+to go when the drawer is full. Model-written practice questions say "Assistant-written — may be
 wrong." Nothing the assistant pins counts toward the slice. On by default.
 
 All three are on by default; set any of them to `false` to hide it:
@@ -143,8 +170,8 @@ Saving a file doesn't run the probe; you run it (Run probe, or the command in yo
 - `/mock` — one interview question grounded in your code; your answer is graded.
 - `/next` — park this slice without penalty and move on.
 - `/retro` — up to 3 environment improvements (aliases, flags, hooks) as copyable snippets.
-- `/drill [topic]` — a practice question from the assistant (never graded).
-- `/diagram [topic]` — a small concept diagram pinned beside your work.
+- `/drill [topic]` — a practice question from the assistant (never graded); opens the drawer on Practice.
+- `/diagram [topic]` — a small concept diagram; opens the drawer on Map.
 
 ## Troubleshooting
 

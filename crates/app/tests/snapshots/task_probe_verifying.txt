@@ -1,4 +1,4 @@
 (
-    "VERIFYING",
-    Accent,
+    "Verifying",
+    Amber,
 )

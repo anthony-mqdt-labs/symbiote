@@ -1,17 +1,8 @@
 # go_tier1_offline step 0: connect
 Screen {
     header: HeaderView {
-        pill: "tier1 · fake-model",
-        pill_tone: Green,
-    },
-    focus: Online {
-        markdown: "",
-        busy: false,
-        input: InputView {
-            text: "Ask, or /hint /wait-what /mock /next /retro /drill /diagram",
-            tone: Dim,
-            focused: false,
-        },
+        pill: "Assistant: tier1 · fake-model",
+        pill_tone: Assistant,
     },
     connection: None,
     picker: Some(
@@ -49,18 +40,46 @@ Screen {
         },
     ),
     task: None,
-    aids: [],
     quiz: None,
+    drawer: DrawerView {
+        tabs: [
+            TabView {
+                tab: Map,
+                label: "Map",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Help,
+                label: "Help",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Practice,
+                label: "Practice",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+        ],
+        body: None,
+    },
     glossary: GlossaryCardView {
-        slice_empty: Some(
-            "Words to use appear here when a slice starts.",
-        ),
-        trigger_words: [],
-        swaps: [],
-        earned_empty: Some(
-            "Terms are earned: they appear here when a slice goes green.",
-        ),
-        story: None,
-        terms: [],
+        chips: [],
+        toggle: "Glossary",
+        detail: None,
+    },
+    focus: Online {
+        markdown: "",
+        busy: false,
+        input: InputView {
+            text: "Ask, or type / for commands",
+            tone: Dim,
+            focused: false,
+            commands: [],
+        },
     },
 }

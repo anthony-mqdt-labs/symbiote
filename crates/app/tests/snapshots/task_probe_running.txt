@@ -1,4 +1,4 @@
 (
-    "RUNNING",
-    Accent,
+    "Running",
+    Amber,
 )

@@ -1,0 +1,46 @@
+DrawerView {
+    tabs: [
+        TabView {
+            tab: Map,
+            label: "Map",
+            open: false,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Help,
+            label: "Help",
+            open: true,
+            unread: false,
+            count: 2,
+        },
+        TabView {
+            tab: Practice,
+            label: "Practice",
+            open: false,
+            unread: false,
+            count: 0,
+        },
+    ],
+    body: Some(
+        DrawerBody {
+            card: Some(
+                Lesson(
+                    "A retry loop:\n  for i := 0; i < n; i++ { ... }",
+                ),
+            ),
+            side: None,
+            page: Some(
+                PageView {
+                    at: "2 of 2",
+                    prev: Some(
+                        "task:hint",
+                    ),
+                    next: None,
+                },
+            ),
+            empty: None,
+            action: None,
+        },
+    ),
+}

@@ -1,4 +1,4 @@
 (
-    "GREEN",
+    "Passing",
     Green,
 )

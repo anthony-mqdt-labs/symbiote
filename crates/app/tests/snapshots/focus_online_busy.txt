@@ -1,15 +1,16 @@
 (
     HeaderView {
-        pill: "Tier 1 · qwen3-coder",
-        pill_tone: Green,
+        pill: "Assistant: Tier 1 · qwen3-coder",
+        pill_tone: Assistant,
     },
     Online {
         markdown: "An **answer** with `code`",
         busy: true,
         input: InputView {
-            text: "Ask, or /hint /wait-what /mock /next /retro /drill /diagram",
+            text: "Ask, or type / for commands",
             tone: Dim,
             focused: false,
+            commands: [],
         },
     },
 )
