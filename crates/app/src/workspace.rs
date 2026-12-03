@@ -24,6 +24,8 @@ const TEXT: u32 = 0xe6e4df;
 const DIM: u32 = 0x9a9890;
 const RED: u32 = 0xe5484d;
 const BAND_RED: u32 = 0xb4232a;
+/// Darker than GREEN so white mono text on the band passes 4.5:1.
+const BAND_GREEN: u32 = 0x1f7a4d;
 const GREEN: u32 = 0x30a46c;
 const AMBER: u32 = 0xf0b429;
 const ASSISTANT: u32 = 0x7c8cff;
@@ -57,7 +59,7 @@ fn hex(t: Tone) -> u32 {
 fn band_colors(t: Tone) -> (u32, u32) {
     match t {
         Tone::Red => (BAND_RED, WHITE),
-        Tone::Green => (GREEN, WHITE),
+        Tone::Green => (BAND_GREEN, WHITE),
         Tone::Amber => (AMBER, PANEL),
         _ => (RULE, TEXT),
     }
@@ -601,7 +603,8 @@ impl WorkspaceView {
             }
             let mut progress = div().flex().flex_wrap().gap_x_3().gap_y_1().text_color(rgb(DIM));
             for st in &s.steps {
-                progress = progress.child(div().flex().gap_1().child(div().text_color(rgb(hex(st.mark_tone))).child(st.mark)).child(crate::markdown::styled(&st.text, hex(st.text_tone), cx)));
+                // max_w_full + min_w_0: a long step wraps inside the pane instead of running off its edge.
+                progress = progress.child(div().flex().gap_1().max_w_full().min_w_0().child(div().flex_none().text_color(rgb(hex(st.mark_tone))).child(st.mark)).child(div().flex_1().min_w_0().child(crate::markdown::styled(&st.text, hex(st.text_tone), cx))));
             }
             for (i, ch) in s.checks.iter().enumerate() {
                 progress = progress.child(
