@@ -3,7 +3,13 @@
 Status (2026-12-02): **prep done.** Phases 0–3 are merged. The gallery is in `docs/ux-baseline/`
 (22 shots, 3 journeys). Before/after capture of the Phase 3 refactor, comparing the v0.9.0 zip with
 `main` and looking only at the UI pane: the only differing pixels are the shuffled practice-drill
-options. The refactor didn't change rendering. Next: Phase 4, starting with a design brief.
+options. The refactor didn't change rendering.
+
+**Phase 4 (2026-12-03): direction C merged** (split instrument plus A's status band; brief in
+`docs/UX-BRIEF.md`). The render smoke and a gallery of the C branch passed before the merge.
+Still to do: re-capture `docs/ux-baseline/` for the new UI (hands off), a user-testing session
+(Phase 5), and the open decisions (one run button? a Tier 0 hint button?). Branch `ux-direction-a`
+is kept for reference.
 
 Originally: **plan** (2026-12-02). Contract for the UI/UX overhaul. The epic may restyle anything, but
 every UX state below must either survive or change on purpose, in a reviewed diff.
