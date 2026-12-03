@@ -21,6 +21,13 @@ DrawerView {
             unread: false,
             count: 0,
         },
+        TabView {
+            tab: Probe,
+            label: "Probe",
+            open: false,
+            unread: false,
+            count: 0,
+        },
     ],
     body: Some(
         DrawerBody {
@@ -30,6 +37,7 @@ DrawerView {
             empty: Some(
                 "Show map draws the files this slice touches.",
             ),
+            probe_terminal: false,
             action: Some(
                 Button {
                     id: "Show map",

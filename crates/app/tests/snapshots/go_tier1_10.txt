@@ -68,6 +68,16 @@ Screen {
                             output: None,
                         },
                     ],
+                    show_hint: Some(
+                        Button {
+                            id: "show-hint",
+                            label: "Show hint",
+                            msg: Input {
+                                text: "/hint",
+                            },
+                            enabled: true,
+                        },
+                    ),
                 },
             ),
             part: Some(
@@ -105,6 +115,13 @@ Screen {
                 unread: false,
                 count: 0,
             },
+            TabView {
+                tab: Probe,
+                label: "Probe",
+                open: false,
+                unread: false,
+                count: 0,
+            },
         ],
         body: Some(
             DrawerBody {
@@ -114,6 +131,7 @@ Screen {
                 empty: Some(
                     "Practice drills appear here. They don't count toward the slice.",
                 ),
+                probe_terminal: false,
                 action: Some(
                     Button {
                         id: "Practice",

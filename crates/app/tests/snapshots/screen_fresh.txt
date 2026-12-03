@@ -32,6 +32,13 @@ Screen {
                 unread: false,
                 count: 0,
             },
+            TabView {
+                tab: Probe,
+                label: "Probe",
+                open: false,
+                unread: false,
+                count: 0,
+            },
         ],
         body: None,
     },

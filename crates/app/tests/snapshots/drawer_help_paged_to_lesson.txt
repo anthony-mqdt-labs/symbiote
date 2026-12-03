@@ -21,6 +21,13 @@ DrawerView {
             unread: false,
             count: 0,
         },
+        TabView {
+            tab: Probe,
+            label: "Probe",
+            open: false,
+            unread: false,
+            count: 0,
+        },
     ],
     body: Some(
         DrawerBody {
@@ -40,6 +47,7 @@ DrawerView {
                 },
             ),
             empty: None,
+            probe_terminal: false,
             action: None,
         },
     ),

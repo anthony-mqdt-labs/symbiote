@@ -70,6 +70,7 @@ Screen {
                             output: None,
                         },
                     ],
+                    show_hint: None,
                 },
             ),
             part: Some(
@@ -96,11 +97,18 @@ Screen {
                 label: "Help",
                 open: false,
                 unread: true,
-                count: 1,
+                count: 2,
             },
             TabView {
                 tab: Practice,
                 label: "Practice",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Probe,
+                label: "Probe",
                 open: false,
                 unread: false,
                 count: 0,

@@ -1,5 +1,5 @@
 //! Ephemeral aid cards (ARCHITECTURE-NEXT §3): plain-data state behind the drawer
-//! under the terminal (Map · Help · Practice). In memory only — never persisted, gone on restart. Drill answers are local practice:
+//! under the terminal (Map · Help · Practice · Probe). In memory only — never persisted, gone on restart. Drill answers are local practice:
 //! this module holds no client and sends nothing, so practice can never count as proof.
 
 use std::time::{Duration, Instant};
@@ -182,17 +182,19 @@ impl PracticeButton {
     }
 }
 
-/// The three tabs of the drawer under the terminal (UX direction C), in tab-bar order. One card
-/// visible at a time, so a new card replaces rather than stacks.
+/// The tabs of the drawer under the terminal (UX direction C), in tab-bar order. One card visible
+/// at a time, so a new card replaces rather than stacks. Probe holds the Probe session's shell
+/// instead of cards.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum DrawerTab {
     #[default]
     Map,
     Help,
     Practice,
+    Probe,
 }
 
-pub const TABS: [DrawerTab; 3] = [DrawerTab::Map, DrawerTab::Help, DrawerTab::Practice];
+pub const TABS: [DrawerTab; 4] = [DrawerTab::Map, DrawerTab::Help, DrawerTab::Practice, DrawerTab::Probe];
 
 impl DrawerTab {
     pub fn label(self) -> &'static str {
@@ -200,6 +202,7 @@ impl DrawerTab {
             DrawerTab::Map => "Map",
             DrawerTab::Help => "Help",
             DrawerTab::Practice => "Practice",
+            DrawerTab::Probe => "Probe",
         }
     }
 }
@@ -225,8 +228,8 @@ pub struct Drawer {
     pub active: DrawerTab,
     /// The body is showing. Collapsed by default: only the tab bar takes terminal rows.
     pub expanded: bool,
-    shown: [Option<String>; 3],
-    unread: [bool; 3],
+    shown: [Option<String>; 4],
+    unread: [bool; 4],
 }
 
 impl Drawer {

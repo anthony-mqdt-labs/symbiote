@@ -1,0 +1,10 @@
+DrawerBody {
+    card: None,
+    side: None,
+    page: None,
+    empty: Some(
+        "Run probe runs the probe here, in a shell of its own; your terminal is left alone.",
+    ),
+    probe_terminal: false,
+    action: None,
+}

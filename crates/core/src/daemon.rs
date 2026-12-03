@@ -172,8 +172,8 @@ pub struct Daemon {
     lsp: BTreeMap<String, u32>,
     hint_on: bool,
     /// The authored hint card (often the whole fix) is the last rung: second /hint or a stall.
-    /// Tier 0 has no input bar, so there a stall is the only way in. Until then the slice rule
-    /// stays on.
+    /// Tier 0 (no assistant, no input bar): the app's Show hint (`/hint`) or a stall reveals it at
+    /// once. Until then the slice rule stays on.
     hint_card: bool,
     /// Slice that already got its one assistant card (in memory: a restart may allow one more).
     assistant_card_slice: Option<String>,
@@ -1573,8 +1573,20 @@ impl Daemon {
     // ── Tier 1 input surface ──
 
     fn on_input(&mut self, text: String) {
-        if !self.tier1() || text.is_empty() {
-            return; // input bar is disabled in Tier 0
+        if text.is_empty() {
+            return;
+        }
+        if !self.tier1() {
+            // Tier 0 has no input bar; only the app's Show hint button gets through, and with no
+            // assistant to nudge it goes straight to the authored hint (no LLM call).
+            if text.split_whitespace().next() == Some("/hint") {
+                self.stream(json!({"event": "focus_input", "chars": text.len(), "command": "/hint"}));
+                self.hint_on = true;
+                self.hint_card = true;
+                self.push_tasks();
+                self.save();
+            }
+            return;
         }
         self.stream(json!({"event": "focus_input", "chars": text.len(), "command": text.starts_with('/').then(|| text.split_whitespace().next().unwrap_or("").to_string())}));
         match text.split_whitespace().next().unwrap_or("") {

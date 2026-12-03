@@ -1,0 +1,42 @@
+DrawerView {
+    tabs: [
+        TabView {
+            tab: Map,
+            label: "Map",
+            open: false,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Help,
+            label: "Help",
+            open: false,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Practice,
+            label: "Practice",
+            open: false,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Probe,
+            label: "Probe",
+            open: true,
+            unread: false,
+            count: 1,
+        },
+    ],
+    body: Some(
+        DrawerBody {
+            card: None,
+            side: None,
+            page: None,
+            empty: None,
+            probe_terminal: true,
+            action: None,
+        },
+    ),
+}

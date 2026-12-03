@@ -71,13 +71,14 @@
   tasks.stderr_pointer = "validate_test.go:21: Validate(\"\") = <nil>, want job: missing id\n--- FAIL: TestValidate (<t>)\n--- FAIL: TestValidate/empty (<t>)\n--- FAIL: TestValidate/whitespace (<t>)"
   tasks.steps[0].done = true
 ## step 3: input /hint
-  received: nothing
-  (no change)
+  received: set_tasks×1
+  tasks.hint = "strings.TrimSpace(j.ID) == \"\" covers both cases; return the ErrMissingID sentinel so callers can errors.Is it."
 ## step 4: solve 00-anchor
   received: nothing
   (no change)
 ## step 5: run_probe
   received: push_quiz×1, set_tasks×3, upsert_glossary×1
+  tasks.hint = null
   tasks.lesson = null
   tasks.probe_status = "green"
   tasks.static_checks[0].status = "pass"

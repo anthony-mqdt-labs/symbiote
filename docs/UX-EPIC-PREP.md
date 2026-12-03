@@ -8,8 +8,9 @@ options. The refactor didn't change rendering.
 **Phase 4 (2026-12-03): direction C merged** (split instrument plus A's status band; brief in
 `docs/UX-BRIEF.md`). The render smoke and a gallery of the C branch passed before the merge.
 Still to do: re-capture `docs/ux-baseline/` for the new UI (hands off), a user-testing session
-(Phase 5), and the open decisions (one run button? a Tier 0 hint button?). Branch `ux-direction-a`
-is kept for reference.
+(Phase 5). Branch `ux-direction-a` is kept for reference. Decided since: one **Run probe**, which
+runs in a separate Probe shell (drawer tab), never the learner's terminal; **Show hint** at every
+tier with no confirm (Tier 0 shows the authored hint at once).
 
 Originally: **plan** (2026-12-02). Contract for the UI/UX overhaul. The epic may restyle anything, but
 every UX state below must either survive or change on purpose, in a reviewed diff.
