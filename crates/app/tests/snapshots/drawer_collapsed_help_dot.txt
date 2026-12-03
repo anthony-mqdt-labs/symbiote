@@ -1,0 +1,26 @@
+DrawerView {
+    tabs: [
+        TabView {
+            tab: Map,
+            label: "Map",
+            open: false,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Help,
+            label: "Help",
+            open: false,
+            unread: true,
+            count: 2,
+        },
+        TabView {
+            tab: Practice,
+            label: "Practice",
+            open: false,
+            unread: false,
+            count: 0,
+        },
+    ],
+    body: None,
+}

@@ -1,0 +1,39 @@
+Online {
+    markdown: "An **answer** with `code`",
+    busy: true,
+    input: InputView {
+        text: "/▏",
+        tone: Text,
+        focused: true,
+        commands: [
+            (
+                "/hint",
+                "a hint for this step",
+            ),
+            (
+                "/wait-what",
+                "explain that again, plainly",
+            ),
+            (
+                "/mock",
+                "one interview question; your next message is graded",
+            ),
+            (
+                "/next",
+                "park this slice and move on",
+            ),
+            (
+                "/retro",
+                "ideas to improve your setup",
+            ),
+            (
+                "/drill",
+                "/drill [topic]: a practice drill",
+            ),
+            (
+                "/diagram",
+                "/diagram [topic]: a concept diagram",
+            ),
+        ],
+    },
+}

@@ -1,33 +1,50 @@
-//! Collaborative Workspace pane: Focus Region (Tier 1) + the pinned Phase 1 UI objects.
-//! Not a chat log — every object is replaced in place by typed daemon messages.
+//! Collaborative Workspace, UX direction C ("split instrument"). The right pane (`Render`):
+//! header, a compact status line coloured by the probe result, the task, the graded quiz, a
+//! glossary chip strip, and the Focus reply and input at the bottom. The drawer (`drawer`), which
+//! main.rs puts under the terminal: an always-visible tab bar (Map · Help · Practice) and a
+//! collapsible body. Not a chat log — every object is replaced in place by typed daemon messages.
 
-use crate::aid::{PIN_NOTICE_TTL, PRACTICE_WAIT};
+use crate::aid::PRACTICE_WAIT;
 use crate::client::Client;
 use crate::diagram::{self, Layout};
 use crate::terminal::TerminalView;
-use crate::view::{AidBodyView, FocusView, OptionState, Tone, UiState};
+use crate::view::{AidBodyView, AidCardView, Button, DrawerCard, FocusView, OptionState, OptionView, ResultView, Tone, UiState};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
 use std::time::Instant;
-use gpui::{canvas, div, point, prelude::*, px, rgb, PathBuilder, AnyElement, ScrollHandle, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
+use gpui::{canvas, div, point, prelude::*, px, rgb, PathBuilder, AnyElement, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
 use symbiote_core::model::*;
 
-const PANEL: u32 = 0x1b1e25;
-const CARD: u32 = 0x232731;
-const BORDER: u32 = 0x2f3440;
-const TEXT: u32 = 0xd8dce4;
-const DIM: u32 = 0x8a93a6;
-const ACCENT: u32 = 0x7aa2f7;
-const RED: u32 = 0xf7768e;
-const GREEN: u32 = 0x9ece6a;
-const AMBER: u32 = 0xe0af68;
+// Neutral graphite; colour only for state (docs/UX-BRIEF.md "Visual system").
+const PANEL: u32 = 0x1c1d21;
+const RULE: u32 = 0x2a2c31;
+const CODE: u32 = 0x161719;
+const HOVER: u32 = 0x34363c;
+const TEXT: u32 = 0xe6e4df;
+const DIM: u32 = 0x9a9890;
+const RED: u32 = 0xe5484d;
+const GREEN: u32 = 0x30a46c;
+const AMBER: u32 = 0xf0b429;
+const ASSISTANT: u32 = 0x7c8cff;
 const MONO: &str = "Menlo";
+/// The three UI text sizes.
+const SM: f32 = 13.0;
+const MD: f32 = 15.0;
+const LG: f32 = 20.0;
+/// Right pane width; the terminal and its drawer take the rest of the window.
+pub const PANE_W: f32 = 520.0;
+/// Drawer tab bar height (plus its 1 px top rule): always shown, so always taken from the terminal.
+pub const DRAWER_BAR_H: f32 = 32.0;
+/// Drawer body height when expanded; the tab bar above it is always shown.
+pub const DRAWER_BODY_H: f32 = 340.0;
+/// Map notes column beside the diagram.
+const NOTES_W: f32 = 260.0;
 
 fn hex(t: Tone) -> u32 {
     match t {
         Tone::Text => TEXT,
         Tone::Dim => DIM,
-        Tone::Accent => ACCENT,
+        Tone::Assistant => ASSISTANT,
         Tone::Red => RED,
         Tone::Green => GREEN,
         Tone::Amber => AMBER,
@@ -41,9 +58,6 @@ pub struct WorkspaceView {
     s: UiState,
     input: String,
     input_focus: FocusHandle,
-    /// Pane scroll; on a new pin, scrolled so the newest card is visible.
-    scroll: ScrollHandle,
-    scroll_to_aid: bool,
     /// Settings card visibility (gear button). Hidden by default.
     settings_open: bool,
     /// Last "Create config file" / "Use" failure, shown on the card.
@@ -70,12 +84,13 @@ pub(crate) fn seed() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
 }
 
+/// Sentence case, no eyebrows: regions are told apart by position and rules.
 fn card_title(title: &str) -> Div {
-    div().text_xs().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(title.to_uppercase())
+    div().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(title.to_string())
 }
 
 fn card_shell() -> Div {
-    div().flex().flex_col().gap_2().p_3().bg(rgb(CARD)).border_1().border_color(rgb(BORDER)).rounded_md()
+    div().flex().flex_col().gap_2().p_3().border_1().border_color(rgb(RULE)).rounded_md()
 }
 
 fn card(title: &str) -> Div {
@@ -89,24 +104,24 @@ fn row(lead: impl IntoElement, text: impl IntoElement) -> Div {
 }
 
 fn pill(text: impl Into<SharedString>, color: u32) -> Div {
-    div().px_2().py(px(1.0)).rounded_md().border_1().border_color(rgb(color)).text_color(rgb(color)).text_xs().font_weight(FontWeight::BOLD).child(text.into())
+    div().px_2().py(px(1.0)).rounded_md().border_1().border_color(rgb(color)).text_color(rgb(color)).font_weight(FontWeight::BOLD).child(text.into())
 }
 
 fn mono_block(text: &str) -> Div {
-    div().flex().flex_col().p_2().bg(rgb(0x171a20)).rounded_md().font_family(MONO).text_xs().children(text.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() })))
+    div().flex().flex_col().p_2().bg(rgb(CODE)).rounded_md().font_family(MONO).text_xs().children(text.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() })))
 }
 
-/// Edge color by kind: `calls` blue, `imports` amber, anything else dim.
+/// Edge colour by kind: `calls` bright, `imports` dim, anything else fainter. Not state, so grey.
 fn edge_color(kind: &str) -> u32 {
     match kind {
-        "calls" => ACCENT,
-        "imports" => AMBER,
-        _ => DIM,
+        "calls" => TEXT,
+        "imports" => DIM,
+        _ => 0x5c5e64,
     }
 }
 
 /// Static node-link view: edges painted as polylines with arrowheads on a canvas behind
-/// absolutely positioned label boxes. Card height follows the layout; the pane scrolls.
+/// absolutely positioned label boxes. Card height follows the layout; the drawer body scrolls.
 fn diagram_view(l: &Layout) -> Div {
     let edges = l.edges.clone();
     let lines = canvas(
@@ -141,22 +156,22 @@ fn diagram_view(l: &Layout) -> Div {
     .top_0()
     .size_full();
     let boxes = l.nodes.iter().map(|n| {
-        div().absolute().left(px(n.x)).top(px(n.y)).w(px(n.w)).h(px(n.h)).flex().flex_col().items_center().justify_center().border_1().border_color(rgb(BORDER)).rounded_md().bg(rgb(CARD)).font_family(MONO).text_xs().line_height(px(diagram::LINE_H)).children(n.lines.iter().map(|l| div().child(l.clone())))
+        div().absolute().left(px(n.x)).top(px(n.y)).w(px(n.w)).h(px(n.h)).flex().flex_col().items_center().justify_center().border_1().border_color(rgb(RULE)).rounded_md().bg(rgb(PANEL)).font_family(MONO).text_xs().line_height(px(diagram::LINE_H)).children(n.lines.iter().map(|l| div().child(l.clone())))
     });
     let legend = div().flex().gap_3().text_xs().children(diagram::legend_kinds(l).into_iter().map(|k| div().text_color(rgb(edge_color(k))).child(format!("── {k}"))));
-    div().flex().flex_col().gap_2().p_2().bg(rgb(0x171a20)).rounded_md().child(div().relative().w(px(l.width)).h(px(l.height)).child(lines).children(boxes)).child(legend)
+    div().flex().flex_col().gap_2().p_2().bg(rgb(CODE)).rounded_md().child(div().relative().w(px(l.width)).h(px(l.height)).child(lines).children(boxes)).child(legend)
 }
 
-/// The one action style: every card action is one of these, with a verb label.
+/// The one action style: every action is one of these, with a verb label.
 fn button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, color: u32) -> Stateful<Div> {
-    div().id(id.into()).flex_shrink_0().px_2().py_1().rounded_md().bg(rgb(0x2b3140)).text_color(rgb(color)).text_xs().cursor_pointer().hover(|s| s.bg(rgb(0x343b4d))).child(label.into())
+    div().id(id.into()).flex_shrink_0().px_2().py_1().rounded_md().bg(rgb(RULE)).text_color(rgb(color)).cursor_pointer().hover(|s| s.bg(rgb(HOVER))).child(label.into())
 }
 
 fn copy_button(id: impl Into<gpui::ElementId>, text: String, cx: &mut Context<WorkspaceView>) -> Stateful<Div> {
-    button(id, "Copy", ACCENT).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))))
+    button(id, "Copy", TEXT).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))))
 }
 
-/// Task-card trigger buttons, one per flag that is on (Map is on by default; all off → none).
+/// Drawer trigger buttons, one per flag that is on (Map is on by default; all off → none).
 /// Practice needs an active slice: with no track there is nothing to practice.
 pub fn task_buttons(flags: &Flags, has_slice: bool) -> Vec<(&'static str, ClientMsg)> {
     let mut v = vec![];
@@ -169,20 +184,7 @@ pub fn task_buttons(flags: &Flags, has_slice: bool) -> Vec<(&'static str, Client
     v
 }
 
-/// Dock order under the header and Focus. Pinned aids (newest first) sit right under the task
-/// they help with, then the quiz, then the glossary, which grows at every green. Settings opens
-/// below the Task card so it never pushes the task off-screen. `Tasks` covers the track picker.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Section {
-    Tasks,
-    Settings,
-    Aids,
-    Quiz,
-    Glossary,
-}
-pub const DOCK: [Section; 5] = [Section::Tasks, Section::Settings, Section::Aids, Section::Quiz, Section::Glossary];
-
-/// Task-card pointer to the quiz once the slice is green (it may be below the fold).
+/// Task pointer to the quiz card under it once the slice is green.
 /// `quiz`: `None` = no quiz, `Some(answered)`.
 pub fn quiz_pointer(probe_status: &str, quiz: Option<bool>) -> Option<&'static str> {
     match (probe_status, quiz) {
@@ -200,7 +202,7 @@ pub fn review_line(due: usize, open: usize) -> Option<String> {
 }
 
 /// Friendly name for a static-check command; unknown commands show as-is. The raw command
-/// stays on the row's Copy button.
+/// stays on the check's Copy button.
 pub fn check_label(cmd: &str) -> &str {
     let c = cmd.trim_start();
     if c.contains("gofmt") {
@@ -216,6 +218,25 @@ pub fn check_label(cmd: &str) -> &str {
     } else {
         cmd
     }
+}
+
+/// Quiz and drill options: green right, red wrong pick, dim others; open ones clickable.
+fn option_box(pos: usize, o: &OptionView) -> Stateful<Div> {
+    let opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(o.text.clone());
+    match o.state {
+        OptionState::Right => opt.border_color(rgb(GREEN)).text_color(rgb(GREEN)),
+        OptionState::WrongPick => opt.border_color(rgb(RED)).text_color(rgb(RED)),
+        OptionState::Other => opt.border_color(rgb(RULE)).text_color(rgb(DIM)),
+        OptionState::Open(_) => opt.border_color(rgb(RULE)).cursor_pointer().hover(|s| s.bg(rgb(RULE))),
+    }
+}
+
+fn result_lines(r: ResultView) -> Div {
+    let mut d = div().flex().flex_col().gap_1().child(div().text_color(rgb(hex(r.tone))).child(r.line));
+    if let Some(e) = r.explanation {
+        d = d.child(div().text_color(rgb(DIM)).child(e));
+    }
+    d
 }
 
 impl WorkspaceView {
@@ -234,8 +255,6 @@ impl WorkspaceView {
             s: UiState::default(),
             input: String::new(),
             input_focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            scroll_to_aid: false,
             settings_open: crate::settings::open_by_default(),
             settings_error: None,
             presets: None,
@@ -248,15 +267,7 @@ impl WorkspaceView {
             let font = config.ui.font.clone();
             let _ = self.terminal.update(cx, |t, cx| t.set_config_font(font.as_deref(), cx));
         }
-        if self.s.apply(m, Instant::now()) {
-            self.scroll_to_aid = true;
-            // Repaint when the notice expires so it goes away on its own.
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(PIN_NOTICE_TTL).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
-        }
+        self.s.apply(m);
         cx.notify();
     }
 
@@ -268,12 +279,12 @@ impl WorkspaceView {
         if self.s.offline {
             return;
         }
-        self.s.pin_notice.clear();
         let k = &ev.keystroke;
         match k.key.as_str() {
             "enter" => {
                 let text = std::mem::take(&mut self.input);
                 if !text.trim().is_empty() {
+                    self.s.submitted(&text);
                     self.send(ClientMsg::Input { text });
                 }
             }
@@ -300,9 +311,35 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// A daemon button: its local effect (`UiState::clicked`), then the message. Disabled ones
+    /// get no click handler.
+    fn action(&self, b: Button, color: u32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let el = button(b.id, b.label, color);
+        if !b.enabled {
+            // Disabled until the practice aid lands or the wait times out.
+            return el.text_color(rgb(DIM)).cursor_default();
+        }
+        let msg = b.msg;
+        el.on_click(cx.listener(move |this, _, _, cx| {
+            if !this.s.clicked(&msg, Instant::now()) {
+                return;
+            }
+            if matches!(msg, ClientMsg::Practice { .. }) {
+                // Repaint when the wait expires so the button comes back on its own.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(PRACTICE_WAIT).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+            cx.notify();
+            this.send(msg.clone());
+        }))
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let v = self.s.view_header();
-        let gear = button("settings-toggle", "⚙", if self.settings_open { ACCENT } else { DIM }).on_click(cx.listener(|this, _, _, cx| {
+        let gear = button("settings-toggle", "⚙", if self.settings_open { TEXT } else { DIM }).on_click(cx.listener(|this, _, _, cx| {
             this.settings_open = !this.settings_open;
             cx.notify();
         }));
@@ -310,6 +347,8 @@ impl WorkspaceView {
             .flex()
             .items_center()
             .justify_between()
+            .px_3()
+            .py_2()
             .child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote"))
             .child(div().flex().items_center().gap_2().child(pill(v.pill, hex(v.pill_tone))).child(gear))
     }
@@ -327,9 +366,9 @@ impl WorkspaceView {
         }
         c = c.child(div().text_xs().text_color(rgb(DIM)).child("Features are read-only here: edit the file to change them; saves apply within a few seconds."));
         let action = if exists {
-            button("config-open", "Open config file", ACCENT).on_click(cx.listener(|_, _, _, _| crate::settings::open_in_editor(&symbiote_core::config::path())))
+            button("config-open", "Open config file", TEXT).on_click(cx.listener(|_, _, _, _| crate::settings::open_in_editor(&symbiote_core::config::path())))
         } else {
-            button("config-create", "Create config file", ACCENT).on_click(cx.listener(|this, _, _, cx| {
+            button("config-create", "Create config file", TEXT).on_click(cx.listener(|this, _, _, cx| {
                 let path = symbiote_core::config::path();
                 this.settings_error = symbiote_core::config::write_template(&path).err().map(|e| format!("Could not create {}: {e}", path.display()));
                 symbiote_core::util::log(if this.settings_error.is_some() { "warn" } else { "info" }, "config_template_written", serde_json::json!({"ok": this.settings_error.is_none()}));
@@ -350,7 +389,7 @@ impl WorkspaceView {
     /// then updates itself from the daemon's `ConfigChanged`/`Mode` after the hot reload.
     fn connect_llm(&self, cx: &mut Context<Self>) -> Div {
         let live = crate::settings::LiveStatus { offline: self.s.offline, label: &self.s.mode_label, reason: self.s.mode_reason.as_deref() };
-        let mut s = div().flex().flex_col().gap_2().pt_2().border_t_1().border_color(rgb(BORDER)).child(card_title("LLMs"));
+        let mut s = div().flex().flex_col().gap_2().pt_2().border_t_1().border_color(rgb(RULE)).child(card_title("LLMs"));
         let default_url = symbiote_core::llm::config().url;
         for (i, r) in crate::settings::endpoint_rows(&self.s.config, &live, &default_url, |name| std::env::var_os(name).is_some()).into_iter().enumerate() {
             let status_color = match (r.selected, self.s.offline) {
@@ -372,7 +411,7 @@ impl WorkspaceView {
                     .child(div().text_color(rgb(status_color)).child(r.status)),
             );
             if let Some(ep) = r.use_ep {
-                line = line.child(button(SharedString::from(format!("llm-use-ep-{i}")), "Use", ACCENT).on_click(cx.listener(move |this, _, _, cx| {
+                line = line.child(button(SharedString::from(format!("llm-use-ep-{i}")), "Use", TEXT).on_click(cx.listener(move |this, _, _, cx| {
                     let res = symbiote_core::config::use_endpoint(&symbiote_core::config::path(), &ep);
                     symbiote_core::util::log(if res.is_ok() { "info" } else { "warn" }, "config_endpoint_selected", serde_json::json!({"endpoint": ep.id, "ok": res.is_ok()}));
                     this.settings_error = res.err().map(|e| format!("Could not select {}: {e}", ep.id));
@@ -381,7 +420,7 @@ impl WorkspaceView {
             }
             s = s.child(line);
         }
-        let detect = button("llm-detect", if self.detecting { "Detecting…" } else { "Detect local servers" }, ACCENT).on_click(cx.listener(|this, _, _, cx| {
+        let detect = button("llm-detect", if self.detecting { "Detecting…" } else { "Detect local servers" }, TEXT).on_click(cx.listener(|this, _, _, cx| {
             if this.detecting {
                 return;
             }
@@ -410,7 +449,7 @@ impl WorkspaceView {
                 .child(div().flex_1().min_w_0().text_color(rgb(if r.usable { GREEN } else { DIM })).child(r.status.clone()));
             if r.usable {
                 let (id, url) = (r.id, r.url);
-                line = line.child(button(SharedString::from(format!("llm-use-{id}")), "Use", ACCENT).on_click(cx.listener(move |this, _, _, cx| {
+                line = line.child(button(SharedString::from(format!("llm-use-{id}")), "Use", TEXT).on_click(cx.listener(move |this, _, _, cx| {
                     let ep = Endpoint { id: id.into(), url: url.into(), model: None, key_env: None };
                     let res = symbiote_core::config::use_endpoint(&symbiote_core::config::path(), &ep);
                     symbiote_core::util::log(if res.is_ok() { "info" } else { "warn" }, "config_endpoint_selected", serde_json::json!({"endpoint": id, "ok": res.is_ok()}));
@@ -423,46 +462,45 @@ impl WorkspaceView {
         s
     }
 
-    fn focus_region(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    /// Bottom of the pane: the reply (assistant colour rule), the command list while the input
+    /// starts with "/", then the input. Offline: the daemon's label instead.
+    fn focus_region(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let shell = div().flex().flex_col().gap_2().px_3().py_2().border_t_1().border_color(rgb(RULE));
         let (markdown, busy, input) = match self.s.view_focus(&self.input, self.input_focus.is_focused(window)) {
-            FocusView::Offline { label } => {
-                return div()
-                    .p_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .text_color(rgb(DIM))
-                    .text_xs()
-                    .child(label)
-                    .into_any_element()
-            }
+            FocusView::Offline { label } => return shell.child(div().p_2().rounded_md().border_1().border_color(rgb(RULE)).text_color(rgb(DIM)).child(label)),
             FocusView::Online { markdown, busy, input } => (markdown, busy, input),
         };
-        let focused = input.focused;
-        let mut body = crate::markdown::render(&markdown, TEXT, DIM, mono_block, cx);
-        if busy {
-            body = body.child(div().text_color(rgb(DIM)).child("…"));
+        let mut shell = shell;
+        if !markdown.is_empty() || busy {
+            let mut body = crate::markdown::render(&markdown, TEXT, DIM, mono_block, cx);
+            if busy {
+                body = body.child(div().text_color(rgb(DIM)).child("…"));
+            }
+            shell = shell.child(div().id("focus-reply").max_h(px(220.0)).overflow_y_scroll().pl_2().border_l_2().border_color(rgb(ASSISTANT)).child(body));
         }
-        let input = div()
-            .id("focus-input")
-            .track_focus(&self.input_focus)
-            .on_key_down(cx.listener(Self::on_input_key))
-            .on_click(cx.listener(|this, _, window, _| this.input_focus.focus(window)))
-            .p_2()
-            .rounded_md()
-            .bg(rgb(0x171a20))
-            .border_1()
-            .border_color(rgb(if focused { ACCENT } else { BORDER }))
-            .font_family(MONO)
-            .text_xs()
-            .cursor_text()
-            .child(div().text_color(rgb(hex(input.tone))).child(input.text));
-        card("Focus").child(body).child(input).into_any_element()
+        if !input.commands.is_empty() {
+            shell = shell.child(div().flex().flex_col().gap_1().children(input.commands.iter().map(|(c, what)| row(div().font_family(MONO).text_color(rgb(TEXT)).child(*c), div().text_color(rgb(DIM)).child(*what)))));
+        }
+        let focused = input.focused;
+        shell.child(
+            div()
+                .id("focus-input")
+                .track_focus(&self.input_focus)
+                .on_key_down(cx.listener(Self::on_input_key))
+                .on_click(cx.listener(|this, _, window, _| this.input_focus.focus(window)))
+                .p_2()
+                .rounded_md()
+                .bg(rgb(CODE))
+                .border_1()
+                .border_color(rgb(if focused { DIM } else { RULE }))
+                .cursor_text()
+                .child(div().text_color(rgb(hex(input.tone))).child(input.text)),
+        )
     }
 
     fn picker_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let v = self.s.view_picker()?;
-        let mut c = card("Pick a track").child(div().text_color(rgb(DIM)).child("One project, real toolchain, verified red→green slices."));
+        let mut c = card_shell().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child("Pick a track")).child(div().text_color(rgb(DIM)).child("One project, real toolchain, verified red→green slices."));
         if let Some(m) = &v.message {
             c = c.child(div().text_color(rgb(AMBER)).child(m.clone()));
         }
@@ -477,342 +515,352 @@ impl WorkspaceView {
                     .p_2()
                     .rounded_md()
                     .border_1()
-                    .border_color(rgb(if t.recommended { ACCENT } else { BORDER }))
+                    .border_color(rgb(if t.recommended { DIM } else { RULE }))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(0x2b3140)))
+                    .hover(|s| s.bg(rgb(RULE)))
                     .on_click(cx.listener(move |this, _, _, _| this.send(msg.clone())))
-                    .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child(t.title.clone())).children(t.recommended.then(|| pill("Recommended", ACCENT))))
-                    .child(div().text_xs().text_color(rgb(DIM)).child(t.goal.clone())),
+                    .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child(t.title.clone())).children(t.recommended.then(|| pill("Recommended", TEXT))))
+                    .child(div().text_color(rgb(DIM)).child(t.goal.clone())),
             );
         }
         if let Some(h) = v.custom_hint {
-            c = c.child(div().text_xs().text_color(rgb(DIM)).child(h));
+            c = c.child(div().text_color(rgb(DIM)).child(h));
         }
         Some(c.into_any_element())
     }
 
-    fn task_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let t = self.s.view_task(Instant::now())?;
-        let mut c = card("Task List");
-        if let Some(n) = t.pin_notice {
-            c = c.child(div().text_xs().text_color(rgb(ACCENT)).font_weight(FontWeight::BOLD).child(n));
+    /// The compact status line: the result pill in its state colour and the probe command; then
+    /// Run probe, Run in terminal, Copy; then the error pointer with a rule in the state colour.
+    fn status_line(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let st = self.s.view_task()?.status_line;
+        let color = hex(st.tone);
+        let mut first = div().flex().items_center().gap_2().child(pill(st.status, color).flex_shrink_0());
+        let mut actions = div().flex().flex_wrap().items_center().gap_2().child(self.action(st.run, TEXT, cx));
+        if let Some(probe) = st.probe_cmd {
+            let term = self.terminal.clone();
+            let shown = probe.clone();
+            let copy = probe.clone();
+            first = first.child(div().flex_1().min_w_0().font_family(MONO).text_xs().child(shown));
+            actions = actions
+                .child(button("run-term", "Run in terminal", TEXT).on_click(cx.listener(move |_, _, window, cx| {
+                    let _ = term.update(cx, |t, cx| t.type_command(&probe, window, cx));
+                })))
+                .child(button("copy", "Copy", TEXT).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))));
         }
+        let mut b = div().flex().flex_col().gap_2().px_3().py_2().border_b_1().border_color(rgb(RULE)).child(first).child(actions);
+        if let Some(p) = &st.stderr_pointer {
+            b = b.child(mono_block(p).border_l_2().border_color(rgb(color)));
+        }
+        Some(b)
+    }
+
+    /// Under the status line: anchor, the goal, "Next:", the progress row (steps, then checks as
+    /// steps), check output, then the quiet lines (files, part, reviews, notices).
+    fn task_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = self.s.view_task()?;
+        let mut c = div().flex().flex_col().gap_2();
         if let Some(a) = t.anchor {
-            c = c.child(div().flex().flex_col().p_2().rounded_md().border_1().border_color(rgb(ACCENT)).text_xs().children(a.into_iter().map(|l| div().child(l))));
-        }
-        if let Some(line) = t.capstone {
-            c = c.child(div().text_xs().text_color(rgb(DIM)).child(line));
+            c = c.child(div().flex().flex_col().p_2().rounded_md().border_1().border_color(rgb(RULE)).children(a.into_iter().map(|l| div().child(l))));
         }
         if let Some(s) = &t.slice {
-            c = c.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().font_weight(FontWeight::BOLD).child(s.title.clone()))
-                    .child(pill(s.status, hex(s.status_tone)).flex_shrink_0()),
-            );
-            if let Some(f) = &s.files {
-                c = c.child(div().text_xs().text_color(rgb(DIM)).font_family(MONO).child(f.clone()));
+            c = c.child(div().text_size(px(MD)).font_weight(FontWeight::BOLD).child(s.title.clone()));
+            if let Some(n) = &s.next {
+                c = c.child(crate::markdown::styled(n, TEXT, cx));
             }
-            let probe = s.probe_cmd.clone();
-            let term = self.terminal.clone();
-            c = c.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().font_family(MONO).text_xs().text_color(rgb(TEXT)).child(probe.clone()))
-                    .child(button("run-term", "Run in terminal", ACCENT).on_click(cx.listener(move |_, _, window, cx| {
-                        let _ = term.update(cx, |t, cx| t.type_command(&probe, window, cx));
-                    })))
-                    .child(copy_button("copy", s.probe_cmd.clone(), cx)),
-            );
+            let mut progress = div().flex().flex_wrap().gap_x_3().gap_y_1().text_color(rgb(DIM));
             for st in &s.steps {
-                c = c.child(row(div().text_color(rgb(hex(st.mark_tone))).child(st.mark), crate::markdown::styled(&st.text, hex(st.text_tone), cx)));
+                progress = progress.child(div().flex().gap_1().child(div().text_color(rgb(hex(st.mark_tone))).child(st.mark)).child(crate::markdown::styled(&st.text, hex(st.text_tone), cx)));
             }
-            if !s.checks.is_empty() {
-                let mut checks = div().flex().flex_col().gap_1();
-                for (i, ch) in s.checks.iter().enumerate() {
-                    checks = checks.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_xs()
-                            .child(div().font_family(MONO).text_color(rgb(hex(ch.tone))).child(ch.status.clone()))
-                            .child(div().flex_1().min_w_0().text_color(rgb(DIM)).child(ch.label.clone()))
-                            .child(copy_button(("copy-check", i), ch.copy.clone(), cx)),
-                    );
-                    if let Some(o) = &ch.output {
-                        checks = checks.child(mono_block(o));
-                    }
+            for (i, ch) in s.checks.iter().enumerate() {
+                progress = progress.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().text_color(rgb(hex(ch.tone))).child(ch.mark))
+                        .child(div().text_color(rgb(TEXT)).child(ch.label.clone()))
+                        .child(copy_button(("copy-check", i), ch.copy.clone(), cx).text_xs()),
+                );
+            }
+            c = c.child(progress);
+            for ch in &s.checks {
+                if let Some(o) = &ch.output {
+                    c = c.child(mono_block(o));
                 }
-                c = c.child(checks);
             }
-        }
-        if let Some(h) = t.hint {
-            c = c.child(div().flex().flex_col().gap_1().p_2().rounded_md().bg(rgb(0x2a2416)).child(div().text_xs().text_color(rgb(AMBER)).font_weight(FontWeight::BOLD).child("HINT")).child(h));
-        }
-        if let Some(p) = &t.stderr_pointer {
-            c = c.child(mono_block(p));
+            if let Some(f) = &s.files {
+                c = c.child(div().text_color(rgb(DIM)).font_family(MONO).text_xs().child(f.clone()));
+            }
         }
         for e in t.lsp_errors {
             c = c.child(div().text_xs().font_family(MONO).text_color(rgb(AMBER)).child(e));
-        }
-        if let Some(l) = &t.lesson {
-            c = c.child(div().text_xs().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child("SHAPE")).child(mono_block(l));
         }
         if let Some(n) = t.notice {
             c = c.child(div().text_color(rgb(AMBER)).child(n));
         }
         if let Some(p) = t.quiz_pointer {
-            c = c.child(div().p_1().rounded_md().border_1().border_color(rgb(ACCENT)).text_color(rgb(ACCENT)).font_weight(FontWeight::BOLD).child(p));
+            c = c.child(div().font_weight(FontWeight::BOLD).child(p));
         }
-        if let Some(r) = t.reviews {
-            c = c.child(div().text_xs().text_color(rgb(DIM)).child(r));
+        let quiet: Vec<String> = t.part.into_iter().chain(t.reviews).collect();
+        if !quiet.is_empty() {
+            c = c.child(div().text_color(rgb(DIM)).child(quiet.join(" · ")));
         }
-        c = c.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                // Run probe, then the flag-gated triggers.
-                .children(t.buttons.into_iter().map(|b| {
-                    if !b.enabled {
-                        // No click handler: disabled until the practice aid lands or the wait times out.
-                        return button(b.id, b.label, DIM).cursor_default();
-                    }
-                    let (msg, is_practice) = (b.msg.clone(), matches!(b.msg, ClientMsg::Practice { .. }));
-                    button(b.id, b.label, ACCENT).on_click(cx.listener(move |this, _, _, cx| {
-                        if is_practice {
-                            if !this.s.practice_btn.click(Instant::now()) {
-                                return;
-                            }
-                            // Repaint when the wait expires so the button comes back on its own.
-                            cx.spawn(async move |this, cx| {
-                                cx.background_executor().timer(PRACTICE_WAIT).await;
-                                let _ = this.update(cx, |_, cx| cx.notify());
-                            })
-                            .detach();
-                            cx.notify();
-                        }
-                        this.send(msg.clone());
-                    }))
-                })),
-        );
         Some(c.into_any_element())
-    }
-
-    fn glossary_card(&self) -> AnyElement {
-        let g = self.s.view_glossary();
-        let mut c = card("Glossary & Speech");
-        let section = |t: &str| div().text_xs().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(t.to_uppercase());
-        c = c.child(section("This slice"));
-        if let Some(empty) = g.slice_empty {
-            c = c.child(div().text_color(rgb(DIM)).child(empty));
-        }
-        if !g.trigger_words.is_empty() {
-            c = c.child(div().flex().flex_wrap().gap_1().children(g.trigger_words.iter().map(|w| pill(w.clone(), ACCENT))));
-        }
-        for (avoid, say) in g.swaps {
-            c = c.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(row(div().text_color(rgb(RED)).child("Not:"), div().text_color(rgb(DIM)).child(avoid)))
-                    .child(row(div().text_color(rgb(GREEN)).child("Say:"), say)),
-            );
-        }
-        c = c.child(section("Earned"));
-        if let Some(empty) = g.earned_empty {
-            c = c.child(div().text_color(rgb(DIM)).child(empty));
-        }
-        if let Some(story) = g.story {
-            c = c.child(div().flex().flex_col().gap_1().child(div().text_xs().text_color(rgb(DIM)).child("Latest story")).child(div().italic().child(story)));
-        }
-        for e in g.terms {
-            let mut row = div().flex().flex_col().child(div().child(div().font_weight(FontWeight::BOLD).child(e.term)).child(div().text_color(rgb(TEXT)).child(e.definition)));
-            if let Some(avoid) = e.avoid {
-                row = row.child(div().text_xs().text_color(rgb(DIM)).child(avoid));
-            }
-            c = c.child(row);
-        }
-        c.into_any_element()
     }
 
     fn quiz_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let q = self.s.view_quiz()?;
         let mut c = card(q.title);
         if let Some(concept) = q.concept {
-            c = c.child(div().text_xs().text_color(rgb(DIM)).child(concept));
+            c = c.child(div().text_color(rgb(DIM)).child(concept));
         }
         if let Some(p) = q.prompt {
-            c = c.child(row(div().text_color(rgb(ACCENT)).child("Do:"), p));
+            c = c.child(row(div().font_weight(FontWeight::BOLD).child("Do:"), p));
         }
         c = c.child(div().font_weight(FontWeight::BOLD).child(q.question));
-        for (pos, o) in q.options.into_iter().enumerate() {
-            let mut opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(o.text);
-            opt = match o.state {
-                OptionState::Right => opt.border_color(rgb(GREEN)).text_color(rgb(GREEN)),
-                OptionState::WrongPick => opt.border_color(rgb(RED)).text_color(rgb(RED)),
-                OptionState::Other => opt.border_color(rgb(BORDER)).text_color(rgb(DIM)),
-                OptionState::Open(msg) => {
-                    let choice = o.choice;
-                    opt.border_color(rgb(BORDER)).cursor_pointer().hover(|s| s.bg(rgb(0x2b3140))).on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(q) = this.s.quiz.as_mut().filter(|q| q.result.is_none() && q.chosen.is_none()) {
-                            q.chosen = Some(choice);
-                            if let Some(m) = &msg {
-                                this.send(m.clone());
-                            }
-                            cx.notify();
+        for (pos, o) in q.options.iter().enumerate() {
+            let mut opt = option_box(pos, o);
+            if let OptionState::Open(msg) = &o.state {
+                let (choice, msg) = (o.choice, msg.clone());
+                opt = opt.on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(q) = this.s.quiz.as_mut().filter(|q| q.result.is_none() && q.chosen.is_none()) {
+                        q.chosen = Some(choice);
+                        if let Some(m) = &msg {
+                            this.send(m.clone());
                         }
-                    }))
-                }
-            };
+                        cx.notify();
+                    }
+                }));
+            }
             c = c.child(opt);
         }
         if let Some(r) = q.result {
-            c = c.child(div().text_color(rgb(hex(r.tone))).child(r.line));
-            if let Some(e) = r.explanation {
-                c = c.child(div().text_color(rgb(DIM)).child(e));
-            }
+            c = c.child(result_lines(r));
         }
         if let Some(b) = q.advance {
-            c = c.child(button(b.id, b.label, ACCENT).on_click(cx.listener(move |this, _, _, _| this.send(b.msg.clone()))));
+            c = c.child(div().flex().child(button(b.id, b.label, TEXT).on_click(cx.listener(move |this, _, _, _| this.send(b.msg.clone())))));
         }
         Some(c.into_any_element())
     }
 
-    /// Pinned ephemeral aids. Drill answers stay local (`Aids::answer`); nothing is sent to the daemon.
-    fn aid_cards(&self, diagram_w: f32, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out = vec![];
-        // Newest first: the aid just asked for is the one under the Task card.
-        for (i, p) in self.s.view_aids().into_iter().enumerate() {
-            let id = p.id.clone();
-            let mut right = div().flex().items_center().gap_2();
-            if p.practice_pill {
-                right = right.child(pill("practice", AMBER));
-            }
-            right = right.child(button("dismiss", "×", DIM).on_click(cx.listener({
-                let id = id.clone();
-                move |this, _, _, cx| {
-                    this.s.aids.dismiss(&id);
-                    cx.notify();
-                }
-            })));
-            let header = div().flex().items_center().justify_between().gap_2().child(card_title(&p.title).flex_1().min_w_0()).child(right.flex_shrink_0());
-            let mut c = card_shell().id(("aid", i)).child(header);
-            match p.body {
-                AidBodyView::Steps(steps) => {
-                    for (n, s) in steps.iter().enumerate() {
-                        c = c.child(row(div().text_color(rgb(ACCENT)).child(format!("{}.", n + 1)), crate::markdown::styled(s, TEXT, cx)));
-                    }
-                }
-                AidBodyView::Diagram { lines, graph } => {
-                    let l = diagram::layout(&graph, diagram_w);
-                    // Over the node cap (or nothing to draw) the text lines stay the fallback.
-                    c = c.child(if l.too_big || l.nodes.is_empty() { mono_block(&lines.join("\n")) } else { diagram_view(&l) });
-                }
-                AidBodyView::Drill { question, practice_note, assistant_note, options, result } => {
-                    c = c.child(div().font_weight(FontWeight::BOLD).child(question));
-                    if let Some(n) = practice_note {
-                        c = c.child(div().text_xs().text_color(rgb(DIM)).child(n));
-                    }
-                    if let Some(n) = assistant_note {
-                        c = c.child(div().text_xs().text_color(rgb(AMBER)).child(n));
-                    }
-                    for (pos, o) in options.into_iter().enumerate() {
-                        let mut opt = div().id(("opt", pos)).p_2().rounded_md().border_1().child(o.text);
-                        opt = match o.state {
-                            OptionState::Right => opt.border_color(rgb(GREEN)).text_color(rgb(GREEN)),
-                            OptionState::WrongPick => opt.border_color(rgb(RED)).text_color(rgb(RED)),
-                            OptionState::Other => opt.border_color(rgb(BORDER)).text_color(rgb(DIM)),
-                            // Local practice: never sends anything (the view's `Open(None)`).
-                            OptionState::Open(_) => {
-                                let (id, choice) = (id.clone(), o.choice);
-                                opt.border_color(rgb(BORDER)).cursor_pointer().hover(|s| s.bg(rgb(0x2b3140))).on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.s.aids.answer(&id, choice).is_some() {
-                                        cx.notify();
-                                    }
-                                }))
-                            }
-                        };
-                        c = c.child(opt);
-                    }
-                    if let Some(r) = result {
-                        c = c.child(div().text_color(rgb(hex(r.tone))).child(r.line));
-                        if let Some(e) = r.explanation {
-                            c = c.child(div().text_color(rgb(DIM)).child(e));
-                        }
-                    }
-                }
-            }
-            out.push(c.into_any_element());
+    /// One aid card. Drill answers stay local (`Aids::answer`); nothing is sent to the daemon.
+    fn aid_card(&self, p: AidCardView, diagram_w: f32, cx: &mut Context<Self>) -> Div {
+        let id = p.id.clone();
+        let mut right = div().flex().items_center().gap_2();
+        if p.practice_pill {
+            right = right.child(pill("practice", DIM));
         }
-        out
+        right = right.child(button("dismiss", "×", DIM).on_click(cx.listener({
+            let id = id.clone();
+            move |this, _, _, cx| {
+                this.s.aids.dismiss(&id);
+                cx.notify();
+            }
+        })));
+        let title = card_title(&p.title).text_color(rgb(if p.assistant { ASSISTANT } else { DIM }));
+        let header = div().flex().items_center().justify_between().gap_2().child(title.flex_1().min_w_0()).child(right.flex_shrink_0());
+        let mut c = div().flex().flex_col().gap_2().child(header);
+        match p.body {
+            AidBodyView::Steps(steps) => {
+                for (n, s) in steps.iter().enumerate() {
+                    c = c.child(row(div().text_color(rgb(DIM)).child(format!("{}.", n + 1)), crate::markdown::styled(s, TEXT, cx)));
+                }
+            }
+            AidBodyView::Diagram { lines, graph } => {
+                let l = diagram::layout(&graph, diagram_w);
+                // Over the node cap (or nothing to draw) the text lines stay the fallback.
+                c = c.child(if l.too_big || l.nodes.is_empty() { mono_block(&lines.join("\n")) } else { diagram_view(&l) });
+            }
+            AidBodyView::Drill { question, practice_note, assistant_note, options, result } => {
+                c = c.child(div().font_weight(FontWeight::BOLD).child(question));
+                if let Some(n) = practice_note {
+                    c = c.child(div().text_color(rgb(DIM)).child(n));
+                }
+                if let Some(n) = assistant_note {
+                    c = c.child(div().text_color(rgb(ASSISTANT)).child(n));
+                }
+                for (pos, o) in options.iter().enumerate() {
+                    let mut opt = option_box(pos, o);
+                    // Local practice: never sends anything (the view's `Open(None)`).
+                    if let OptionState::Open(_) = o.state {
+                        let (id, choice) = (id.clone(), o.choice);
+                        opt = opt.on_click(cx.listener(move |this, _, _, cx| {
+                            if this.s.aids.answer(&id, choice).is_some() {
+                                cx.notify();
+                            }
+                        }));
+                    }
+                    c = c.child(opt);
+                }
+                if let Some(r) = result {
+                    c = c.child(result_lines(r));
+                }
+            }
+        }
+        c
+    }
+
+    fn drawer_card(&self, card: DrawerCard, diagram_w: f32, cx: &mut Context<Self>) -> Div {
+        let body = div().flex().flex_col().gap_2();
+        match card {
+            DrawerCard::Hint(h) => body.child(card_title("Hint")).child(h),
+            DrawerCard::Lesson(l) => body.child(card_title("Shape of the fix")).child(mono_block(&l)),
+            DrawerCard::Aid(a) => body.child(self.aid_card(a, diagram_w, cx)),
+        }
+    }
+
+    /// The drawer under the terminal (main.rs places it). Tab bar, always one row: tabs with count
+    /// and unread dot; when expanded, ‹ n of m › paging and the tab's trigger button on the right.
+    /// Body (expanded only, fixed height, scrolls): one card at full width; on Map, the newest
+    /// notes beside the diagram. A tab click toggles; the open tab's click collapses.
+    pub fn drawer(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let d = self.s.view_drawer(Instant::now());
+        let active = self.s.drawer.active;
+        let mut tabs = div().flex().items_center().gap_4().px_3().h(px(DRAWER_BAR_H)).flex_shrink_0();
+        for t in &d.tabs {
+            let tab = t.tab;
+            let mut label = div().flex().items_center().gap_1().child(t.label);
+            if t.count > 1 {
+                label = label.child(div().text_xs().text_color(rgb(DIM)).child(t.count.to_string()));
+            }
+            if t.unread {
+                label = label.child(div().text_color(rgb(TEXT)).child("●"));
+            }
+            let el = div()
+                .id(SharedString::from(format!("drawer-tab-{}", t.label)))
+                .py_1()
+                .cursor_pointer()
+                .text_color(rgb(if t.open { TEXT } else { DIM }))
+                .font_weight(if t.open { FontWeight::BOLD } else { FontWeight::NORMAL })
+                .when(t.open, |e| e.border_b_2().border_color(rgb(TEXT)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.s.drawer.toggle(tab);
+                    cx.notify();
+                }))
+                .child(label);
+            tabs = tabs.child(el);
+        }
+        let shell = div().flex().flex_col().flex_shrink_0().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_size(px(SM)).border_t_1().border_color(rgb(RULE));
+        let Some(b) = d.body else {
+            return shell.child(tabs);
+        };
+        tabs = tabs.child(div().flex_1());
+        if let Some(p) = b.page {
+            let arrow = |id: &'static str, glyph: &'static str, key: Option<String>, cx: &mut Context<Self>| match key {
+                Some(k) => button(id, glyph, TEXT).on_click(cx.listener(move |this, _, _, cx| {
+                    this.s.drawer.show(active, &k);
+                    cx.notify();
+                })),
+                None => button(id, glyph, RULE).cursor_default(),
+            };
+            let prev = arrow("drawer-prev", "‹", p.prev, cx);
+            let next = arrow("drawer-next", "›", p.next, cx);
+            tabs = tabs.child(div().flex().items_center().gap_1().child(prev).child(div().text_color(rgb(DIM)).child(p.at)).child(next));
+        }
+        if let Some(a) = b.action {
+            tabs = tabs.child(self.action(a, TEXT, cx));
+        }
+        // Drawer width minus body padding (p_3) and the diagram card's own padding (p_2).
+        let mut diagram_w = f32::from(window.viewport_size().width) - PANE_W - 40.0;
+        if b.side.is_some() {
+            diagram_w -= NOTES_W + 16.0;
+        }
+        let diagram_w = diagram_w.max(160.0);
+        let mut body = div().id("drawer-body").flex().gap_4().h(px(DRAWER_BODY_H)).p_3().overflow_y_scroll();
+        if let Some(c) = b.card {
+            body = body.child(self.drawer_card(c, diagram_w, cx).flex_1().min_w_0());
+        }
+        if let Some(e) = b.empty {
+            body = body.child(div().text_color(rgb(DIM)).child(e));
+        }
+        if let Some(s) = b.side {
+            body = body.child(self.drawer_card(s, diagram_w, cx).w(px(NOTES_W)).flex_shrink_0());
+        }
+        shell.child(tabs).child(body)
+    }
+
+    /// "Say" chips above the input; a click on the strip expands the full glossary above it.
+    fn glossary_strip(&self, cx: &mut Context<Self>) -> Div {
+        let g = self.s.view_glossary();
+        let mut out = div().flex().flex_col().gap_2().px_3().py_2().border_t_1().border_color(rgb(RULE));
+        if let Some(d) = g.detail {
+            let section = |t: &str| div().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(t.to_string());
+            let mut c = div().id("glossary-detail").flex().flex_col().gap_2().max_h(px(260.0)).overflow_y_scroll().child(section("This slice"));
+            if let Some(empty) = d.slice_empty {
+                c = c.child(div().text_color(rgb(DIM)).child(empty));
+            }
+            for (avoid, say) in d.swaps {
+                c = c.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(row(div().text_color(rgb(RED)).child("Not:"), div().text_color(rgb(DIM)).child(avoid)))
+                        .child(row(div().text_color(rgb(GREEN)).child("Say:"), say)),
+                );
+            }
+            c = c.child(section("Earned"));
+            if let Some(empty) = d.earned_empty {
+                c = c.child(div().text_color(rgb(DIM)).child(empty));
+            }
+            if let Some(story) = d.story {
+                c = c.child(div().flex().flex_col().gap_1().child(div().text_color(rgb(DIM)).child("Latest story")).child(div().italic().child(story)));
+            }
+            for e in d.terms {
+                let mut row = div().flex().flex_col().child(div().child(div().font_weight(FontWeight::BOLD).child(e.term)).child(div().text_color(rgb(TEXT)).child(e.definition)));
+                if let Some(avoid) = e.avoid {
+                    row = row.child(div().text_color(rgb(DIM)).child(avoid));
+                }
+                c = c.child(row);
+            }
+            out = out.child(c);
+        }
+        let mut strip = div()
+            .id("glossary-strip")
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.s.glossary_open = !this.s.glossary_open;
+                cx.notify();
+            }));
+        if !g.chips.is_empty() {
+            strip = strip.child(div().text_color(rgb(DIM)).mr_1().child("Say")).children(g.chips.iter().map(|w| div().px_2().rounded_md().bg(rgb(RULE)).child(w.clone())));
+        }
+        out.child(strip.child(div().flex_1()).child(div().text_color(rgb(DIM)).child(g.toggle)))
     }
 }
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focus = self.focus_region(window, cx);
-        // The workspace is 40% of the window (main.rs); minus root, card and diagram padding.
-        let diagram_w = (f32::from(window.viewport_size().width) * 0.4 - 80.0).max(160.0);
-        let mut dock: Vec<AnyElement> = vec![];
-        let mut first_aid = None;
-        for s in DOCK {
-            match s {
-                Section::Tasks => dock.extend(self.picker_card(cx).into_iter().chain(self.task_card(cx))),
-                Section::Settings => dock.extend(self.settings_card(cx).map(IntoElement::into_any_element)),
-                // Empty while `generative_aids` is off.
-                Section::Aids => {
-                    first_aid = (!self.s.aids.pinned().is_empty()).then_some(dock.len());
-                    dock.extend(self.aid_cards(diagram_w, cx));
-                }
-                Section::Quiz => dock.extend(self.quiz_card(cx)),
-                Section::Glossary => dock.push(self.glossary_card()),
-            }
+        let mut root = div().id("workspace").flex().flex_col().size_full().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_size(px(SM)).child(self.header(cx));
+        if let Some(message) = self.s.view_connection() {
+            root = root.child(div().px_3().pb_2().text_color(rgb(AMBER)).child(message));
         }
-        let mut root = div()
-            .id("workspace")
+        root = root.children(self.status_line(cx));
+        // The middle scrolls; the status line on top and Focus at the bottom stay put.
+        let middle = div()
+            .id("workspace-middle")
             .flex()
             .flex_col()
-            .size_full()
-            .gap_3()
+            .flex_1()
+            .min_h_0()
+            .gap_4()
             .p_3()
-            .bg(rgb(PANEL))
-            .text_color(rgb(TEXT))
-            .text_sm()
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            // Any click in the pane is the "next user action" that retires the pin notice.
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                if this.s.pin_notice.clear() {
-                    cx.notify();
-                }
-            }))
-            .child(self.header(cx))
-            .child(focus);
-        // Root children before the dock: header, Focus, and the connection line when shown.
-        let mut before_dock = 2;
-        if let Some(message) = self.s.view_connection() {
-            root = root.child(div().text_color(rgb(AMBER)).child(message));
-            before_dock += 1;
-        }
-        if let Some(i) = first_aid.filter(|_| std::mem::take(&mut self.scroll_to_aid)) {
-            // Newest card is first in the Aids section; scroll the minimum to show it.
-            self.scroll.scroll_to_item(before_dock + i);
-        }
-        root.children(dock)
+            .children(self.picker_card(cx))
+            .children(self.task_section(cx))
+            .children(self.quiz_card(cx))
+            .children(self.settings_card(cx));
+        root.child(middle).child(self.glossary_strip(cx)).child(self.focus_region(window, cx))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{check_label, quiz_pointer, review_line, shuffled, task_buttons, Section, DOCK};
+    use super::{check_label, quiz_pointer, review_line, shuffled, task_buttons};
     use symbiote_core::model::{ClientMsg, Flags};
 
     #[test]
@@ -830,11 +878,6 @@ mod tests {
         assert_eq!(task_buttons(&both, true), vec![("Show map", ClientMsg::ShowMap), ("Practice", ClientMsg::Practice { topic: None })]);
         // No active slice: nothing to practice.
         assert_eq!(task_buttons(&both, false), vec![("Show map", ClientMsg::ShowMap)]);
-    }
-
-    #[test]
-    fn dock_keeps_task_first_then_aids_quiz_glossary() {
-        assert_eq!(DOCK, [Section::Tasks, Section::Settings, Section::Aids, Section::Quiz, Section::Glossary]);
     }
 
     #[test]

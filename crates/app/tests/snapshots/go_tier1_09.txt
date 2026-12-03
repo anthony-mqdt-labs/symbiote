@@ -1,36 +1,35 @@
 # go_tier1 step 9: quiz_answer 0
 Screen {
     header: HeaderView {
-        pill: "tier1 · fake-model",
-        pill_tone: Green,
-    },
-    focus: Online {
-        markdown: "Check `Number.isInteger(cents)` first.",
-        busy: false,
-        input: InputView {
-            text: "Ask, or /hint /wait-what /mock /next /retro /drill /diagram",
-            tone: Dim,
-            focused: false,
-        },
+        pill: "Assistant: tier1 · fake-model",
+        pill_tone: Assistant,
     },
     connection: None,
     picker: None,
     task: Some(
         TaskView {
-            pin_notice: None,
+            status_line: StatusLineView {
+                status: "Passing",
+                tone: Green,
+                probe_cmd: Some(
+                    "go test -run TestValidate ./queue/",
+                ),
+                run: Button {
+                    id: "run-probe",
+                    label: "Run probe",
+                    msg: RunProbe,
+                    enabled: true,
+                },
+                stderr_pointer: None,
+            },
             anchor: None,
-            capstone: Some(
-                "Ring 0 · anchor — A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
-            ),
             slice: Some(
                 SliceView {
-                    title: "00-anchor · Make Job.Validate reject empty and whitespace-only IDs",
-                    status: "GREEN",
-                    status_tone: Green,
+                    title: "Make Job.Validate reject empty and whitespace-only IDs",
+                    next: None,
                     files: Some(
                         "files: queue/validate.go, queue/validate_test.go",
                     ),
-                    probe_cmd: "go test -run TestValidate ./queue/",
                     steps: [
                         StepView {
                             mark: "✓",
@@ -59,14 +58,14 @@ Screen {
                     ],
                     checks: [
                         CheckView {
-                            status: "pass",
+                            mark: "✓",
                             tone: Green,
                             label: "go vet",
                             copy: "go vet ./...",
                             output: None,
                         },
                         CheckView {
-                            status: "pass",
+                            mark: "✓",
                             tone: Green,
                             label: "gofmt clean",
                             copy: "test -z \"$(gofmt -l . | tee /dev/stderr)\"",
@@ -75,140 +74,17 @@ Screen {
                     ],
                 },
             ),
-            hint: None,
-            stderr_pointer: None,
+            part: Some(
+                "Part 1 · anchor · A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
+            ),
             lsp_errors: [],
-            lesson: None,
             notice: None,
             quiz_pointer: Some(
                 "Quiz answered · Continue ↓",
             ),
             reviews: None,
-            buttons: [
-                Button {
-                    id: "run-probe",
-                    label: "Run probe",
-                    msg: RunProbe,
-                    enabled: true,
-                },
-                Button {
-                    id: "Show map",
-                    label: "Show map",
-                    msg: ShowMap,
-                    enabled: true,
-                },
-                Button {
-                    id: "Practice",
-                    label: "Practice",
-                    msg: Practice {
-                        topic: None,
-                    },
-                    enabled: true,
-                },
-            ],
         },
     ),
-    aids: [
-        AidCardView {
-            id: "practice",
-            title: "Practice: sentinel-errors",
-            practice_pill: true,
-            body: Drill {
-                question: "Validate returns fmt.Errorf(\"validate: %v\", ErrMissingID) — %v, not %w. Does errors.Is still match the sentinel?",
-                practice_note: Some(
-                    "Practice — doesn't count toward the slice.",
-                ),
-                assistant_note: None,
-                options: [
-                    OptionView {
-                        text: "Yes — the message still contains the sentinel's text",
-                        choice: 0,
-                        state: Open(
-                            None,
-                        ),
-                    },
-                    OptionView {
-                        text: "No — %v formats the error into plain text, so nothing is left in the chain to unwrap",
-                        choice: 1,
-                        state: Open(
-                            None,
-                        ),
-                    },
-                    OptionView {
-                        text: "Yes — errors.Is compares error messages",
-                        choice: 2,
-                        state: Open(
-                            None,
-                        ),
-                    },
-                    OptionView {
-                        text: "it doesn't compile; %v can't format an error",
-                        choice: 3,
-                        state: Open(
-                            None,
-                        ),
-                    },
-                ],
-                result: None,
-            },
-        },
-        AidCardView {
-            id: "map-notes",
-            title: "Map notes (assistant)",
-            practice_pill: false,
-            body: Steps(
-                [
-                    "validate.go guards the Job contract before enqueue",
-                    "job.go owns the ID invariant",
-                ],
-            ),
-        },
-        AidCardView {
-            id: "map",
-            title: "Map — focus: queue/validate.go, queue/validate_test.go",
-            practice_pill: false,
-            body: Diagram {
-                lines: [
-                    "validate.go ─calls→ job.go",
-                    "validate_test.go ─calls→ job.go",
-                    "validate_test.go ─calls→ validate.go",
-                ],
-                graph: Graph {
-                    nodes: [
-                        GraphNode {
-                            id: "queue/job.go",
-                            label: "job.go",
-                        },
-                        GraphNode {
-                            id: "queue/validate.go",
-                            label: "validate.go",
-                        },
-                        GraphNode {
-                            id: "queue/validate_test.go",
-                            label: "validate_test.go",
-                        },
-                    ],
-                    edges: [
-                        GraphEdge {
-                            from: "queue/validate.go",
-                            to: "queue/job.go",
-                            kind: "calls",
-                        },
-                        GraphEdge {
-                            from: "queue/validate_test.go",
-                            to: "queue/job.go",
-                            kind: "calls",
-                        },
-                        GraphEdge {
-                            from: "queue/validate_test.go",
-                            to: "queue/validate.go",
-                            kind: "calls",
-                        },
-                    ],
-                },
-            },
-        },
-    ],
     quiz: Some(
         QuizCardView {
             title: "Drill",
@@ -260,31 +136,113 @@ Screen {
             ),
         },
     ),
+    drawer: DrawerView {
+        tabs: [
+            TabView {
+                tab: Map,
+                label: "Map",
+                open: false,
+                unread: false,
+                count: 2,
+            },
+            TabView {
+                tab: Help,
+                label: "Help",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Practice,
+                label: "Practice",
+                open: true,
+                unread: false,
+                count: 1,
+            },
+        ],
+        body: Some(
+            DrawerBody {
+                card: Some(
+                    Aid(
+                        AidCardView {
+                            id: "practice",
+                            title: "Practice: sentinel-errors",
+                            assistant: false,
+                            practice_pill: true,
+                            body: Drill {
+                                question: "Validate returns fmt.Errorf(\"validate: %v\", ErrMissingID) — %v, not %w. Does errors.Is still match the sentinel?",
+                                practice_note: Some(
+                                    "Practice — doesn't count toward the slice.",
+                                ),
+                                assistant_note: None,
+                                options: [
+                                    OptionView {
+                                        text: "Yes — the message still contains the sentinel's text",
+                                        choice: 0,
+                                        state: Open(
+                                            None,
+                                        ),
+                                    },
+                                    OptionView {
+                                        text: "No — %v formats the error into plain text, so nothing is left in the chain to unwrap",
+                                        choice: 1,
+                                        state: Open(
+                                            None,
+                                        ),
+                                    },
+                                    OptionView {
+                                        text: "Yes — errors.Is compares error messages",
+                                        choice: 2,
+                                        state: Open(
+                                            None,
+                                        ),
+                                    },
+                                    OptionView {
+                                        text: "it doesn't compile; %v can't format an error",
+                                        choice: 3,
+                                        state: Open(
+                                            None,
+                                        ),
+                                    },
+                                ],
+                                result: None,
+                            },
+                        },
+                    ),
+                ),
+                side: None,
+                page: None,
+                empty: None,
+                action: Some(
+                    Button {
+                        id: "Practice",
+                        label: "Practice",
+                        msg: Practice {
+                            topic: None,
+                        },
+                        enabled: true,
+                    },
+                ),
+            },
+        ),
+    },
     glossary: GlossaryCardView {
-        slice_empty: None,
-        trigger_words: [
+        chips: [
             "sentinel error",
             "errors.Is",
             "input validation",
         ],
-        swaps: [
-            (
-                "“it checks if the string is bad”",
-                "“Validate returns the ErrMissingID sentinel, so callers branch with errors.Is instead of string matching”",
-            ),
-        ],
-        earned_empty: None,
-        story: Some(
-            "Jobs with blank IDs could slip into the queue and collide downstream. I added a Validate method returning a sentinel error, verified with a table-driven test that errors.Is matches it.",
-        ),
-        terms: [
-            TermView {
-                term: "Sentinel error: ",
-                definition: "A package-level error value (var ErrX = errors.New(...)) that callers match with errors.Is.",
-                avoid: Some(
-                    "avoid: error string, error code",
-                ),
-            },
-        ],
+        toggle: "Glossary · 1 earned",
+        detail: None,
+    },
+    focus: Online {
+        markdown: "Check `Number.isInteger(cents)` first.",
+        busy: false,
+        input: InputView {
+            text: "Ask, or type / for commands",
+            tone: Dim,
+            focused: false,
+            commands: [],
+        },
     },
 }

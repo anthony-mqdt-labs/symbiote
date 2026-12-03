@@ -1,0 +1,79 @@
+DrawerView {
+    tabs: [
+        TabView {
+            tab: Map,
+            label: "Map",
+            open: false,
+            unread: false,
+            count: 0,
+        },
+        TabView {
+            tab: Help,
+            label: "Help",
+            open: false,
+            unread: true,
+            count: 1,
+        },
+        TabView {
+            tab: Practice,
+            label: "Practice",
+            open: true,
+            unread: false,
+            count: 2,
+        },
+    ],
+    body: Some(
+        DrawerBody {
+            card: Some(
+                Aid(
+                    AidCardView {
+                        id: "practice",
+                        title: "Practice: sentinel-errors",
+                        assistant: false,
+                        practice_pill: true,
+                        body: Drill {
+                            question: "Does errors.Is see through %v?",
+                            practice_note: Some(
+                                "Practice — doesn't count toward the slice.",
+                            ),
+                            assistant_note: None,
+                            options: [
+                                OptionView {
+                                    text: "No",
+                                    choice: 0,
+                                    state: Right,
+                                },
+                                OptionView {
+                                    text: "Yes",
+                                    choice: 1,
+                                    state: Other,
+                                },
+                            ],
+                            result: Some(
+                                ResultView {
+                                    line: "Correct.",
+                                    tone: Green,
+                                    explanation: Some(
+                                        "%v drops the chain.",
+                                    ),
+                                },
+                            ),
+                        },
+                    },
+                ),
+            ),
+            side: None,
+            page: Some(
+                PageView {
+                    at: "1 of 2",
+                    prev: None,
+                    next: Some(
+                        "aid:ai-drill",
+                    ),
+                },
+            ),
+            empty: None,
+            action: None,
+        },
+    ),
+}

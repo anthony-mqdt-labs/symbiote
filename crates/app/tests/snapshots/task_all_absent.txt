@@ -1,29 +1,23 @@
 Some(
     TaskView {
-        pin_notice: None,
-        anchor: None,
-        capstone: None,
-        slice: None,
-        hint: None,
-        stderr_pointer: None,
-        lsp_errors: [],
-        lesson: None,
-        notice: None,
-        quiz_pointer: None,
-        reviews: None,
-        buttons: [
-            Button {
+        status_line: StatusLineView {
+            status: "Not run yet",
+            tone: Dim,
+            probe_cmd: None,
+            run: Button {
                 id: "run-probe",
                 label: "Run probe",
                 msg: RunProbe,
                 enabled: true,
             },
-            Button {
-                id: "Show map",
-                label: "Show map",
-                msg: ShowMap,
-                enabled: true,
-            },
-        ],
+            stderr_pointer: None,
+        },
+        anchor: None,
+        slice: None,
+        part: None,
+        lsp_errors: [],
+        notice: None,
+        quiz_pointer: None,
+        reviews: None,
     },
 )

@@ -1,31 +1,36 @@
 GlossaryCardView {
-    slice_empty: None,
-    trigger_words: [
+    chips: [
         "retry",
         "backoff",
     ],
-    swaps: [
-        (
-            "“try again”",
-            "“retry with backoff”",
-        ),
-    ],
-    earned_empty: None,
-    story: Some(
-        "Jobs failed once and were lost; now they retry.",
-    ),
-    terms: [
-        TermView {
-            term: "Sentinel error: ",
-            definition: "A package-level error value.",
-            avoid: Some(
-                "avoid: error code, error string",
+    toggle: "Hide glossary",
+    detail: Some(
+        GlossaryDetail {
+            slice_empty: None,
+            swaps: [
+                (
+                    "“try again”",
+                    "“retry with backoff”",
+                ),
+            ],
+            earned_empty: None,
+            story: Some(
+                "Jobs failed once and were lost; now they retry.",
             ),
+            terms: [
+                TermView {
+                    term: "Sentinel error: ",
+                    definition: "A package-level error value.",
+                    avoid: Some(
+                        "avoid: error code, error string",
+                    ),
+                },
+                TermView {
+                    term: "Backoff: ",
+                    definition: "Waiting longer between retries.",
+                    avoid: None,
+                },
+            ],
         },
-        TermView {
-            term: "Backoff: ",
-            definition: "Waiting longer between retries.",
-            avoid: None,
-        },
-    ],
+    ),
 }

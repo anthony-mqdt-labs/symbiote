@@ -1,0 +1,8 @@
+GlossaryCardView {
+    chips: [
+        "retry",
+        "backoff",
+    ],
+    toggle: "Glossary · 2 earned",
+    detail: None,
+}

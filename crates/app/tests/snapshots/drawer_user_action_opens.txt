@@ -1,0 +1,87 @@
+(
+    (
+        "plain input opens",
+        false,
+    ),
+    (
+        "/drill opens",
+        (
+            true,
+            Practice,
+        ),
+    ),
+    DrawerView {
+        tabs: [
+            TabView {
+                tab: Map,
+                label: "Map",
+                open: true,
+                unread: false,
+                count: 1,
+            },
+            TabView {
+                tab: Help,
+                label: "Help",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Practice,
+                label: "Practice",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+        ],
+        body: Some(
+            DrawerBody {
+                card: Some(
+                    Aid(
+                        AidCardView {
+                            id: "map",
+                            title: "Map",
+                            assistant: false,
+                            practice_pill: false,
+                            body: Diagram {
+                                lines: [
+                                    "retry.go ─calls→ job.go",
+                                ],
+                                graph: Graph {
+                                    nodes: [
+                                        GraphNode {
+                                            id: "retry.go",
+                                            label: "retry.go",
+                                        },
+                                        GraphNode {
+                                            id: "job.go",
+                                            label: "job.go",
+                                        },
+                                    ],
+                                    edges: [
+                                        GraphEdge {
+                                            from: "retry.go",
+                                            to: "job.go",
+                                            kind: "calls",
+                                        },
+                                    ],
+                                },
+                            },
+                        },
+                    ),
+                ),
+                side: None,
+                page: None,
+                empty: None,
+                action: Some(
+                    Button {
+                        id: "Show map",
+                        label: "Show map",
+                        msg: ShowMap,
+                        enabled: true,
+                    },
+                ),
+            },
+        ),
+    },
+)
