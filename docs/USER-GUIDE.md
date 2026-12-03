@@ -117,8 +117,10 @@ itself, because you may be typing in the terminal. Your own actions do open it: 
 
 **The side pane**, from top to bottom:
 
-- **Status:** **Failing** (red), **Passing** (green) or **Running** (amber), then the probe command,
-  **Run probe**, **Run in terminal**, **Copy**, and the first useful line of the failure.
+- **Status band:** a full-width band across the top whose colour is the probe result — red
+  **Failing**, green **Passing**, amber **Running** or **Verifying**, grey **Not run yet**. The
+  word is large with **Run probe** beside it; under it, the probe command with **Run in terminal**
+  and **Copy**; at the bottom of the band, the first useful line of the failure.
 - **Task:** what the slice asks for, the **Next:** step, and your progress (✓ done, ● now, ○ to do).
 - **Say:** the words for this slice. Click to open the full glossary and your stories.
 - **Ask:** questions to the assistant (Tier 1). Type `/` to see the commands.

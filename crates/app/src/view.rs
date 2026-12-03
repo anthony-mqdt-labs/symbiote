@@ -6,7 +6,7 @@
 //!
 //! Layout (UX direction C, "split instrument"): the left column is the terminal with a drawer
 //! under it (tab bar Map · Help · Practice, always visible; body collapsible). The right pane is
-//! the header, a status line coloured by the probe result, the task, the graded quiz, a glossary
+//! the header, a full-width status band filled by the probe result, the task, the graded quiz, a glossary
 //! chip strip, and the Focus reply and input at the bottom.
 
 use crate::aid::{aid_tab, assistant_written, diagram_lines, is_practice, Aids, Drawer, DrawerTab, PinnedAid, PracticeButton, ASSISTANT_NOTE, PRACTICE_NOTE, TABS};
@@ -145,7 +145,7 @@ pub struct TrackRow {
 
 #[derive(Debug)]
 pub struct TaskView {
-    pub status_line: StatusLineView,
+    pub band: BandView,
     pub anchor: Option<Vec<String>>,
     /// `None` while there is no active slice (the slice block is hidden).
     pub slice: Option<SliceView>,
@@ -157,11 +157,11 @@ pub struct TaskView {
     pub reviews: Option<String>,
 }
 
-/// The compact status line at the top of the pane: a pill in the probe result's colour, then the
-/// probe command with "Run probe" (the daemon runs it), "Run in terminal" and "Copy", then the
-/// error pointer.
+/// The status band across the top of the pane: the probe result is its fill. "Run probe" (the
+/// daemon runs it) sits on the band's first line; the probe command has "Run in terminal" and
+/// "Copy" next to it; then the error pointer.
 #[derive(Debug)]
-pub struct StatusLineView {
+pub struct BandView {
     pub status: &'static str,
     pub tone: Tone,
     /// `None` with no active slice.
@@ -517,7 +517,7 @@ impl UiState {
             "verifying" => ("Verifying", Tone::Amber),
             _ => ("Not run yet", Tone::Dim),
         };
-        let status_line = StatusLineView {
+        let band = BandView {
             status,
             tone,
             probe_cmd: has_slice.then(|| t.probe_cmd.clone()),
@@ -558,7 +558,7 @@ impl UiState {
             }
         });
         Some(TaskView {
-            status_line,
+            band,
             anchor: t.anchor.as_ref().map(|a| a.lines().map(str::to_string).collect()),
             slice,
             part: (!t.capstone.is_empty()).then(|| format!("Part {} · {} · {}", t.ring + 1, t.ring_name, t.capstone)),
@@ -895,7 +895,7 @@ mod tests {
         case("drawer_help_paged_to_lesson", dbg(lesson.view_drawer(now)));
         case("task_all_absent", dbg(state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView { probe_status: "unknown".into(), ..TasksView::default() })]).view_task()));
         for st in ["green", "red", "running", "verifying", "unknown"] {
-            let b = state(vec![UiMsg::SetTasks(tasks(st))]).view_task().unwrap().status_line;
+            let b = state(vec![UiMsg::SetTasks(tasks(st))]).view_task().unwrap().band;
             case(&format!("task_probe_{st}"), dbg((b.status, b.tone)));
         }
 
@@ -1136,14 +1136,14 @@ mod tests {
     ];
 
     /// Proves: every wired catalogue entry of a split region (Header, Focus, Track picker, Status
-    /// line, Task, Drawer, Quiz, Glossary) has a SHOWN_BY marker, and some snapshot produced this run
+    /// band, Task, Drawer, Quiz, Glossary) has a SHOWN_BY marker, and some snapshot produced this run
     /// contains it. So a view that stops showing a feature, or a case table that stops reaching
     /// it, fails here. Doesn't prove the marker text can only come from that feature: markers are
     /// chosen to be specific, and the per-case snapshots catch the rest.
     #[test]
     fn every_wired_feature_of_a_split_region_shows_in_a_snapshot() {
         use crate::surface::{Status, CATALOGUE};
-        let split = ["Header", "Focus", "Track picker", "Status line", "Task", "Drawer", "Quiz", "Glossary"];
+        let split = ["Header", "Focus", "Track picker", "Status band", "Task", "Drawer", "Quiz", "Glossary"];
         let all: String = cases().into_iter().map(|(_, t)| t).collect();
         let mut bad = vec![];
         for e in CATALOGUE.iter().filter(|e| split.contains(&e.region) && matches!(e.status, Status::Wired(_))) {

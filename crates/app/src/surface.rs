@@ -124,13 +124,13 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("TrackInfo.capstone_goal", "Track picker", "Row subtitle", Wired(&["t.capstone_goal.clone()"])),
     e("TrackInfo.recommended", "Track picker", "\"Recommended\" pill + brighter border", Wired(&["t.recommended.then("])),
     e("ClientMsg.StartTrack", "Track picker", "Sent by a track-row click", Wired(&["ClientMsg::StartTrack {"])),
-    // ── Status line ──
-    e("TasksView.probe_status", "Status line", "Pill at the start of the status line, word and colour: Failing (red), Passing (green), Running / Verifying (amber), Not run yet; drives the quiz pointer", Wired(&["match t.probe_status.as_str()", "pill(st.status, color)", "quiz_pointer(&t.probe_status"])),
-    e("TasksView.probe_cmd", "Status line", "Probe command beside the pill (monospace), with \"Run in terminal\" and \"Copy\" under it", Wired(&["has_slice.then(|| t.probe_cmd.clone())", "if let Some(probe) = st.probe_cmd", "t.type_command(&probe"])),
-    e("TasksView.stderr_pointer", "Status line", "Monospace error excerpt under the status line, ruled in the state colour", Wired(&["stderr_pointer: t.stderr_pointer.clone()", "if let Some(p) = &st.stderr_pointer"])),
-    e("ClientMsg.RunProbe", "Status line", "\"Run probe\" button, first of the status line's actions", Wired(&["msg: ClientMsg::RunProbe", "self.action(st.run", "this.send(msg.clone())"])),
+    // ── Status band ──
+    e("TasksView.probe_status", "Status band", "The band's fill and word: Failing (red), Passing (green), Running / Verifying (amber), Not run yet; drives the quiz pointer", Wired(&["match t.probe_status.as_str()", "band_colors(band.tone)", "quiz_pointer(&t.probe_status"])),
+    e("TasksView.probe_cmd", "Status band", "Probe command on the band (monospace), with \"Run in terminal\" and \"Copy\" beside it", Wired(&["has_slice.then(|| t.probe_cmd.clone())", "if let Some(probe) = band.probe_cmd", "t.type_command(&probe"])),
+    e("TasksView.stderr_pointer", "Status band", "Monospace error excerpt at the bottom of the band", Wired(&["stderr_pointer: t.stderr_pointer.clone()", "if let Some(p) = &band.stderr_pointer"])),
+    e("ClientMsg.RunProbe", "Status band", "\"Run probe\" button on the band's first line", Wired(&["msg: ClientMsg::RunProbe", "self.action(band.run", "this.send(msg.clone())"])),
     // ── Task ──
-    e("UiMsg.SetTasks", "Task", "Status line and task under it (replace the picker)", Wired(&["UiMsg::SetTasks(t)"])),
+    e("UiMsg.SetTasks", "Task", "Status band and task under it (replace the picker)", Wired(&["UiMsg::SetTasks(t)"])),
     e("TasksView.capstone", "Task", "Quiet \"Part N · name · capstone\" line", Wired(&["t.ring + 1, t.ring_name, t.capstone"])),
     e("TasksView.ring", "Task", "Part number (ring + 1) in that line", Wired(&["t.ring + 1, t.ring_name, t.capstone"])),
     e("TasksView.ring_name", "Task", "Ring name in that line", Wired(&["t.ring + 1, t.ring_name, t.capstone"])),

@@ -1,5 +1,5 @@
 //! Collaborative Workspace, UX direction C ("split instrument"). The right pane (`Render`):
-//! header, a compact status line coloured by the probe result, the task, the graded quiz, a
+//! header, a full-width status band filled by the probe result, the task, the graded quiz, a
 //! glossary chip strip, and the Focus reply and input at the bottom. The drawer (`drawer`), which
 //! main.rs puts under the terminal: an always-visible tab bar (Map · Help · Practice) and a
 //! collapsible body. Not a chat log — every object is replaced in place by typed daemon messages.
@@ -12,7 +12,7 @@ use crate::view::{AidBodyView, AidCardView, Button, DrawerCard, FocusView, Optio
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
 use std::time::Instant;
-use gpui::{canvas, div, point, prelude::*, px, rgb, PathBuilder, AnyElement, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
+use gpui::{canvas, div, point, prelude::*, px, rgb, rgba, PathBuilder, AnyElement, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
 use symbiote_core::model::*;
 
 // Neutral graphite; colour only for state (docs/UX-BRIEF.md "Visual system").
@@ -23,9 +23,11 @@ const HOVER: u32 = 0x34363c;
 const TEXT: u32 = 0xe6e4df;
 const DIM: u32 = 0x9a9890;
 const RED: u32 = 0xe5484d;
+const BAND_RED: u32 = 0xb4232a;
 const GREEN: u32 = 0x30a46c;
 const AMBER: u32 = 0xf0b429;
 const ASSISTANT: u32 = 0x7c8cff;
+const WHITE: u32 = 0xffffff;
 const MONO: &str = "Menlo";
 /// The three UI text sizes.
 const SM: f32 = 13.0;
@@ -49,6 +51,21 @@ fn hex(t: Tone) -> u32 {
         Tone::Green => GREEN,
         Tone::Amber => AMBER,
     }
+}
+
+/// Status band (fill, text) by probe tone. White on red/green; dark text on amber for contrast.
+fn band_colors(t: Tone) -> (u32, u32) {
+    match t {
+        Tone::Red => (BAND_RED, WHITE),
+        Tone::Green => (GREEN, WHITE),
+        Tone::Amber => (AMBER, PANEL),
+        _ => (RULE, TEXT),
+    }
+}
+
+/// Restyle an action for the status band: a translucent dark chip that works on any band colour.
+fn on_band(b: Stateful<Div>) -> Stateful<Div> {
+    b.bg(rgba(0x0000_0033)).hover(|s| s.bg(rgba(0x0000_0055)))
 }
 
 pub struct WorkspaceView {
@@ -529,32 +546,45 @@ impl WorkspaceView {
         Some(c.into_any_element())
     }
 
-    /// The compact status line: the result pill in its state colour and the probe command; then
-    /// Run probe, Run in terminal, Copy; then the error pointer with a rule in the state colour.
-    fn status_line(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let st = self.s.view_task()?.status_line;
-        let color = hex(st.tone);
-        let mut first = div().flex().items_center().gap_2().child(pill(st.status, color).flex_shrink_0());
-        let mut actions = div().flex().flex_wrap().items_center().gap_2().child(self.action(st.run, TEXT, cx));
-        if let Some(probe) = st.probe_cmd {
+    /// The status band: full pane width, edge to edge, its fill is the probe result. Status word
+    /// and Run probe on the first line; the probe command with Run in terminal / Copy; the error
+    /// pointer in mono at the bottom.
+    fn band(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let band = self.s.view_task()?.band;
+        let (fill, fg) = band_colors(band.tone);
+        let mut b = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px_3()
+            .py_3()
+            .bg(rgb(fill))
+            .text_color(rgb(fg))
+            .child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(band.status)).child(on_band(self.action(band.run, fg, cx))));
+        if let Some(probe) = band.probe_cmd {
             let term = self.terminal.clone();
             let shown = probe.clone();
             let copy = probe.clone();
-            first = first.child(div().flex_1().min_w_0().font_family(MONO).text_xs().child(shown));
-            actions = actions
-                .child(button("run-term", "Run in terminal", TEXT).on_click(cx.listener(move |_, _, window, cx| {
-                    let _ = term.update(cx, |t, cx| t.type_command(&probe, window, cx));
-                })))
-                .child(button("copy", "Copy", TEXT).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))));
+            // At 520 px the command takes what the two buttons leave, and wraps.
+            b = b.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().font_family(MONO).text_xs().child(shown))
+                    .child(on_band(button("run-term", "Run in terminal", fg)).on_click(cx.listener(move |_, _, window, cx| {
+                        let _ = term.update(cx, |t, cx| t.type_command(&probe, window, cx));
+                    })))
+                    .child(on_band(button("copy", "Copy", fg)).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))))),
+            );
         }
-        let mut b = div().flex().flex_col().gap_2().px_3().py_2().border_b_1().border_color(rgb(RULE)).child(first).child(actions);
-        if let Some(p) = &st.stderr_pointer {
-            b = b.child(mono_block(p).border_l_2().border_color(rgb(color)));
+        if let Some(p) = &band.stderr_pointer {
+            b = b.child(div().flex().flex_col().p_2().rounded_md().bg(rgba(0x0000_0040)).font_family(MONO).text_xs().children(p.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() }))));
         }
         Some(b)
     }
 
-    /// Under the status line: anchor, the goal, "Next:", the progress row (steps, then checks as
+    /// Under the status band: anchor, the goal, "Next:", the progress row (steps, then checks as
     /// steps), check output, then the quiet lines (files, part, reviews, notices).
     fn task_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.s.view_task()?;
@@ -839,8 +869,8 @@ impl Render for WorkspaceView {
         if let Some(message) = self.s.view_connection() {
             root = root.child(div().px_3().pb_2().text_color(rgb(AMBER)).child(message));
         }
-        root = root.children(self.status_line(cx));
-        // The middle scrolls; the status line on top and Focus at the bottom stay put.
+        root = root.children(self.band(cx));
+        // The middle scrolls; the band on top and Focus at the bottom stay put.
         let middle = div()
             .id("workspace-middle")
             .flex()

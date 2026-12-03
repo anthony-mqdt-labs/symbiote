@@ -1,6 +1,6 @@
 Some(
     TaskView {
-        status_line: StatusLineView {
+        band: BandView {
             status: "Failing",
             tone: Red,
             probe_cmd: Some(

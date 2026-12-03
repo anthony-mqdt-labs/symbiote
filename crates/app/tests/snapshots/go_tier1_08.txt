@@ -8,7 +8,7 @@ Screen {
     picker: None,
     task: Some(
         TaskView {
-            status_line: StatusLineView {
+            band: BandView {
                 status: "Passing",
                 tone: Green,
                 probe_cmd: Some(

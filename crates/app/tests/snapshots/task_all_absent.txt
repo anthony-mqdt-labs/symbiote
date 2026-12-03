@@ -1,6 +1,6 @@
 Some(
     TaskView {
-        status_line: StatusLineView {
+        band: BandView {
             status: "Not run yet",
             tone: Dim,
             probe_cmd: None,
