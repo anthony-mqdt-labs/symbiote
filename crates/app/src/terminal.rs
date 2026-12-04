@@ -266,7 +266,7 @@ impl TerminalView {
             return false;
         }
         self.term.lock().scroll_display(Scroll::Bottom);
-        self.write(format!("{cmd}\r").into_bytes());
+        self.write(probe_input(&self.root, cmd));
         cx.notify();
         true
     }
@@ -795,6 +795,13 @@ fn xterm256(i: u8) -> Rgb {
     }
 }
 
+/// Bytes typed into the Probe shell for `Run probe`: `cd` back to `root` on its own line first,
+/// then `cmd` alone on the next line so the zsh `preexec` hook reports `cmd` verbatim (`is_probe_like`).
+fn probe_input(root: &Path, cmd: &str) -> Vec<u8> {
+    let quoted = format!("'{}'", root.to_string_lossy().replace('\'', "'\\''"));
+    format!("cd -- {quoted}\r{cmd}\r").into_bytes()
+}
+
 /// Bracketed paste with embedded end-markers stripped, so pasted text can't break out
 /// of paste mode and inject keystrokes.
 fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
@@ -971,5 +978,17 @@ mod tests {
         let out = String::from_utf8(paste_bytes(evil, true)).unwrap();
         assert_eq!(out.matches("\x1b[201~").count(), 1);
         assert!(out.ends_with("\x1b[201~"));
+    }
+
+    #[test]
+    fn probe_input_cds_to_root_on_separate_line() {
+        assert_eq!(
+            String::from_utf8(probe_input(Path::new("/tmp/my project"), "go test -run TestRetry ./queue/")).unwrap(),
+            "cd -- '/tmp/my project'\rgo test -run TestRetry ./queue/\r"
+        );
+        assert_eq!(
+            String::from_utf8(probe_input(Path::new("/tmp/it's/-root"), "cargo test")).unwrap(),
+            "cd -- '/tmp/it'\\''s/-root'\rcargo test\r"
+        );
     }
 }
