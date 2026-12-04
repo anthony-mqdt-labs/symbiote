@@ -23,15 +23,15 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 
 ## Next, in order
 
-1. **Branch `probe-terminal-and-hint` (93dafae), not merged.**
+1. **Branch `probe-terminal-and-hint` (46a041f), not merged.**
    - One Run probe button that runs in a separate Probe shell (a drawer tab; it never types into
      the user's terminal), plus Show hint at every tier with no confirm (Tier 0 `/hint` now shows
      the slice hint).
    - Tests are green, but nobody has clicked it. Check by hand:
      `git checkout probe-terminal-and-hint && cargo run -p symbiote-app -- /tmp/try-probe`; pick
      Go, click Run probe twice, open the Probe tab, click Show hint.
-   - Risks: the first command is typed ahead into a shell that may still be starting; a `cd` in
-     the Probe shell changes where later runs happen.
+   - Risks: the first command is typed ahead into a shell that may still be starting. The
+     `cd` risk is fixed in 46a041f (each run cds back to the project root on its own line first).
    - Then merge, run the gate, push, and cut 0.11.
 2. **Phase 5 user testing** on v0.10.0 ([docs/USER-TESTING.md](docs/USER-TESTING.md),
    `user-testing` skill).
@@ -55,3 +55,5 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 - Never change the user's active view (no typing into their terminal, no focus stealing), and no
   confirm prompts.
 - Releases need the operator's go-ahead.
+- Worktree builds need `CARGO_TARGET_DIR` pointed at the main checkout's `target/` (no Metal
+  Toolchain here).
