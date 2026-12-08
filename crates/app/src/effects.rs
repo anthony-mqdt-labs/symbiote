@@ -51,14 +51,14 @@ pub fn neon(color: u32, alarm: bool, seed: f32) -> GlowStyle {
     }
 }
 
-/// Banner glass, tinted: a flat pane with a thin refracting rim and a crisp top-left hairline.
+/// Banner glass, tinted. Hard-edged: no bevel, refraction or rim light (operator 2026-12-08: no fake 3D).
 pub fn tinted_glass(tint: Hsla) -> GlassStyle {
-    GlassStyle { blur: px(6.0), tint, bevel: px(6.0), refraction: px(4.0), dispersion: 0.4, rim: 0.5, opacity: 1.0 }
+    GlassStyle { blur: px(6.0), tint, bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0 }
 }
 
-/// Modal card glass: deep frost, a wide lens rim that visibly bends the app behind it.
+/// Modal card glass: deep frost, hard-edged like `tinted_glass`.
 pub fn modal_glass(tint: u32, fade: f32) -> GlassStyle {
-    GlassStyle { blur: px(22.0), tint: rgba_of(tint, 0.62), bevel: px(18.0), refraction: px(16.0), dispersion: 0.5, rim: 0.75, opacity: fade }
+    GlassStyle { blur: px(22.0), tint: rgba_of(tint, 0.62), bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: fade }
 }
 
 /// The scrim under a modal: the whole window frosted and dimmed, ramping in with `fade` (0..1).
