@@ -27,6 +27,26 @@ pub fn summary(cfg: &Config) -> Vec<(String, String)> {
     ]
 }
 
+/// Config key of a `summary` row that is a feature flag (a toggle in Settings), else `None`.
+pub fn flag_key(label: &str) -> Option<&'static str> {
+    match label {
+        "Generative aids" => Some("generative_aids"),
+        "Architecture map" => Some("architecture_map"),
+        "Education" => Some("education"),
+        _ => None,
+    }
+}
+
+/// One line under a feature toggle: what turning it on gives the learner.
+pub fn flag_detail(key: &str) -> &'static str {
+    match key {
+        "generative_aids" => "Assistant cards in the drawer's Help tab (needs an assistant).",
+        "architecture_map" => "The Map tab and Show map: a diagram of the project.",
+        "education" => "Practice drills, /drill and /diagram.",
+        _ => "",
+    }
+}
+
 /// Live tier from the last `Mode` message.
 pub struct LiveStatus<'a> {
     pub offline: bool,
@@ -153,7 +173,7 @@ pub fn llm_status(offline: bool, label: &str, reason: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{endpoint_rows, llm_status, preset_rows, summary, EndpointRow, LiveStatus};
+    use super::{endpoint_rows, flag_detail, flag_key, llm_status, preset_rows, summary, EndpointRow, LiveStatus};
     use symbiote_core::model::{Config, Endpoint};
 
     #[test]
@@ -180,6 +200,16 @@ mod tests {
         assert_eq!(one[0].status, "reachable · 1 model (m)");
         let long = preset_rows(&[Ok(vec!["é".repeat(500)])]);
         assert_eq!(long[0].status, format!("reachable · 1 model ({})", "é".repeat(64)));
+    }
+
+    #[test]
+    fn every_flag_row_is_a_writable_toggle() {
+        let keys: Vec<_> = summary(&Config::default()).iter().filter_map(|(l, _)| flag_key(l)).collect();
+        assert_eq!(keys.len(), 3);
+        for k in keys {
+            assert!(symbiote_core::config::flag_edit("", k, false).is_ok(), "{k}");
+            assert!(!flag_detail(k).is_empty(), "{k}");
+        }
     }
 
     #[test]

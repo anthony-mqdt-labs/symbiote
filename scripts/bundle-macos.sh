@@ -87,6 +87,7 @@ cp "$BIN/symbiote" "$APP/Contents/MacOS/symbiote"
 cp "$ICON_TMP/Symbiote.icns" "$APP/Contents/Resources/"
 chmod 755 "$APP/Contents/MacOS/symbiote-app" "$APP/Contents/MacOS/symbiote"
 cp -R tracks/ "$APP/Contents/Resources/tracks"
+cp docs/USER-GUIDE.md "$APP/Contents/Resources/"
 
 # Ad-hoc signature only: no Developer ID identity and no notarization. Choosing an
 # identity and notarizing remain open operator decisions (STATUS.md#open-decisions).
