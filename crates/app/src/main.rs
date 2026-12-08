@@ -7,6 +7,7 @@ mod app_menu;
 mod effects;
 mod client;
 mod diagram;
+mod map_card;
 mod markdown;
 mod settings;
 #[cfg(test)]
@@ -104,8 +105,9 @@ impl Render for Root {
     /// leaves (flex_1 + min_h_0); its canvas re-measures every frame and resizes the PTY, so
     /// opening or closing the drawer changes the shell's rows. Right: the fixed-width pane.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let drawer = self.workspace.update(cx, |w, cx| w.drawer(window, cx));
+        let drawer = self.workspace.update(cx, |w, cx| w.drawer(cx));
         let modal = self.workspace.update(cx, |w, cx| w.modal(window, cx));
+        let map = self.workspace.update(cx, |w, cx| w.map_card(window, cx));
         let (w1, w2, w3, w4) = (self.workspace.clone(), self.workspace.clone(), self.workspace.clone(), self.workspace.clone());
         use workspace::{Modal, Section};
         // No background of its own: the window is transparent; each region paints its translucent fill.
@@ -129,7 +131,8 @@ impl Render for Root {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(self.terminal.clone())).child(drawer))
+                    // The map card floats over the terminal, placed relative to this column.
+                    .child(div().relative().flex().flex_col().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(self.terminal.clone())).child(drawer).children(map))
                     .child(div().w(px(workspace::PANE_W)).flex_shrink_0().h_full().border_l_1().border_color(rgb(0x2a2c31)).child(self.workspace.clone())),
             )
             .children(modal)

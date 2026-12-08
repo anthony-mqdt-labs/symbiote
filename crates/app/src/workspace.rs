@@ -7,8 +7,8 @@
 
 use crate::aid::PRACTICE_WAIT;
 use crate::client::Client;
-use crate::diagram::{self, Layout};
 use crate::terminal::TerminalView;
+use crate::aid::DrawerTab;
 use crate::view::{AidBodyView, AidCardView, Button, DrawerCard, FocusView, OptionState, OptionView, ResultView, Tone, UiState, PROBE_WAIT};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 use crate::app_menu::CloseModal;
 use crate::effects::{self, rgba_of};
-use gpui::{canvas, div, point, prelude::*, px, rgb, rgba, PathBuilder, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, SharedString, Stateful, WeakEntity, Window};
+use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, SharedString, Stateful, WeakEntity, Window};
 use symbiote_core::model::*;
 
 // Neutral graphite; colour only for state (docs/UX-BRIEF.md "Visual system").
@@ -46,8 +46,6 @@ pub const PANE_W: f32 = 520.0;
 pub const DRAWER_BAR_H: f32 = 32.0;
 /// Drawer body height when expanded; the tab bar above it is always shown.
 pub const DRAWER_BODY_H: f32 = 340.0;
-/// Map notes column beside the diagram.
-const NOTES_W: f32 = 260.0;
 
 fn hex(t: Tone) -> u32 {
     match t {
@@ -115,6 +113,8 @@ pub struct WorkspaceView {
     /// Last "Detect" result; `None` until the operator clicks Detect.
     presets: Option<Vec<crate::settings::Row>>,
     detecting: bool,
+    /// The floating map card's place, size and view (map_card.rs).
+    pub(crate) map: crate::map_card::MapCard,
 }
 
 /// A goal-framed view over the working layout: the app fades and frosts under a centred card.
@@ -186,54 +186,12 @@ fn mono_block(text: &str) -> Div {
 }
 
 /// Edge colour by kind: `calls` bright, `imports` dim, anything else fainter. Not state, so grey.
-fn edge_color(kind: &str) -> u32 {
+pub(crate) fn edge_color(kind: &str) -> u32 {
     match kind {
         "calls" => TEXT,
         "imports" => DIM,
         _ => 0x5c5e64,
     }
-}
-
-/// Static node-link view: edges painted as polylines with arrowheads on a canvas behind
-/// absolutely positioned label boxes. Card height follows the layout; the drawer body scrolls.
-fn diagram_view(l: &Layout) -> Div {
-    let edges = l.edges.clone();
-    let lines = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let o = bounds.origin;
-            let at = |x: f32, y: f32| point(o.x + px(x), o.y + px(y));
-            for e in &edges {
-                // Polyline through any bend points; the arrowhead follows the last segment.
-                let (x0, y0) = e.waypoints.last().copied().unwrap_or(e.from);
-                let (x1, y1) = e.to;
-                let len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt().max(0.001);
-                let (dx, dy) = ((x1 - x0) / len, (y1 - y0) / len);
-                let mut b = PathBuilder::stroke(px(1.25));
-                b.move_to(at(e.from.0, e.from.1));
-                for &(x, y) in &e.waypoints {
-                    b.line_to(at(x, y));
-                }
-                b.line_to(at(x1, y1));
-                for side in [-1.0, 1.0] {
-                    b.move_to(at(x1, y1));
-                    b.line_to(at(x1 - dx * 6.0 - dy * 3.5 * side, y1 - dy * 6.0 + dx * 3.5 * side));
-                }
-                if let Ok(path) = b.build() {
-                    window.paint_path(path, rgb(edge_color(&e.kind)));
-                }
-            }
-        },
-    )
-    .absolute()
-    .left_0()
-    .top_0()
-    .size_full();
-    let boxes = l.nodes.iter().map(|n| {
-        div().absolute().left(px(n.x)).top(px(n.y)).w(px(n.w)).h(px(n.h)).flex().flex_col().items_center().justify_center().border_1().border_color(rgb(RULE)).rounded_md().bg(rgb(PANEL)).font_family(MONO).text_xs().line_height(px(diagram::LINE_H)).children(n.lines.iter().map(|l| div().child(l.clone())))
-    });
-    let legend = div().flex().gap_3().text_xs().children(diagram::legend_kinds(l).into_iter().map(|k| div().text_color(rgb(edge_color(k))).child(format!("── {k}"))));
-    div().flex().flex_col().gap_2().p_2().bg(rgb(CODE)).rounded_md().child(div().relative().w(px(l.width)).h(px(l.height)).child(lines).children(boxes)).child(legend)
 }
 
 /// The one action style: every action is one of these, with a verb label.
@@ -337,6 +295,7 @@ impl WorkspaceView {
             settings_error: None,
             presets: None,
             detecting: false,
+            map: Default::default(),
         }
     }
 
@@ -933,7 +892,7 @@ impl WorkspaceView {
     }
 
     /// One aid card. Drill answers stay local (`Aids::answer`); nothing is sent to the daemon.
-    fn aid_card(&self, p: AidCardView, diagram_w: f32, cx: &mut Context<Self>) -> Div {
+    fn aid_card(&self, p: AidCardView, cx: &mut Context<Self>) -> Div {
         let id = p.id.clone();
         let mut right = div().flex().items_center().gap_2();
         if p.practice_pill {
@@ -955,11 +914,9 @@ impl WorkspaceView {
                     c = c.child(row(div().text_color(rgb(DIM)).child(format!("{}.", n + 1)), crate::markdown::styled(s, TEXT, cx)));
                 }
             }
-            AidBodyView::Diagram { lines, graph } => {
-                let l = diagram::layout(&graph, diagram_w);
-                // Over the node cap (or nothing to draw) the text lines stay the fallback.
-                c = c.child(if l.too_big || l.nodes.is_empty() { mono_block(&lines.join("\n")) } else { diagram_view(&l) });
-            }
+            // Drawable diagrams are drawn by the map card (map_card.rs); this is the text fallback
+            // for one over the node cap or with nothing to draw.
+            AidBodyView::Diagram { lines, .. } => c = c.child(mono_block(&lines.join("\n"))),
             AidBodyView::Drill { question, practice_note, assistant_note, options, result } => {
                 c = c.child(div().font_weight(FontWeight::BOLD).child(question));
                 if let Some(n) = practice_note {
@@ -989,20 +946,20 @@ impl WorkspaceView {
         c
     }
 
-    fn drawer_card(&self, card: DrawerCard, diagram_w: f32, cx: &mut Context<Self>) -> Div {
+    fn drawer_card(&self, card: DrawerCard, cx: &mut Context<Self>) -> Div {
         let body = div().flex().flex_col().gap_2();
         match card {
             DrawerCard::Hint(h) => body.child(card_title("Hint")).child(h),
             DrawerCard::Lesson(l) => body.child(card_title("Shape of the fix")).child(mono_block(&l)),
-            DrawerCard::Aid(a) => body.child(self.aid_card(a, diagram_w, cx)),
+            DrawerCard::Aid(a) => body.child(self.aid_card(a, cx)),
         }
     }
 
     /// The drawer under the terminal (main.rs places it). Tab bar, always one row: tabs with count
     /// and unread dot; when expanded, ‹ n of m › paging and the tab's trigger button on the right.
-    /// Body (expanded only, fixed height, scrolls): one card at full width; on Map, the newest
-    /// notes beside the diagram. A tab click toggles; the open tab's click collapses.
-    pub fn drawer(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// Body (expanded only, fixed height, scrolls): one card at full width. Map has no body here:
+    /// it floats over the terminal (`map_card`). A tab click toggles; the open tab's click collapses.
+    pub fn drawer(&mut self, cx: &mut Context<Self>) -> Div {
         let d = self.s.view_drawer(Instant::now());
         let active = self.s.drawer.active;
         let mut tabs = div().flex().items_center().gap_4().px_3().h(px(DRAWER_BAR_H)).flex_shrink_0();
@@ -1038,8 +995,25 @@ impl WorkspaceView {
         if let (true, Some(p)) = (b.probe_terminal, &self.probe) {
             return shell.child(tabs).child(div().h(px(DRAWER_BODY_H)).child(p.clone()));
         }
-        tabs = tabs.child(div().flex_1());
-        if let Some(p) = b.page {
+        // Map floats over the terminal instead (map_card): the drawer keeps just its tab bar.
+        if active == DrawerTab::Map {
+            return shell.child(tabs);
+        }
+        tabs = tabs.child(div().flex_1()).child(self.tab_controls(active, b.page, b.action, cx));
+        let mut body = div().id("drawer-body").flex().gap_4().h(px(DRAWER_BODY_H)).p_3().overflow_y_scroll();
+        if let Some(c) = b.card {
+            body = body.child(self.drawer_card(c, cx).flex_1().min_w_0());
+        }
+        if let Some(e) = b.empty {
+            body = body.child(div().text_color(rgb(DIM)).child(e));
+        }
+        shell.child(tabs).child(body)
+    }
+
+    /// The open tab's ‹ n of m › paging and its trigger button (Show map, Practice).
+    fn tab_controls(&self, active: DrawerTab, page: Option<crate::view::PageView>, action: Option<Button>, cx: &mut Context<Self>) -> Div {
+        let mut out = div().flex().items_center().gap_2();
+        if let Some(p) = page {
             let arrow = |id: &'static str, glyph: &'static str, key: Option<String>, cx: &mut Context<Self>| match key {
                 Some(k) => button(id, glyph, TEXT).on_click(cx.listener(move |this, _, _, cx| {
                     this.s.drawer.show(active, &k);
@@ -1049,28 +1023,36 @@ impl WorkspaceView {
             };
             let prev = arrow("drawer-prev", "‹", p.prev, cx);
             let next = arrow("drawer-next", "›", p.next, cx);
-            tabs = tabs.child(div().flex().items_center().gap_1().child(prev).child(div().text_color(rgb(DIM)).child(p.at)).child(next));
+            out = out.child(div().flex().items_center().gap_1().child(prev).child(div().text_color(rgb(DIM)).child(p.at)).child(next));
         }
-        if let Some(a) = b.action {
-            tabs = tabs.child(self.action(a, TEXT, cx));
+        if let Some(a) = action {
+            out = out.child(self.action(a, TEXT, cx));
         }
-        // Drawer width minus body padding (p_3) and the diagram card's own padding (p_2).
-        let mut diagram_w = f32::from(window.viewport_size().width) - PANE_W - 40.0;
-        if b.side.is_some() {
-            diagram_w -= NOTES_W + 16.0;
+        out
+    }
+
+    /// The Map tab, open: a floating card over the terminal (map_card.rs). A drawable diagram is
+    /// zoomable; anything else (text fallback, a lone notes card, the empty line) shows as is.
+    pub fn map_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !(self.s.drawer.expanded && self.s.drawer.active == DrawerTab::Map) {
+            return None;
         }
-        let diagram_w = diagram_w.max(160.0);
-        let mut body = div().id("drawer-body").flex().gap_4().h(px(DRAWER_BODY_H)).p_3().overflow_y_scroll();
-        if let Some(c) = b.card {
-            body = body.child(self.drawer_card(c, diagram_w, cx).flex_1().min_w_0());
+        let b = self.s.view_drawer(Instant::now()).body?;
+        let controls = self.tab_controls(DrawerTab::Map, b.page, b.action, cx);
+        let side = b.side.map(|s| self.drawer_card(s, cx));
+        let (mut title, mut layout, mut fallback) = ("Map".to_string(), None, None);
+        match b.card {
+            Some(DrawerCard::Aid(AidCardView { title: t, body: AidBodyView::Diagram { graph, lines }, .. })) => {
+                title = t;
+                layout = crate::map_card::layout(&graph);
+                if layout.is_none() {
+                    fallback = Some(mono_block(&lines.join("\n")).into_any_element());
+                }
+            }
+            Some(c) => fallback = Some(self.drawer_card(c, cx).into_any_element()),
+            None => fallback = b.empty.map(|e| div().text_color(rgb(DIM)).child(e).into_any_element()),
         }
-        if let Some(e) = b.empty {
-            body = body.child(div().text_color(rgb(DIM)).child(e));
-        }
-        if let Some(s) = b.side {
-            body = body.child(self.drawer_card(s, diagram_w, cx).w(px(NOTES_W)).flex_shrink_0());
-        }
-        shell.child(tabs).child(body)
+        Some(crate::map_card::render(self, title, layout, controls, side, fallback, window, cx))
     }
 
     /// "Say" chips above the input; a click on the strip expands the full glossary above it.
