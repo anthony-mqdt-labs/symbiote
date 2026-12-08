@@ -45,11 +45,10 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 | Branch | State |
 | :--- | :--- |
 | `heavy-render-probe` | Local, blocked on the token scope (item 4) |
-| `ux-direction-a` | Pushed, kept for reference |
-| `ux-direction-c` | Merged |
+| `ux-direction-a` | GitHub only (`b28b751`), kept until Phase 5 confirms direction C; then delete it there |
 
-`probe-terminal-and-hint` was merged and deleted on 2026-12-07, along with its `symbiote-probe`
-worktree.
+Deleted locally on 2026-12-07: `probe-terminal-and-hint` (merged, with its `symbiote-probe`
+worktree), `ux-direction-c` (merged), `ux-direction-a` (the GitHub copy is identical).
 
 ## Rules to remember
 
