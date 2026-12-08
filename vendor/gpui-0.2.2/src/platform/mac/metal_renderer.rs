@@ -1,6 +1,7 @@
 use super::metal_atlas::MetalAtlas;
 use crate::{
-    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, MonochromeSprite, PaintSurface,
+    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, Glass, Glow, MonochromeSprite,
+    PaintSurface,
     Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
     Surface, Underline, point, size,
 };
@@ -109,6 +110,10 @@ pub(crate) struct MetalRenderer {
     monochrome_sprites_pipeline_state: metal::RenderPipelineState,
     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
     surfaces_pipeline_state: metal::RenderPipelineState,
+    glass_pipeline_state: metal::RenderPipelineState,
+    glow_pipeline_state: metal::RenderPipelineState,
+    /// Mipmapped copy of the frame so far, read by glass (level 0 = sharp, higher = frosted).
+    backdrop_texture: Option<metal::Texture>,
     unit_vertices: metal::Buffer,
     #[allow(clippy::arc_with_non_send_sync)]
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
@@ -143,6 +148,8 @@ impl MetalRenderer {
         layer.set_device(&device);
         layer.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
         layer.set_opaque(false);
+        // Glass copies the drawable mid-frame, so it must be readable, not framebuffer-only.
+        layer.set_framebuffer_only(false);
         layer.set_maximum_drawable_count(3);
         unsafe {
             let _: () = msg_send![&*layer, setAllowsNextDrawableTimeout: NO];
@@ -248,6 +255,25 @@ impl MetalRenderer {
             "surface_fragment",
             MTLPixelFormat::BGRA8Unorm,
         );
+        // Glass writes the final pixel itself (it mixes the unbent backdrop by coverage), so it
+        // replaces rather than blends: blending would count a translucent backdrop twice.
+        let glass_pipeline_state = build_blend_pipeline_state(
+            &device,
+            &library,
+            "glass",
+            "glass_vertex",
+            "glass_fragment",
+            [metal::MTLBlendFactor::One, metal::MTLBlendFactor::Zero],
+        );
+        // Glow is light: it adds and never darkens.
+        let glow_pipeline_state = build_blend_pipeline_state(
+            &device,
+            &library,
+            "glow",
+            "glow_vertex",
+            "glow_fragment",
+            [metal::MTLBlendFactor::One, metal::MTLBlendFactor::One],
+        );
 
         let command_queue = device.new_command_queue();
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone()));
@@ -267,6 +293,9 @@ impl MetalRenderer {
             monochrome_sprites_pipeline_state,
             polychrome_sprites_pipeline_state,
             surfaces_pipeline_state,
+            glass_pipeline_state,
+            glow_pipeline_state,
+            backdrop_texture: None,
             unit_vertices,
             instance_buffer_pool,
             sprite_atlas,
@@ -522,6 +551,33 @@ impl MetalRenderer {
                     viewport_size,
                     command_encoder,
                 ),
+                PrimitiveBatch::Glass(glasses) => {
+                    // Glass reads what is under it: close the pass, snapshot, reopen on top.
+                    command_encoder.end_encoding();
+                    self.snapshot_backdrop(drawable, command_buffer);
+                    command_encoder = new_command_encoder(
+                        command_buffer,
+                        drawable,
+                        viewport_size,
+                        |color_attachment| {
+                            color_attachment.set_load_action(metal::MTLLoadAction::Load);
+                        },
+                    );
+                    self.draw_glass(
+                        glasses,
+                        instance_buffer,
+                        &mut instance_offset,
+                        viewport_size,
+                        command_encoder,
+                    )
+                }
+                PrimitiveBatch::Glows(glows) => self.draw_glows(
+                    glows,
+                    instance_buffer,
+                    &mut instance_offset,
+                    viewport_size,
+                    command_encoder,
+                ),
             };
             if !ok {
                 command_encoder.end_encoding();
@@ -630,6 +686,127 @@ impl MetalRenderer {
         *instance_offset = next_offset;
 
         command_encoder.end_encoding();
+        true
+    }
+
+    /// Copy the drawable into the backdrop texture and build its mip chain (the frost).
+    /// ponytail: copies the whole frame per glass batch; copy only the batch's bounds if many
+    /// glass layers per frame ever show up in a GPU trace.
+    fn snapshot_backdrop(
+        &mut self,
+        drawable: &metal::MetalDrawableRef,
+        command_buffer: &metal::CommandBufferRef,
+    ) {
+        let source = drawable.texture();
+        let (width, height) = (source.width(), source.height());
+        if width == 0 || height == 0 {
+            return;
+        }
+        let stale = self
+            .backdrop_texture
+            .as_ref()
+            .is_none_or(|t| t.width() != width || t.height() != height);
+        if stale {
+            let descriptor = metal::TextureDescriptor::new();
+            descriptor.set_width(width);
+            descriptor.set_height(height);
+            descriptor.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+            descriptor.set_mipmap_level_count(64 - width.max(height).leading_zeros() as u64);
+            descriptor.set_usage(
+                metal::MTLTextureUsage::ShaderRead | metal::MTLTextureUsage::RenderTarget,
+            );
+            descriptor.set_storage_mode(metal::MTLStorageMode::Private);
+            self.backdrop_texture = Some(self.device.new_texture(&descriptor));
+        }
+        let backdrop = self.backdrop_texture.as_ref().unwrap();
+        let blit = command_buffer.new_blit_command_encoder();
+        let origin = metal::MTLOrigin { x: 0, y: 0, z: 0 };
+        let extent = metal::MTLSize { width, height, depth: 1 };
+        blit.copy_from_texture(source, 0, 0, origin, extent, backdrop, 0, 0, origin);
+        blit.generate_mipmaps(backdrop);
+        blit.end_encoding();
+    }
+
+    fn draw_glass(
+        &self,
+        glasses: &[Glass],
+        instance_buffer: &mut InstanceBuffer,
+        instance_offset: &mut usize,
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &metal::RenderCommandEncoderRef,
+    ) -> bool {
+        let Some(backdrop) = self.backdrop_texture.as_ref() else {
+            return true;
+        };
+        command_encoder.set_fragment_texture(GlassInputIndex::Backdrop as u64, Some(backdrop));
+        self.draw_instanced(
+            &self.glass_pipeline_state,
+            glasses,
+            instance_buffer,
+            instance_offset,
+            viewport_size,
+            command_encoder,
+        )
+    }
+
+    fn draw_glows(
+        &self,
+        glows: &[Glow],
+        instance_buffer: &mut InstanceBuffer,
+        instance_offset: &mut usize,
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &metal::RenderCommandEncoderRef,
+    ) -> bool {
+        self.draw_instanced(
+            &self.glow_pipeline_state,
+            glows,
+            instance_buffer,
+            instance_offset,
+            viewport_size,
+            command_encoder,
+        )
+    }
+
+    /// One instanced unit-quad draw: vertices at 0, instances at 1 (vertex and fragment),
+    /// viewport size at 2. Glass and glow share this layout (`GlassInputIndex`, `GlowInputIndex`).
+    fn draw_instanced<T>(
+        &self,
+        pipeline: &metal::RenderPipelineState,
+        instances: &[T],
+        instance_buffer: &mut InstanceBuffer,
+        instance_offset: &mut usize,
+        viewport_size: Size<DevicePixels>,
+        command_encoder: &metal::RenderCommandEncoderRef,
+    ) -> bool {
+        if instances.is_empty() {
+            return true;
+        }
+        align_offset(instance_offset);
+        let bytes_len = mem::size_of_val(instances);
+        let next_offset = *instance_offset + bytes_len;
+        if next_offset > instance_buffer.size {
+            return false;
+        }
+        command_encoder.set_render_pipeline_state(pipeline);
+        command_encoder.set_vertex_buffer(0, Some(&self.unit_vertices), 0);
+        command_encoder.set_vertex_buffer(1, Some(&instance_buffer.metal_buffer), *instance_offset as u64);
+        command_encoder.set_fragment_buffer(1, Some(&instance_buffer.metal_buffer), *instance_offset as u64);
+        command_encoder.set_vertex_bytes(
+            2,
+            mem::size_of_val(&viewport_size) as u64,
+            &viewport_size as *const Size<DevicePixels> as *const _,
+        );
+        unsafe {
+            let dst = (instance_buffer.metal_buffer.contents() as *mut u8).add(*instance_offset);
+            ptr::copy_nonoverlapping(instances.as_ptr() as *const u8, dst, bytes_len);
+        }
+        command_encoder.draw_primitives_instanced(
+            metal::MTLPrimitiveType::Triangle,
+            0,
+            6,
+            instances.len() as u64,
+        );
+        *instance_offset = next_offset;
         true
     }
 
@@ -1217,6 +1394,42 @@ fn build_pipeline_state(
         .expect("could not create render pipeline state")
 }
 
+/// Like `build_pipeline_state`, with the source and destination blend factors given; the same
+/// pair applies to colour and alpha.
+fn build_blend_pipeline_state(
+    device: &metal::DeviceRef,
+    library: &metal::LibraryRef,
+    label: &str,
+    vertex_fn_name: &str,
+    fragment_fn_name: &str,
+    [source, destination]: [metal::MTLBlendFactor; 2],
+) -> metal::RenderPipelineState {
+    let vertex_fn = library
+        .get_function(vertex_fn_name, None)
+        .expect("error locating vertex function");
+    let fragment_fn = library
+        .get_function(fragment_fn_name, None)
+        .expect("error locating fragment function");
+
+    let descriptor = metal::RenderPipelineDescriptor::new();
+    descriptor.set_label(label);
+    descriptor.set_vertex_function(Some(vertex_fn.as_ref()));
+    descriptor.set_fragment_function(Some(fragment_fn.as_ref()));
+    let color_attachment = descriptor.color_attachments().object_at(0).unwrap();
+    color_attachment.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+    color_attachment.set_blending_enabled(true);
+    color_attachment.set_rgb_blend_operation(metal::MTLBlendOperation::Add);
+    color_attachment.set_alpha_blend_operation(metal::MTLBlendOperation::Add);
+    color_attachment.set_source_rgb_blend_factor(source);
+    color_attachment.set_source_alpha_blend_factor(source);
+    color_attachment.set_destination_rgb_blend_factor(destination);
+    color_attachment.set_destination_alpha_blend_factor(destination);
+
+    device
+        .new_render_pipeline_state(&descriptor)
+        .expect("could not create render pipeline state")
+}
+
 fn build_path_sprite_pipeline_state(
     device: &metal::DeviceRef,
     library: &metal::LibraryRef,
@@ -1333,6 +1546,23 @@ enum SurfaceInputIndex {
     TextureSize = 3,
     YTexture = 4,
     CbCrTexture = 5,
+}
+
+#[allow(dead_code)] // indices the shader reads; `draw_instanced` uses 0..2 directly
+#[repr(C)]
+enum GlassInputIndex {
+    Vertices = 0,
+    Glasses = 1,
+    ViewportSize = 2,
+    Backdrop = 3,
+}
+
+#[allow(dead_code)]
+#[repr(C)]
+enum GlowInputIndex {
+    Vertices = 0,
+    Glows = 1,
+    ViewportSize = 2,
 }
 
 #[repr(C)]

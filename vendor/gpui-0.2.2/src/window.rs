@@ -2827,6 +2827,65 @@ impl Window {
         }
     }
 
+    /// Paint a pane of glass over everything already painted under `bounds` in this frame:
+    /// a refracting rim, frost, tint and rim light. Paint it before the content that sits on
+    /// the glass. Metal only; other backends draw nothing.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_glass(&mut self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>, glass: GlassStyle) {
+        self.invalidator.debug_assert_paint();
+
+        let scale_factor = self.scale_factor();
+        let content_mask = self.content_mask();
+        let opacity = self.element_opacity();
+        // Blur taps reach this far outside the shape; the margin keeps what they sample ordered
+        // below the glass.
+        let margin = (glass.blur * 2.0).max(px(1.0));
+        self.next_frame.scene.insert_primitive(crate::scene::Glass {
+            order: 0,
+            margin: margin.scale(scale_factor),
+            bounds: bounds.dilate(margin).scale(scale_factor),
+            content_mask: content_mask.scale(scale_factor),
+            corner_radii: corner_radii.scale(scale_factor),
+            tint: glass.tint,
+            blur: glass.blur.scale(scale_factor),
+            bevel: glass.bevel.scale(scale_factor),
+            refraction: glass.refraction.scale(scale_factor),
+            dispersion: glass.dispersion,
+            rim: glass.rim,
+            opacity: glass.opacity * opacity,
+        });
+    }
+
+    /// Paint additive neon light from a rounded-rect tube: a hot core, a halo and a bloom tail.
+    /// It brightens what is under it and never darkens. Animate it by passing a moving `time`
+    /// and requesting animation frames. Metal only; other backends draw nothing.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_glow(&mut self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>, glow: GlowStyle) {
+        self.invalidator.debug_assert_paint();
+
+        let scale_factor = self.scale_factor();
+        let content_mask = self.content_mask();
+        let opacity = self.element_opacity();
+        // The tail falls to nothing by ~5 sigma.
+        let margin = glow.radius * 5.0;
+        self.next_frame.scene.insert_primitive(crate::scene::Glow {
+            order: 0,
+            margin: margin.scale(scale_factor),
+            bounds: bounds.dilate(margin).scale(scale_factor),
+            content_mask: content_mask.scale(scale_factor),
+            corner_radii: corner_radii.scale(scale_factor),
+            color: glow.color,
+            thickness: glow.thickness.scale(scale_factor),
+            radius: glow.radius.scale(scale_factor),
+            intensity: glow.intensity * opacity,
+            flicker: glow.flicker,
+            time: glow.time,
+            seed: glow.seed,
+        });
+    }
+
     /// Paint one or more quads into the scene for the next frame at the current stacking context.
     /// Quads are colored rectangular regions with an optional background, border, and corner radius.
     /// see [`fill`], [`outline`], and [`quad`] to construct this type.
@@ -5099,5 +5158,55 @@ pub fn outline(
         border_widths: (1.).into(),
         border_color: border_color.into(),
         border_style,
+    }
+}
+
+/// How [`Window::paint_glass`] treats the pixels under it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassStyle {
+    /// Frost radius.
+    pub blur: Pixels,
+    /// Mixed over the frosted backdrop by its alpha.
+    pub tint: Hsla,
+    /// Width of the curved rim that bends light; zero is a flat pane.
+    pub bevel: Pixels,
+    /// How far the rim displaces what is behind it, at the very edge.
+    pub refraction: Pixels,
+    /// Colour split at the rim, 0..1.
+    pub dispersion: f32,
+    /// Specular rim light, 0..1.
+    pub rim: f32,
+    /// Fades the whole pane, 0..1.
+    pub opacity: f32,
+}
+
+impl Default for GlassStyle {
+    fn default() -> Self {
+        Self { blur: px(12.0), tint: transparent_black(), bevel: px(14.0), refraction: px(10.0), dispersion: 0.3, rim: 0.6, opacity: 1.0 }
+    }
+}
+
+/// How [`Window::paint_glow`] emits light.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlowStyle {
+    /// Light colour.
+    pub color: Hsla,
+    /// Tube width, inside the bounds' edge; zero makes the whole rect emit.
+    pub thickness: Pixels,
+    /// Halo sigma.
+    pub radius: Pixels,
+    /// Brightness multiplier, around 0..2.
+    pub intensity: f32,
+    /// 0 = steady; 1 = a failing neon tube.
+    pub flicker: f32,
+    /// Seconds from the caller's clock; drives the flicker.
+    pub time: f32,
+    /// Decorrelates the flicker of tubes that share a clock.
+    pub seed: f32,
+}
+
+impl Default for GlowStyle {
+    fn default() -> Self {
+        Self { color: crate::white(), thickness: px(2.0), radius: px(8.0), intensity: 1.0, flicker: 0.0, time: 0.0, seed: 0.0 }
     }
 }
