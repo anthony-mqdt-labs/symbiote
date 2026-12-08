@@ -38,6 +38,19 @@ fi
 
 APP=dist/Symbiote.app
 ZIP="dist/Symbiote-$VERSION-macos-arm64.zip"
+ICON_SOURCE=crates/app/assets/symbiote-app-icon.png
+
+# Build all standard macOS icon sizes from the source artwork.
+ICON_TMP=$(mktemp -d)
+trap 'rm -rf "$ICON_TMP"' EXIT
+ICONSET="$ICON_TMP/Symbiote.iconset"
+mkdir "$ICONSET"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" "$ICON_SOURCE" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  doubled=$((size * 2))
+  sips -z "$doubled" "$doubled" "$ICON_SOURCE" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$ICON_TMP/Symbiote.icns"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -53,6 +66,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <string>com.example.symbiote</string>
   <key>CFBundleExecutable</key>
   <string>symbiote-app</string>
+  <key>CFBundleIconFile</key>
+  <string>Symbiote.icns</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -69,6 +84,7 @@ plutil -lint "$APP/Contents/Info.plist"
 
 cp "$BIN/symbiote-app" "$APP/Contents/MacOS/symbiote-app"
 cp "$BIN/symbiote" "$APP/Contents/MacOS/symbiote"
+cp "$ICON_TMP/Symbiote.icns" "$APP/Contents/Resources/"
 chmod 755 "$APP/Contents/MacOS/symbiote-app" "$APP/Contents/MacOS/symbiote"
 cp -R tracks/ "$APP/Contents/Resources/tracks"
 
