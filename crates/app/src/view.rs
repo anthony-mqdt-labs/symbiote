@@ -5,7 +5,7 @@
 //! Every view field is read by a painter: an unread one is a dead-code warning.
 //!
 //! Layout (UX direction C, "split instrument"): the left column is the terminal with a drawer
-//! under it (tab bar Map · Help · Practice, always visible; body collapsible). The right pane is
+//! under it (tab bar Map · Help · Practice · Probe, always visible; body collapsible). The right pane is
 //! the header, a full-width status band filled by the probe result, the task, the graded quiz, a glossary
 //! chip strip, and the Focus reply and input at the bottom.
 
@@ -59,6 +59,46 @@ pub struct UiState {
     pub flags: Flags,
     /// Last `ConfigChanged` in full, for the Settings card.
     pub config: Config,
+    /// The band's Run probe and the Probe session it types into.
+    pub probe: ProbeRun,
+}
+
+/// How long Run probe stays busy if the daemon never picks the run up (no zsh hook report): as
+/// long as the daemon would let the probe itself run.
+pub const PROBE_WAIT: std::time::Duration = symbiote_core::verify::PROBE_TIMEOUT;
+
+/// Run probe types the probe into the Probe session, a second shell whose zsh hook reports the
+/// run to the daemon. Busy from the click until the daemon reports it running (then the band's
+/// own Running / Verifying keeps it busy); a click while busy is ignored, not queued. Local UI
+/// state only.
+#[derive(Default)]
+pub struct ProbeRun {
+    /// The session's shell has been spawned (the first Run probe does it).
+    pub started: bool,
+    sent: Option<Instant>,
+}
+
+impl ProbeRun {
+    /// `status`: the band's `probe_status`.
+    pub fn busy(&self, status: &str, now: Instant) -> bool {
+        matches!(status, "running" | "verifying") || self.sent.is_some_and(|t| now.duration_since(t) < PROBE_WAIT)
+    }
+
+    /// `true` if the click should run the probe; `false` while busy.
+    pub fn click(&mut self, status: &str, now: Instant) -> bool {
+        if self.busy(status, now) {
+            return false;
+        }
+        self.sent = Some(now);
+        true
+    }
+
+    /// The daemon took the run over: from here the band's status says when it's done.
+    pub fn on_status(&mut self, status: &str) {
+        if matches!(status, "running" | "verifying") {
+            self.sent = None;
+        }
+    }
 }
 
 impl Default for UiState {
@@ -81,6 +121,7 @@ impl Default for UiState {
             drawer: Drawer::default(),
             flags: Flags::default(),
             config: Config::default(),
+            probe: ProbeRun::default(),
         }
     }
 }
@@ -157,9 +198,9 @@ pub struct TaskView {
     pub reviews: Option<String>,
 }
 
-/// The status band across the top of the pane: the probe result is its fill. "Run probe" (the
-/// daemon runs it) sits on the band's first line; the probe command has "Run in terminal" and
-/// "Copy" next to it; then the error pointer.
+/// The status band across the top of the pane: the probe result is its fill. "Run probe" sits on
+/// the band's first line: it runs the probe in the Probe session (`ProbeRun`), never in the
+/// learner's terminal. The probe command has "Copy" next to it; then the error pointer.
 #[derive(Debug)]
 pub struct BandView {
     pub status: &'static str,
@@ -179,6 +220,8 @@ pub struct SliceView {
     pub files: Option<String>,
     pub steps: Vec<StepView>,
     pub checks: Vec<CheckView>,
+    /// "Show hint" (`/hint`, any tier) until the hint shows or the probe is green.
+    pub show_hint: Option<Button>,
 }
 
 #[derive(Debug)]
@@ -253,6 +296,8 @@ pub struct DrawerBody {
     pub page: Option<PageView>,
     /// Shown when the open tab has no card.
     pub empty: Option<&'static str>,
+    /// Probe tab with its session started: the body is that shell.
+    pub probe_terminal: bool,
     /// The open tab's trigger: Show map (Map) or Practice (Practice), flag-gated.
     pub action: Option<Button>,
 }
@@ -336,12 +381,14 @@ fn result_line(correct: bool) -> (&'static str, Tone) {
 
 const HINT_KEY: &str = "task:hint";
 const LESSON_KEY: &str = "task:lesson";
+const PROBE_KEY: &str = "probe:run";
 
 /// The tab a trigger button opens.
 fn button_tab(m: &ClientMsg) -> Option<DrawerTab> {
     match m {
         ClientMsg::ShowMap => Some(DrawerTab::Map),
         ClientMsg::Practice { .. } => Some(DrawerTab::Practice),
+        ClientMsg::Input { text } if text == "/hint" => Some(DrawerTab::Help),
         _ => None,
     }
 }
@@ -398,6 +445,7 @@ impl UiState {
             }
             UiMsg::SetTasks(t) => {
                 self.aids.on_slice(&t.slice_id, &t.probe_status);
+                self.probe.on_status(&t.probe_status);
                 let (old_hint, old_lesson) = self.tasks.as_ref().map(|o| (o.hint.clone(), o.lesson.clone())).unwrap_or_default();
                 let (new_hint, new_lesson) = (t.hint.is_some() && t.hint != old_hint, t.lesson.is_some() && t.lesson != old_lesson);
                 self.tasks = Some(t);
@@ -448,11 +496,19 @@ impl UiState {
     }
 
     /// The local effect of clicking a daemon button, before its message is sent. `false`: the
-    /// click is swallowed (Practice already waiting). Show map and Practice open the drawer on
-    /// their tab: the learner asked, so the drawer may take terminal rows.
+    /// click is swallowed (Practice already waiting, Run probe busy). Show map, Practice and Show
+    /// hint open the drawer on their tab: the learner asked, so the drawer may take terminal rows.
+    /// Run probe never opens or switches anything: its output only dots the Probe tab.
     pub fn clicked(&mut self, msg: &ClientMsg, now: Instant) -> bool {
         if matches!(msg, ClientMsg::Practice { .. }) && !self.practice_btn.click(now) {
             return false;
+        }
+        if matches!(msg, ClientMsg::RunProbe) {
+            let status = self.tasks.as_ref().map_or("", |t| t.probe_status.as_str());
+            if !self.probe.click(status, now) {
+                return false;
+            }
+            self.drawer.arrived(DrawerTab::Probe, PROBE_KEY);
         }
         if let Some(tab) = button_tab(msg) {
             self.drawer.open(tab);
@@ -507,7 +563,7 @@ impl UiState {
         })
     }
 
-    pub fn view_task(&self) -> Option<TaskView> {
+    pub fn view_task(&self, now: Instant) -> Option<TaskView> {
         let t = self.tasks.as_ref()?;
         let has_slice = !t.slice_id.is_empty();
         let (status, tone) = match t.probe_status.as_str() {
@@ -521,7 +577,10 @@ impl UiState {
             status,
             tone,
             probe_cmd: has_slice.then(|| t.probe_cmd.clone()),
-            run: Button { id: "run-probe", label: "Run probe", msg: ClientMsg::RunProbe, enabled: true },
+            run: {
+                let busy = self.probe.busy(&t.probe_status, now);
+                Button { id: "run-probe", label: if busy { "Running…" } else { "Run probe" }, msg: ClientMsg::RunProbe, enabled: has_slice && !busy }
+            },
             stderr_pointer: t.stderr_pointer.clone(),
         };
         let slice = has_slice.then(|| {
@@ -555,6 +614,7 @@ impl UiState {
                 files: (!t.target_files.is_empty()).then(|| format!("files: {}", t.target_files.join(", "))),
                 steps,
                 checks,
+                show_hint: (t.hint.is_none() && t.probe_status != "green").then(|| Button { id: "show-hint", label: "Show hint", msg: ClientMsg::Input { text: "/hint".into() }, enabled: true }),
             }
         });
         Some(TaskView {
@@ -626,7 +686,7 @@ impl UiState {
         let tabs = TABS
             .iter()
             .map(|&tab| {
-                let count = self.drawer_cards(tab).len();
+                let count = if tab == DrawerTab::Probe { usize::from(self.probe.started) } else { self.drawer_cards(tab).len() };
                 TabView { tab, label: tab.label(), open: self.drawer.expanded && tab == self.drawer.active, unread: self.drawer.unread(tab) && count > 0, count }
             })
             .collect();
@@ -653,12 +713,16 @@ impl UiState {
                 Button { id: label, label: if waiting { "Working…" } else { label }, msg, enabled: !waiting }
             })
         });
+        // The Probe tab has no cards: once its session is started, the body is that shell.
+        let probe_terminal = active == DrawerTab::Probe && self.probe.started;
         DrawerBody {
-            empty: card.is_none().then_some(match active {
+            empty: (card.is_none() && !probe_terminal).then_some(match active {
                 DrawerTab::Help => "Hints, the shape of the fix and assistant notes appear here.",
                 DrawerTab::Map => "Show map draws the files this slice touches.",
                 DrawerTab::Practice => "Practice drills appear here. They don't count toward the slice.",
+                DrawerTab::Probe => "Run probe runs the probe here, in a shell of its own; your terminal is left alone.",
             }),
+            probe_terminal,
             card,
             side,
             page,
@@ -715,7 +779,7 @@ mod tests {
             header: s.view_header(),
             connection: s.view_connection(),
             picker: s.view_picker(),
-            task: s.view_task(),
+            task: s.view_task(now),
             quiz: s.view_quiz(),
             drawer: s.view_drawer(now),
             glossary: s.view_glossary(),
@@ -884,7 +948,7 @@ mod tests {
             ..tasks("red")
         };
         let mut all = state(vec![config(Flags::default()), UiMsg::SetTasks(full)]);
-        case("task_all_present", dbg(all.view_task()));
+        case("task_all_present", dbg(all.view_task(now)));
         // The hint and lesson arrived: Help gets a dot, the drawer stays collapsed.
         case("drawer_collapsed_help_dot", dbg(all.view_drawer(now)));
         // The learner clicks Help: the hint first, the lesson last, paged.
@@ -893,9 +957,9 @@ mod tests {
         let mut lesson = all;
         lesson.drawer.show(DrawerTab::Help, LESSON_KEY);
         case("drawer_help_paged_to_lesson", dbg(lesson.view_drawer(now)));
-        case("task_all_absent", dbg(state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView { probe_status: "unknown".into(), ..TasksView::default() })]).view_task()));
+        case("task_all_absent", dbg(state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView { probe_status: "unknown".into(), ..TasksView::default() })]).view_task(now)));
         for st in ["green", "red", "running", "verifying", "unknown"] {
-            let b = state(vec![UiMsg::SetTasks(tasks(st))]).view_task().unwrap().band;
+            let b = state(vec![UiMsg::SetTasks(tasks(st))]).view_task(now).unwrap().band;
             case(&format!("task_probe_{st}"), dbg((b.status, b.tone)));
         }
 
@@ -918,6 +982,41 @@ mod tests {
         let mut no_slice = state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView::default())]);
         no_slice.drawer.open(DrawerTab::Practice);
         case("drawer_practice_no_slice", dbg(no_slice.view_drawer(now).body.unwrap().action));
+
+        // Run probe: the Probe tab before any run explains itself.
+        let mut probe = state(vec![config(Flags::default()), UiMsg::SetTasks(tasks("red"))]);
+        probe.drawer.open(DrawerTab::Probe);
+        case("drawer_probe_before_run", dbg(probe.view_drawer(now).body.unwrap()));
+        probe.drawer.toggle(DrawerTab::Probe);
+        // A click runs it in the Probe session (workspace.rs spawns it): the drawer stays shut and
+        // on its tab, Probe gets a dot, the button is busy and a second click is ignored.
+        let before = (probe.drawer.expanded, probe.drawer.active);
+        assert!(probe.clicked(&ClientMsg::RunProbe, now));
+        probe.probe.started = true;
+        assert_eq!((probe.drawer.expanded, probe.drawer.active), before, "Run probe never opens or switches the drawer");
+        assert!(!probe.clicked(&ClientMsg::RunProbe, now), "a click while the run is pending is ignored");
+        case("drawer_probe_dot_after_run", dbg((probe.view_task(now).unwrap().band.run, probe.view_drawer(now))));
+        // The hook reports the run: the daemon's Running keeps it busy; its result frees it.
+        probe.apply(UiMsg::SetTasks(tasks("running")));
+        assert!(!probe.view_task(now).unwrap().band.run.enabled, "busy while the band says Running");
+        probe.apply(UiMsg::SetTasks(tasks("red")));
+        assert!(probe.view_task(now).unwrap().band.run.enabled, "free again once the result lands");
+        // Without the daemon picking it up, the wait expires on its own.
+        let mut stuck = state(vec![UiMsg::SetTasks(tasks("red"))]);
+        assert!(stuck.clicked(&ClientMsg::RunProbe, now));
+        assert!(stuck.view_task(now + PROBE_WAIT).unwrap().band.run.enabled);
+        // The learner opens Probe: the body is the session's shell.
+        probe.drawer.toggle(DrawerTab::Probe);
+        case("drawer_probe_open", dbg(probe.view_drawer(now)));
+
+        // Show hint: under the task until the hint shows or the probe is green; a click opens Help.
+        let hint_btn = |t: TasksView| state(vec![UiMsg::SetTasks(t)]).view_task(now).unwrap().slice.unwrap().show_hint;
+        let shown = TasksView { hint: Some("Wrap with %w.".into()), ..tasks("red") };
+        case("task_show_hint", dbg([("red, no hint", hint_btn(tasks("red"))), ("hint shown", hint_btn(shown)), ("green", hint_btn(tasks("green")))]));
+        let mut ask = state(vec![UiMsg::SetTasks(tasks("red"))]);
+        let msg = hint_btn(tasks("red")).unwrap().msg;
+        assert!(ask.clicked(&msg, now));
+        assert_eq!((ask.drawer.expanded, ask.drawer.active), (true, DrawerTab::Help), "the learner asked: the drawer opens on Help");
 
         // Unread dots: the hint and the map land while the drawer is collapsed; it stays shut.
         let mut unread = state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView { hint: Some("Wrap with %w.".into()), ..tasks("red") })]);
@@ -1053,7 +1152,7 @@ mod tests {
         ("UiMsg.SetFocus.text", "An **answer** with `code`"),
         ("UiMsg.SetFocus.busy", "busy: true"),
         ("ClientMsg.Input", "text: \"how do I▏\""),
-        ("Slash./hint", "\"/hint\","),
+        ("Slash./hint", "label: \"Show hint\""),
         ("Slash./wait-what", "\"/wait-what\","),
         ("Slash./mock", "\"/mock\","),
         ("Slash./next", "\"/next\","),

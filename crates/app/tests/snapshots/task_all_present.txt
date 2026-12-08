@@ -83,6 +83,7 @@ Some(
                         output: None,
                     },
                 ],
+                show_hint: None,
             },
         ),
         part: Some(

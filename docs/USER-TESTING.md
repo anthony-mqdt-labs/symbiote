@@ -69,7 +69,7 @@ One stage at a time. For each: what to do, what they should see, and what it sho
    replies works with no model.
 3. **Pick a track.** Slice 00 is checked red in a clean worktree, then the kickoff arrives. Check
    that the kickoff doesn't give away the fix.
-4. **Read the red.** The operator runs the probe (Run in terminal), and the error pointer appears.
+4. **Read the red.** The operator clicks Run probe (it runs in the drawer's Probe shell), and the error pointer appears.
    **Saving does not re-run the probe.** Saves only feed stall detection.
 5. **Ask and `/hint`.** Compare the levels of help: kickoff, then the hint, then any assistant cards.
 6. **Edit, save, probe.** Expect a build error or a test error, then green. Static checks run, then

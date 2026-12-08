@@ -1,18 +1,21 @@
 //! Collaborative Workspace, UX direction C ("split instrument"). The right pane (`Render`):
 //! header, a full-width status band filled by the probe result, the task, the graded quiz, a
 //! glossary chip strip, and the Focus reply and input at the bottom. The drawer (`drawer`), which
-//! main.rs puts under the terminal: an always-visible tab bar (Map · Help · Practice) and a
-//! collapsible body. Not a chat log — every object is replaced in place by typed daemon messages.
+//! main.rs puts under the terminal: an always-visible tab bar (Map · Help · Practice · Probe) and
+//! a collapsible body. The Probe tab holds the Probe session: a second shell, spawned on the first
+//! Run probe, that the band's Run probe types into instead of the learner's terminal. Not a chat log — every object is replaced in place by typed daemon messages.
 
 use crate::aid::PRACTICE_WAIT;
 use crate::client::Client;
 use crate::diagram::{self, Layout};
 use crate::terminal::TerminalView;
-use crate::view::{AidBodyView, AidCardView, Button, DrawerCard, FocusView, OptionState, OptionView, ResultView, Tone, UiState};
+use crate::view::{AidBodyView, AidCardView, Button, DrawerCard, FocusView, OptionState, OptionView, ResultView, Tone, UiState, PROBE_WAIT};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Instant;
-use gpui::{canvas, div, point, prelude::*, px, rgb, rgba, PathBuilder, AnyElement, ClipboardItem, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
+use gpui::{canvas, div, point, prelude::*, px, rgb, rgba, PathBuilder, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
 use symbiote_core::model::*;
 
 // Neutral graphite; colour only for state (docs/UX-BRIEF.md "Visual system").
@@ -75,6 +78,10 @@ fn on_band(b: Stateful<Div>) -> Stateful<Div> {
 pub struct WorkspaceView {
     client: Client,
     terminal: WeakEntity<TerminalView>,
+    /// The Probe session's root and env (the learner's shell's, so the same zsh hooks report it).
+    probe_env: (PathBuf, HashMap<String, String>),
+    /// The Probe session: `None` until the first Run probe; dropped with the window.
+    probe: Option<Entity<TerminalView>>,
     /// What the daemon has sent; the `view_*` fns turn it into what the painters below draw.
     s: UiState,
     input: String,
@@ -261,7 +268,7 @@ fn result_lines(r: ResultView) -> Div {
 }
 
 impl WorkspaceView {
-    pub fn new(client: Client, mut rx: UnboundedReceiver<UiMsg>, terminal: WeakEntity<TerminalView>, cx: &mut Context<Self>) -> Self {
+    pub fn new(client: Client, mut rx: UnboundedReceiver<UiMsg>, terminal: WeakEntity<TerminalView>, probe_env: (PathBuf, HashMap<String, String>), cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
             while let Some(m) = rx.next().await {
                 if this.update(cx, |this, cx| this.apply(m, cx)).is_err() {
@@ -273,6 +280,8 @@ impl WorkspaceView {
         Self {
             client,
             terminal,
+            probe_env,
+            probe: None,
             s: UiState::default(),
             input: String::new(),
             input_focus: cx.focus_handle(),
@@ -287,6 +296,9 @@ impl WorkspaceView {
         if let UiMsg::ConfigChanged { config } = &m {
             let font = config.ui.font.clone();
             let _ = self.terminal.update(cx, |t, cx| t.set_config_font(font.as_deref(), cx));
+            if let Some(p) = &self.probe {
+                p.update(cx, |t, cx| t.set_config_font(font.as_deref(), cx));
+            }
         }
         self.s.apply(m);
         cx.notify();
@@ -333,29 +345,59 @@ impl WorkspaceView {
     }
 
     /// A daemon button: its local effect (`UiState::clicked`), then the message. Disabled ones
-    /// get no click handler.
+    /// get no click handler. Run probe runs in the Probe session instead (`run_probe`).
     fn action(&self, b: Button, color: u32, cx: &mut Context<Self>) -> Stateful<Div> {
         let el = button(b.id, b.label, color);
         if !b.enabled {
-            // Disabled until the practice aid lands or the wait times out.
+            // Disabled until the practice aid lands / the probe run is picked up, or the wait times out.
             return el.text_color(rgb(DIM)).cursor_default();
         }
         let msg = b.msg;
-        el.on_click(cx.listener(move |this, _, _, cx| {
+        el.on_click(cx.listener(move |this, _, window, cx| {
             if !this.s.clicked(&msg, Instant::now()) {
                 return;
             }
-            if matches!(msg, ClientMsg::Practice { .. }) {
+            let wait = match msg {
+                ClientMsg::Practice { .. } => Some(PRACTICE_WAIT),
+                ClientMsg::RunProbe => Some(PROBE_WAIT),
+                _ => None,
+            };
+            if let Some(wait) = wait {
                 // Repaint when the wait expires so the button comes back on its own.
                 cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(PRACTICE_WAIT).await;
+                    cx.background_executor().timer(wait).await;
                     let _ = this.update(cx, |_, cx| cx.notify());
                 })
                 .detach();
             }
             cx.notify();
-            this.send(msg.clone());
+            match msg {
+                ClientMsg::RunProbe => this.run_probe(window, cx),
+                _ => this.send(msg.clone()),
+            }
         }))
+    }
+
+    /// Run probe: types the probe into the Probe session, spawning it on first use (same env and
+    /// hooks as the learner's shell, cwd = project root), so the daemon sees the run through the
+    /// zsh hook. Never focuses that shell, opens the drawer or touches the learner's terminal. If
+    /// the session has no PTY, the daemon runs the probe itself (`ClientMsg::RunProbe`).
+    fn run_probe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(cmd) = self.s.tasks.as_ref().map(|t| t.probe_cmd.clone()).filter(|c| !c.is_empty()) else { return };
+        let probe = match &self.probe {
+            Some(p) => p.clone(),
+            None => {
+                let (root, env) = self.probe_env.clone();
+                let font = self.s.config.ui.font.clone();
+                let p = cx.new(|cx| TerminalView::new(root, env, false, font.as_deref(), window, cx));
+                self.s.probe.started = true;
+                self.probe = Some(p.clone());
+                p
+            }
+        };
+        if !probe.update(cx, |t, cx| t.run_in_background(&cmd, cx)) {
+            self.send(ClientMsg::RunProbe);
+        }
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
@@ -551,10 +593,10 @@ impl WorkspaceView {
     }
 
     /// The status band: full pane width, edge to edge, its fill is the probe result. Status word
-    /// and Run probe on the first line; the probe command with Run in terminal / Copy; the error
-    /// pointer in mono at the bottom.
+    /// and Run probe on the first line; the probe command with Copy; the error pointer in mono at
+    /// the bottom.
     fn band(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let band = self.s.view_task()?.band;
+        let band = self.s.view_task(Instant::now())?.band;
         let (fill, fg) = band_colors(band.tone);
         let mut b = div()
             .flex()
@@ -566,19 +608,14 @@ impl WorkspaceView {
             .text_color(rgb(fg))
             .child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(band.status)).child(on_band(self.action(band.run, fg, cx))));
         if let Some(probe) = band.probe_cmd {
-            let term = self.terminal.clone();
-            let shown = probe.clone();
             let copy = probe.clone();
-            // At 520 px the command takes what the two buttons leave, and wraps.
+            // At 520 px the command takes what the button leaves, and wraps.
             b = b.child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().font_family(MONO).text_xs().child(shown))
-                    .child(on_band(button("run-term", "Run in terminal", fg)).on_click(cx.listener(move |_, _, window, cx| {
-                        let _ = term.update(cx, |t, cx| t.type_command(&probe, window, cx));
-                    })))
+                    .child(div().flex_1().min_w_0().font_family(MONO).text_xs().child(probe))
                     .child(on_band(button("copy", "Copy", fg)).on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))))),
             );
         }
@@ -591,7 +628,7 @@ impl WorkspaceView {
     /// Under the status band: anchor, the goal, "Next:", the progress row (steps, then checks as
     /// steps), check output, then the quiet lines (files, part, reviews, notices).
     fn task_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let t = self.s.view_task()?;
+        let t = self.s.view_task(Instant::now())?;
         let mut c = div().flex().flex_col().gap_2();
         if let Some(a) = t.anchor {
             c = c.child(div().flex().flex_col().p_2().rounded_md().border_1().border_color(rgb(RULE)).children(a.into_iter().map(|l| div().child(l))));
@@ -600,6 +637,9 @@ impl WorkspaceView {
             c = c.child(div().text_size(px(MD)).font_weight(FontWeight::BOLD).child(s.title.clone()));
             if let Some(n) = &s.next {
                 c = c.child(crate::markdown::styled(n, TEXT, cx));
+            }
+            if let Some(h) = s.show_hint.clone() {
+                c = c.child(div().flex().child(self.action(h, TEXT, cx)));
             }
             let mut progress = div().flex().flex_wrap().gap_x_3().gap_y_1().text_color(rgb(DIM));
             for st in &s.steps {
@@ -779,6 +819,11 @@ impl WorkspaceView {
         let Some(b) = d.body else {
             return shell.child(tabs);
         };
+        // The Probe session fills the body edge to edge (terminal.rs `probe_grid` sizes its PTY
+        // for exactly this box).
+        if let (true, Some(p)) = (b.probe_terminal, &self.probe) {
+            return shell.child(tabs).child(div().h(px(DRAWER_BODY_H)).child(p.clone()));
+        }
         tabs = tabs.child(div().flex_1());
         if let Some(p) = b.page {
             let arrow = |id: &'static str, glyph: &'static str, key: Option<String>, cx: &mut Context<Self>| match key {

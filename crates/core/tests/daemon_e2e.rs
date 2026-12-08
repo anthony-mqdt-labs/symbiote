@@ -597,6 +597,14 @@ fn ui_probe_red_shows_failure_and_drill_step_follows_green() {
     assert!(red["hint"].is_null(), "one red run is not a stall");
     assert_eq!(drill_step(&red), None, "no drill step while red: {red}");
 
+    // Tier 0: other input is still ignored, but Show hint (/hint) reveals the authored hint at once.
+    ui.send(r#"{"type":"input","text":"why is it red?"}"#);
+    ui.send(r#"{"type":"input","text":"/hint"}"#);
+    let hinted = ui.until(5, "Tier 0 Show hint", |v| tasks(v) && !v["hint"].is_null());
+    assert!(hinted["hint"].as_str().unwrap().contains("Number.isInteger"), "{hinted}");
+    let stream = std::fs::read_to_string(root.join(".symbiote/stream.jsonl")).unwrap();
+    assert!(!stream.contains(r#""chars":14"#), "plain input stays ignored at Tier 0");
+
     solve(&root, "00-anchor", "src/money.ts");
     ui.send(r#"{"type":"run_probe"}"#);
     let green = ui.until(TOOLCHAIN_WAIT_S, "green", |v| tasks(v) && v["probe_status"] == "green");

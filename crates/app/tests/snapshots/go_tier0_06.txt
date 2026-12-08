@@ -72,6 +72,7 @@ Screen {
                             output: None,
                         },
                     ],
+                    show_hint: None,
                 },
             ),
             part: Some(
@@ -155,6 +156,13 @@ Screen {
             TabView {
                 tab: Practice,
                 label: "Practice",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Probe,
+                label: "Probe",
                 open: false,
                 unread: false,
                 count: 0,

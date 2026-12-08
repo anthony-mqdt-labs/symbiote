@@ -335,9 +335,9 @@ fn go_tier0() {
         step("connect", Act::Hello, |s, _| !s.track_picker.is_null() && !s.mode.is_null()),
         step("start_track go", Act::Send(r#"{"type":"start_track","track":"go"}"#), |s, _| red("00-anchor")(s)),
         step("run_probe", Act::Send(r#"{"type":"run_probe"}"#), probed),
-        // The input bar is disabled at Tier 0 and the daemon ignores input there: recorded so a
-        // change to that shows up as a diff.
-        step("input /hint", Act::Send(r#"{"type":"input","text":"/hint"}"#), any),
+        // The app's Show hint button: at Tier 0 the daemon ignores every other input, but /hint
+        // reveals the authored hint at once (no assistant, no ladder).
+        step("input /hint", Act::Send(r#"{"type":"input","text":"/hint"}"#), |s, _| !s.tasks["hint"].is_null()),
         step("solve 00-anchor", Act::Solve("00-anchor"), any),
         step("run_probe", Act::Send(r#"{"type":"run_probe"}"#), |s, _| s.tasks["probe_status"] == "green" && !s.quiz.is_null()),
         step("quiz_answer 0", Act::Answer(0), |s, _| !s.quiz_result.is_null()),

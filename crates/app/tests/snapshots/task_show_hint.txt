@@ -1,0 +1,23 @@
+[
+    (
+        "red, no hint",
+        Some(
+            Button {
+                id: "show-hint",
+                label: "Show hint",
+                msg: Input {
+                    text: "/hint",
+                },
+                enabled: true,
+            },
+        ),
+    ),
+    (
+        "hint shown",
+        None,
+    ),
+    (
+        "green",
+        None,
+    ),
+]

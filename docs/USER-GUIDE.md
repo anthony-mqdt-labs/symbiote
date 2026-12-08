@@ -103,25 +103,33 @@ within ~5 seconds; a bad edit is rejected and the previous config stays live.
 
 The terminal is on the left. Under it is the **drawer**, and the side pane is on the right.
 
-**The drawer** has three tabs: **Map**, **Help** and **Practice**. The tab row is always there; the
+**The drawer** has four tabs: **Map**, **Help**, **Practice** and **Probe**. The tab row is always there; the
 drawer itself stays closed until you open it, so the terminal keeps its rows. Click a tab to open
 the drawer on that tab, and click the same tab again to close it. Each tab shows one card at a time;
 use ‹ › to page. A dot on a tab means a new card arrived there. A new card never opens the drawer by
 itself, because you may be typing in the terminal. Your own actions do open it: **Show map**,
-**Practice**, `/diagram` and `/drill` open the drawer on their tab.
+**Practice**, **Show hint**, `/diagram` and `/drill` open the drawer on their tab. **Run probe** is
+the exception: it never opens the drawer or moves your keyboard focus.
 
 - **Map:** the architecture map at the drawer's full width, with the assistant's map notes beside
   it.
 - **Help:** the hint, assistant cards, and the shape of the fix.
 - **Practice:** practice questions and the practice offer.
+- **Probe:** a second shell, used only by **Run probe**. It starts the first time you click Run
+  probe, in your project folder, with the same shell setup as your terminal. Your own terminal is
+  never typed into. Each run puts a dot on the tab; open it to see the full output. You can type in
+  it too.
 
 **The side pane**, from top to bottom:
 
 - **Status band:** a full-width band across the top whose colour is the probe result — red
   **Failing**, green **Passing**, amber **Running** or **Verifying**, grey **Not run yet**. The
-  word is large with **Run probe** beside it; under it, the probe command with **Run in terminal**
-  and **Copy**; at the bottom of the band, the first useful line of the failure.
-- **Task:** what the slice asks for, the **Next:** step, and your progress (✓ done, ● now, ○ to do).
+  word is large with **Run probe** beside it; under it, the probe command with **Copy**; at the
+  bottom of the band, the first useful line of the failure. Run probe runs the command in the
+  drawer's Probe shell and the band turns red or green when it finishes. While a run is in progress
+  the button reads **Running…** and a second click is ignored.
+- **Task:** what the slice asks for, the **Next:** step, **Show hint** (until the hint is showing
+  or the probe is green), and your progress (✓ done, ● now, ○ to do).
 - **Say:** the words for this slice. Click to open the full glossary and your stories.
 - **Ask:** questions to the assistant (Tier 1). Type `/` to see the commands.
 
@@ -162,8 +170,9 @@ Change them by editing this file; only the operator should do so.
 
 - `/hint`: the smallest unblocking nudge. With an assistant connected, the first `/hint` is its
   nudge, and a second `/hint` (or getting stuck) adds the slice's own hint, which is usually the
-  fix itself. Without an assistant there is no input bar: the slice's hint appears when you
-  get stuck.
+  fix itself. Without an assistant there is no input bar: **Show hint** (under the task) shows
+  the slice's hint right away, and it also appears when you get stuck. Show hint works with an
+  assistant too, like typing `/hint`.
 
 Saving a file doesn't run the probe; you run it (Run probe, or the command in your terminal).
 - `/wait-what` — re-explain the current obstacle in plain English, using only your glossary terms.

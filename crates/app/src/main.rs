@@ -46,11 +46,13 @@ impl Root {
         .map(|(k, v)| (k.to_string(), v))
         .collect();
 
-        let terminal = cx.new(|cx| TerminalView::new(root.clone(), env, window, cx));
+        let terminal = cx.new(|cx| TerminalView::new(root.clone(), env.clone(), true, None, window, cx));
         let (tx, rx) = futures::channel::mpsc::unbounded();
-        let client = client::Client::start(root, tx);
+        let client = client::Client::start(root.clone(), tx);
         let weak = terminal.downgrade();
-        let workspace = cx.new(|cx| WorkspaceView::new(client, rx, weak, cx));
+        // The Probe session (a second shell, same env and hooks, cwd = root) is spawned by the
+        // workspace on the first Run probe, and dropped with it when the window closes.
+        let workspace = cx.new(|cx| WorkspaceView::new(client, rx, weak, (root, env), cx));
         // The drawer is painted here, from the workspace's state: re-render when it changes.
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         Self { terminal, workspace }

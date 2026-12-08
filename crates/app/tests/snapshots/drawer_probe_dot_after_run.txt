@@ -1,0 +1,41 @@
+(
+    Button {
+        id: "run-probe",
+        label: "Running…",
+        msg: RunProbe,
+        enabled: false,
+    },
+    DrawerView {
+        tabs: [
+            TabView {
+                tab: Map,
+                label: "Map",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Help,
+                label: "Help",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Practice,
+                label: "Practice",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Probe,
+                label: "Probe",
+                open: false,
+                unread: true,
+                count: 1,
+            },
+        ],
+        body: None,
+    },
+)

@@ -21,6 +21,13 @@ DrawerView {
             unread: false,
             count: 0,
         },
+        TabView {
+            tab: Probe,
+            label: "Probe",
+            open: false,
+            unread: false,
+            count: 0,
+        },
     ],
     body: Some(
         DrawerBody {
@@ -30,6 +37,7 @@ DrawerView {
             empty: Some(
                 "Practice drills appear here. They don't count toward the slice.",
             ),
+            probe_terminal: false,
             action: Some(
                 Button {
                     id: "Practice",

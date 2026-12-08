@@ -33,6 +33,13 @@
                 unread: false,
                 count: 0,
             },
+            TabView {
+                tab: Probe,
+                label: "Probe",
+                open: false,
+                unread: false,
+                count: 0,
+            },
         ],
         body: Some(
             DrawerBody {
@@ -73,6 +80,7 @@
                 side: None,
                 page: None,
                 empty: None,
+                probe_terminal: false,
                 action: Some(
                     Button {
                         id: "Show map",

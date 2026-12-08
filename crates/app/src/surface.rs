@@ -106,8 +106,8 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("UiMsg.SetFocus", "Focus", "Reply above the input at the bottom of the pane (Markdown)", Wired(&["UiMsg::SetFocus {"])),
     e("UiMsg.SetFocus.text", "Focus", "Rendered Markdown answer/explanation, with an assistant-colour rule", Wired(&["markdown: self.focus_text.clone()", "crate::markdown::render(&markdown"])),
     e("UiMsg.SetFocus.busy", "Focus", "\"…\" while the model is working", Wired(&["busy: self.focus_busy", "if busy {"])),
-    e("ClientMsg.Input", "Focus", "Enter in the bottom input (\"Ask, or type / for commands\"; Tier 1 only) sends the text or slash command", Wired(&["ClientMsg::Input { text }"])),
-    e("Slash./hint", "Focus", "Hint card + model nudge; listed under the input when it starts with /", Wired(&["/hint", "SLASH_COMMANDS.iter()"])),
+    e("ClientMsg.Input", "Focus", "Enter in the bottom input (\"Ask, or type / for commands\"; Tier 1 only) sends the text or slash command; Show hint sends `/hint` at any tier", Wired(&["ClientMsg::Input { text }"])),
+    e("Slash./hint", "Focus", "\"Show hint\" button under the task's Next line, any tier, until the hint shows or the probe is green; a click opens the drawer on Help. Tier 0: the slice hint at once; Tier 1: the model's nudge first, the slice hint on the second. Also typed; listed under the input when it starts with /", Wired(&["/hint", "SLASH_COMMANDS.iter()", "label: \"Show hint\"", "s.show_hint.clone()", "ClientMsg::Input { text } if text == \"/hint\" => Some(DrawerTab::Help)"])),
     e("Slash./wait-what", "Focus", "Jargon-free re-explanation; listed under the input on /", Wired(&["/wait-what"])),
     e("Slash./mock", "Focus", "One interview question, next input is graded; listed under the input on /", Wired(&["/mock"])),
     e("Slash./next", "Focus", "Park the slice and move on; listed under the input on /", Wired(&["/next"])),
@@ -126,9 +126,9 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("ClientMsg.StartTrack", "Track picker", "Sent by a track-row click", Wired(&["ClientMsg::StartTrack {"])),
     // ── Status band ──
     e("TasksView.probe_status", "Status band", "The band's fill and word: Failing (red), Passing (green), Running / Verifying (amber), Not run yet; drives the quiz pointer", Wired(&["match t.probe_status.as_str()", "band_colors(band.tone)", "quiz_pointer(&t.probe_status"])),
-    e("TasksView.probe_cmd", "Status band", "Probe command on the band (monospace), with \"Run in terminal\" and \"Copy\" beside it", Wired(&["has_slice.then(|| t.probe_cmd.clone())", "if let Some(probe) = band.probe_cmd", "t.type_command(&probe"])),
+    e("TasksView.probe_cmd", "Status band", "Probe command on the band (monospace), with \"Copy\" beside it; Run probe types it into the Probe session", Wired(&["has_slice.then(|| t.probe_cmd.clone())", "if let Some(probe) = band.probe_cmd", "t.run_in_background(&cmd"])),
     e("TasksView.stderr_pointer", "Status band", "Monospace error excerpt at the bottom of the band", Wired(&["stderr_pointer: t.stderr_pointer.clone()", "if let Some(p) = &band.stderr_pointer"])),
-    e("ClientMsg.RunProbe", "Status band", "\"Run probe\" button on the band's first line", Wired(&["msg: ClientMsg::RunProbe", "self.action(band.run", "this.send(msg.clone())"])),
+    e("ClientMsg.RunProbe", "Status band", "\"Run probe\" button on the band's first line: runs the probe in the Probe session (a second shell with the same zsh hooks, spawned on first use, shown in the drawer's Probe tab), which the daemon sees through the hook. The learner's terminal, focus and drawer are untouched; the Probe tab gets a dot. \"Running…\" (ignored) until the daemon picks the run up, and while the band is Running / Verifying. RunProbe itself is sent only when that shell can't open a PTY", Wired(&["msg: ClientMsg::RunProbe", "self.action(band.run", "ClientMsg::RunProbe => this.run_probe(window, cx)", "self.send(ClientMsg::RunProbe)", "TerminalView::new(root, env, false", "self.drawer.arrived(DrawerTab::Probe, PROBE_KEY)", "self.probe.busy("])),
     // ── Task ──
     e("UiMsg.SetTasks", "Task", "Status band and task under it (replace the picker)", Wired(&["UiMsg::SetTasks(t)"])),
     e("TasksView.capstone", "Task", "Quiet \"Part N · name · capstone\" line", Wired(&["t.ring + 1, t.ring_name, t.capstone"])),
@@ -150,7 +150,7 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("CheckStatus.status", "Task", "✓ pass / ✗ fail / ● running / ○ pending, coloured", Wired(&["ch.status.as_str()"])),
     e("CheckStatus.output_head", "Task", "First 6 output lines under the progress row", Wired(&["ch.output_head.lines()"])),
     // ── Drawer ──
-    e("TasksView.hint", "Drawer", "Hint card in the drawer's Help tab (first page); unread dot on Help unless it is showing; never opens the drawer", Wired(&["t.hint.clone()", "self.drawer.arrived(DrawerTab::Help, HINT_KEY)", "DrawerCard::Hint(h)"])),
+    e("TasksView.hint", "Drawer", "Hint card in the drawer's Help tab (first page), once Show hint or a stall reveals it; unread dot on Help unless it is showing; its arrival never opens the drawer", Wired(&["t.hint.clone()", "self.drawer.arrived(DrawerTab::Help, HINT_KEY)", "DrawerCard::Hint(h)"])),
     e("TasksView.lesson", "Drawer", "\"Shape of the fix\" card in the drawer's Help tab (Tier 0 lesson; last page)", Wired(&["t.lesson.clone()", "DrawerCard::Lesson(l)"])),
     e("ClientMsg.ShowMap", "Drawer", "\"Show map\" button on the drawer's tab bar while Map is open (architecture_map flag); a click opens the drawer on Map, as does `/diagram`", Wired(&["(\"Show map\", ClientMsg::ShowMap)", "self.action(a, TEXT, cx)", "Some(\"/diagram\") => self.drawer.open(DrawerTab::Map)", "this.send(msg.clone())"])),
     e("ClientMsg.Practice", "Drawer", "\"Practice\" button on the drawer's tab bar while Practice is open (education flag, active slice; \"Working…\" until the aid lands); a click opens the drawer on Practice, as does `/drill`. Topic only via /drill", Wired(&["(\"Practice\", ClientMsg::Practice { topic: None })", "Some(\"/drill\") => self.drawer.open(DrawerTab::Practice)", "this.send(msg.clone())", "self.practice_btn.waiting("])),

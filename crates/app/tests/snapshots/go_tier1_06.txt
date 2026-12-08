@@ -68,6 +68,7 @@ Screen {
                             output: None,
                         },
                     ],
+                    show_hint: None,
                 },
             ),
             part: Some(
@@ -102,6 +103,13 @@ Screen {
                 open: true,
                 unread: false,
                 count: 1,
+            },
+            TabView {
+                tab: Probe,
+                label: "Probe",
+                open: false,
+                unread: false,
+                count: 0,
             },
         ],
         body: Some(
@@ -157,6 +165,7 @@ Screen {
                 side: None,
                 page: None,
                 empty: None,
+                probe_terminal: false,
                 action: Some(
                     Button {
                         id: "Practice",

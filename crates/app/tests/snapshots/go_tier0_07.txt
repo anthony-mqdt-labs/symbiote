@@ -68,6 +68,16 @@ Screen {
                             output: None,
                         },
                     ],
+                    show_hint: Some(
+                        Button {
+                            id: "show-hint",
+                            label: "Show hint",
+                            msg: Input {
+                                text: "/hint",
+                            },
+                            enabled: true,
+                        },
+                    ),
                 },
             ),
             part: Some(
@@ -101,6 +111,13 @@ Screen {
             TabView {
                 tab: Practice,
                 label: "Practice",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Probe,
+                label: "Probe",
                 open: false,
                 unread: false,
                 count: 0,

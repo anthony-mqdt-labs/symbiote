@@ -87,6 +87,24 @@ fn grid_for(w: f32, h: f32, cell_w: f32, cell_h: f32) -> GridSize {
     GridSize { cols: ((w / cell_w).floor() as usize).max(2), rows: ((h / cell_h).floor() as usize).max(2) }
 }
 
+/// Padding around the grid inside a terminal view.
+const TERM_PAD: f32 = 6.0;
+
+/// The grid the Probe session gets in the drawer body: the left column's full width (window minus
+/// the pane) by the body height, minus the view's padding. The PTY starts at this size, so output
+/// written before the tab is first opened is already laid out for it (no reflow on open).
+fn probe_grid(window_w: f32, cell_w: f32, cell_h: f32) -> GridSize {
+    use crate::workspace::{DRAWER_BODY_H, PANE_W};
+    grid_for(window_w - PANE_W - 2.0 * TERM_PAD, DRAWER_BODY_H - 2.0 * TERM_PAD, cell_w, cell_h)
+}
+
+/// One cell of `family` at the terminal font size: the width of 'm', the rounded line height.
+fn cell_size(window: &Window, family: &SharedString) -> (Pixels, Pixels) {
+    let ts = window.text_system();
+    let fid = ts.resolve_font(&font(family.clone()));
+    (ts.advance(fid, px(FONT_SIZE), 'm').map(|s| s.width).unwrap_or(px(8.0)), px((FONT_SIZE * LINE_HEIGHT).round()))
+}
+
 impl Dimensions for GridSize {
     fn total_lines(&self) -> usize {
         self.rows
@@ -128,6 +146,9 @@ pub struct TerminalView {
     /// Restored on OSC 0/2 reset so TUI programs cannot hijack the window title permanently.
     base_title: String,
     handle: AnyWindowHandle,
+    /// The learner's own shell: takes focus at start and lets programs set the window title. The
+    /// Probe session is not primary: it never takes focus or the title by itself.
+    primary: bool,
 }
 
 struct Started {
@@ -169,24 +190,35 @@ fn start(root: &Path, env: &HashMap<String, String>, g: GridSize) -> Started {
 }
 
 impl TerminalView {
-    pub fn new(root: PathBuf, env: HashMap<String, String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Started { term, pty, rx } = start(&root, &env, GridSize { cols: 100, rows: 40 });
+    /// `primary`: the learner's shell (see the field). Otherwise the Probe session: `font` is the
+    /// config font, and the PTY starts at the drawer body's size (`probe_grid`).
+    pub fn new(root: PathBuf, env: HashMap<String, String>, primary: bool, font: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let font_family = select_font(font, &window.text_system().all_font_names());
+        let g = if primary {
+            GridSize { cols: 100, rows: 40 }
+        } else {
+            let (cell_w, cell_h) = cell_size(window, &font_family);
+            probe_grid(f32::from(window.viewport_size().width), f32::from(cell_w), f32::from(cell_h))
+        };
+        let Started { term, pty, rx } = start(&root, &env, g);
         let banner = pty.is_none().then(|| PTY_ERROR.to_string());
         let focus = cx.focus_handle();
-        focus.focus(window);
-        let font_family = select_font(None, &window.text_system().all_font_names());
-        log("info", "font_selected", json!({"family": font_family.to_string()}));
+        if primary {
+            focus.focus(window);
+        }
+        log("info", "font_selected", json!({"family": font_family.to_string(), "primary": primary}));
         let base_title = title_for_root(&root);
         let handle = window.window_handle();
-        let view = Self { term, pty, metrics: Rc::new(Cell::new(Metrics::default())), focus, exited: banner, selecting: false, mouse_btn: None, last_mouse_cell: None, marked: None, scroll_acc: 0.0, root, env, font_family, base_title: base_title.clone(), handle };
-        Self::pump(rx, cx, base_title, handle);
+        let view = Self { term, pty, metrics: Rc::new(Cell::new(Metrics::default())), focus, exited: banner, selecting: false, mouse_btn: None, last_mouse_cell: None, marked: None, scroll_acc: 0.0, root, env, font_family, base_title: base_title.clone(), handle, primary };
+        Self::pump(rx, cx, base_title, handle, primary);
         view
     }
 
-    fn pump(mut rx: UnboundedReceiver<TermEvent>, cx: &mut Context<Self>, base_title: String, handle: AnyWindowHandle) {
+    fn pump(mut rx: UnboundedReceiver<TermEvent>, cx: &mut Context<Self>, base_title: String, handle: AnyWindowHandle, primary: bool) {
         cx.spawn(async move |this, cx| {
             while let Some(ev) = rx.next().await {
                 match &ev {
+                    _ if !primary => {}
                     TermEvent::Title(title) => {
                         let title = title_for_program(title);
                         let _ = cx.update_window(handle, |_, window, _| window.set_window_title(&title));
@@ -221,12 +253,22 @@ impl TerminalView {
         }
     }
 
-    /// Used by the Task List's "Run in terminal": types the probe like the learner would.
-    pub fn type_command(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// The band's Run probe, on the Probe session only: types `cmd` + Enter into this shell, so its
+    /// zsh hook reports the run to the daemon. Restarts the shell first if it exited. Never takes
+    /// focus. `false`: no PTY (the caller falls back to the daemon's own run).
+    // ponytail: on the first run the shell may still be starting; the line waits as typeahead,
+    // which zsh reads once its line editor is up. A prompt-ready signal (OSC 133) if a zshrc eats it.
+    pub fn run_in_background(&mut self, cmd: &str, cx: &mut Context<Self>) -> bool {
+        if self.exited.is_some() {
+            self.restart(cx);
+        }
+        if self.pty.is_none() {
+            return false;
+        }
         self.term.lock().scroll_display(Scroll::Bottom);
-        self.write(format!("{cmd}\r").into_bytes());
-        self.focus.focus(window);
+        self.write(probe_input(&self.root, cmd));
         cx.notify();
+        true
     }
 
     fn on_term_event(&mut self, ev: TermEvent, cx: &mut Context<Self>) {
@@ -268,7 +310,7 @@ impl TerminalView {
         self.term = term;
         self.pty = pty;
         let handle = self.handle;
-        Self::pump(rx, cx, self.base_title.clone(), handle);
+        Self::pump(rx, cx, self.base_title.clone(), handle, self.primary);
         cx.notify();
     }
 
@@ -489,15 +531,11 @@ impl Render for TerminalView {
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .size_full()
             .bg(gpui::rgb(BG))
-            .p(px(6.0))
+            .p(px(TERM_PAD))
             .child(
                 canvas(
                     move |bounds, window, _cx| {
-                        let fs = px(FONT_SIZE);
-                        let ts = window.text_system();
-                        let fid = ts.resolve_font(&font(family));
-                        let cell_w = ts.advance(fid, fs, 'm').map(|s| s.width).unwrap_or(px(8.0));
-                        let cell_h = px((FONT_SIZE * LINE_HEIGHT).round());
+                        let (cell_w, cell_h) = cell_size(window, &family);
                         let g = grid_for(f32::from(bounds.size.width), f32::from(bounds.size.height), f32::from(cell_w), f32::from(cell_h));
                         let mut m = metrics.get();
                         if m.size != Some(g) {
@@ -757,6 +795,13 @@ fn xterm256(i: u8) -> Rgb {
     }
 }
 
+/// Bytes typed into the Probe shell for `Run probe`: `cd` back to `root` on its own line first,
+/// then `cmd` alone on the next line so the zsh `preexec` hook reports `cmd` verbatim (`is_probe_like`).
+fn probe_input(root: &Path, cmd: &str) -> Vec<u8> {
+    let quoted = format!("'{}'", root.to_string_lossy().replace('\'', "'\\''"));
+    format!("cd -- {quoted}\r{cmd}\r").into_bytes()
+}
+
 /// Bracketed paste with embedded end-markers stripped, so pasted text can't break out
 /// of paste mode and inject keystrokes.
 fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
@@ -857,6 +902,24 @@ mod tests {
         assert_eq!(grid_for(col_w, 10.0, cell_w, cell_h).rows, 2, "a tiny terminal clamps to 2 rows");
     }
 
+    /// The Probe session is painted as the drawer body (full left-column width, DRAWER_BODY_H, no
+    /// extra padding): the grid its PTY starts at must be what that canvas measures on first paint,
+    /// so opening the tab doesn't resize (and reflow) the shell. It never borrows the main grid.
+    #[test]
+    fn probe_session_starts_at_the_drawer_body_grid() {
+        use crate::workspace::{DRAWER_BODY_H, PANE_W};
+        let (win_w, cell_w) = (1440.0, 8.0);
+        let cell_h = (FONT_SIZE * LINE_HEIGHT).round();
+        let body_canvas = grid_for(win_w - PANE_W - 2.0 * TERM_PAD, DRAWER_BODY_H - 2.0 * TERM_PAD, cell_w, cell_h);
+        let g = probe_grid(win_w, cell_w, cell_h);
+        assert_eq!(g, body_canvas);
+        assert_eq!((g.cols, g.rows), (113, 19), "920 px column, 340 px body at 8×17 cells");
+        let main_collapsed = grid_for(win_w - PANE_W - 2.0 * TERM_PAD, 900.0 - 33.0 - 2.0 * TERM_PAD, cell_w, cell_h);
+        assert_eq!(g.cols, main_collapsed.cols, "same column width as the learner's terminal");
+        assert_ne!(g, main_collapsed, "its own rows: a separate PTY, sized separately");
+        assert_eq!(probe_grid(PANE_W, cell_w, cell_h), GridSize { cols: 2, rows: 19 }, "a window no wider than the pane clamps");
+    }
+
     #[test]
     fn font_precedence_is_config_then_env_then_default() {
         assert_eq!(pick_font(None, None, "Menlo"), "Menlo");
@@ -915,5 +978,17 @@ mod tests {
         let out = String::from_utf8(paste_bytes(evil, true)).unwrap();
         assert_eq!(out.matches("\x1b[201~").count(), 1);
         assert!(out.ends_with("\x1b[201~"));
+    }
+
+    #[test]
+    fn probe_input_cds_to_root_on_separate_line() {
+        assert_eq!(
+            String::from_utf8(probe_input(Path::new("/tmp/my project"), "go test -run TestRetry ./queue/")).unwrap(),
+            "cd -- '/tmp/my project'\rgo test -run TestRetry ./queue/\r"
+        );
+        assert_eq!(
+            String::from_utf8(probe_input(Path::new("/tmp/it's/-root"), "cargo test")).unwrap(),
+            "cd -- '/tmp/it'\\''s/-root'\rcargo test\r"
+        );
     }
 }
