@@ -700,7 +700,10 @@ impl WorkspaceView {
                 body = body.child(div().text_color(rgb(DIM)).child("…"));
             }
             // Pages are sized to fit; the scroll only catches an underestimate.
-            shell = shell.child(div().id("focus-reply").max_h(px(220.0)).overflow_y_scroll().pl_2().border_l_2().border_color(rgb(ASSISTANT)).child(body));
+            // Paged: a fixed height, so Back/Next stay under the pointer from page to page.
+            let reply = div().id("focus-reply").max_h(px(220.0));
+            let reply = if count > 1 { reply.h(px(220.0)) } else { reply };
+            shell = shell.child(reply.overflow_y_scroll().pl_2().border_l_2().border_color(rgb(ASSISTANT)).child(body));
             if count > 1 {
                 let turn = |id: &'static str, label: &'static str, to: Option<usize>, cx: &mut Context<Self>| {
                     let b = button(id, label, if to.is_some() { TEXT } else { DIM });

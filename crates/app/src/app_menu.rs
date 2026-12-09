@@ -90,6 +90,11 @@ pub fn install(cx: &mut App) {
                 MenuItem::action("Choose Track…", ChooseTrack),
                 MenuItem::action("Toggle Drawer", ToggleDrawer),
                 MenuItem::separator(),
+                // Enabled while the map card has the keyboard (after a click on it).
+                MenuItem::action("Fit Map", MapFit),
+                MenuItem::action("Zoom Map In", MapZoomIn),
+                MenuItem::action("Zoom Map Out", MapZoomOut),
+                MenuItem::separator(),
                 MenuItem::action("Enter Full Screen", ToggleFullScreen),
             ],
         },
