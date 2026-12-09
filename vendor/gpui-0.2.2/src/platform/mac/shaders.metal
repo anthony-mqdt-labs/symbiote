@@ -1238,7 +1238,7 @@ float4 fill_color(Background background,
   return color;
 }
 
-// --- Glass and glow (Symbiote fork) ---------------------------------------------------------
+// --- Glass (Symbiote fork) ---------------------------------------------------------
 
 Bounds_ScaledPixels inset_bounds(Bounds_ScaledPixels b, float m) {
   b.origin.x += m;
@@ -1343,64 +1343,4 @@ fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
   // this pixel), so the antialiased edge and fades stay correct over a translucent window.
   float4 under = backdrop.sample(backdrop_sampler, p * inv_size, level(0.0));
   return mix(under, color, coverage);
-}
-
-vertex EffectVertexOutput glow_vertex(
-    uint unit_vertex_id [[vertex_id]], uint glow_id [[instance_id]],
-    constant float2 *unit_vertices [[buffer(GlowInputIndex_Vertices)]],
-    constant Glow *glows [[buffer(GlowInputIndex_Glows)]],
-    constant Size_DevicePixels *viewport_size [[buffer(GlowInputIndex_ViewportSize)]]) {
-  float2 unit_vertex = unit_vertices[unit_vertex_id];
-  Glow glow = glows[glow_id];
-  float4 device_position = to_device_position(unit_vertex, glow.bounds, viewport_size);
-  float4 clip = distance_from_clip_rect(unit_vertex, glow.bounds, glow.content_mask.bounds);
-  return EffectVertexOutput{device_position, glow_id, {clip.x, clip.y, clip.z, clip.w}};
-}
-
-float hash11(float n) { return fract(sin(n * 127.1) * 43758.5453); }
-
-float noise11(float x) {
-  float i = floor(x);
-  float f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(hash11(i), hash11(i + 1.0), f);
-}
-
-// A neon tube's brightness at time t: fast hum, a sizzle that crawls along the tube, and now and
-// then a stutter (about one 250 ms window in seven drops out in bursts). `amount` 0 = steady.
-float neon_flicker(float t, float seed, float along, float amount) {
-  if (amount <= 0.0) {
-    return 1.0;
-  }
-  float hum = 0.9 + 0.1 * noise11(t * 37.0 + seed * 13.0);
-  float sizzle = 0.8 + 0.2 * noise11(along - t * 14.0 + seed * 7.0);
-  float stutter_on = step(0.86, hash11(floor(t * 4.0) * 1.7 + seed));
-  float stutter = mix(1.0, 0.15 + 0.85 * step(0.45, hash11(floor(t * 38.0) + seed)), stutter_on);
-  return mix(1.0, hum * sizzle * stutter, amount);
-}
-
-fragment float4 glow_fragment(EffectFragmentInput input [[stage_in]],
-                              constant Glow *glows [[buffer(GlowInputIndex_Glows)]]) {
-  Glow glow = glows[input.id];
-  Bounds_ScaledPixels tube = inset_bounds(glow.bounds, glow.margin);
-  float2 p = input.position.xy;
-  float d = quad_sdf(p, tube, glow.corner_radii);
-  // Distance to the tube: a stroke `thickness` wide inside the rect's edge, or the whole rect.
-  float dist = glow.thickness > 0.0 ? abs(d + glow.thickness * 0.5) - glow.thickness * 0.5 : d;
-  dist = max(dist, 0.0);
-
-  // Position along the tube, in ~20 px steps, so the sizzle has the same grain on any size.
-  float2 c = float2(tube.origin.x + tube.size.width * 0.5, tube.origin.y + tube.size.height * 0.5);
-  float perimeter = 2.0 * (tube.size.width + tube.size.height);
-  float along = (atan2(p.y - c.y, p.x - c.x) / 6.2831853 + 0.5) * perimeter / 20.0;
-  float flick = neon_flicker(glow.time, glow.seed, along, glow.flicker);
-
-  float s = max(glow.radius, 0.5);
-  float halo = exp(-dist * dist / (2.0 * s * s)) * 0.75 + exp(-dist / (1.6 * s)) * 0.3;
-  float core = saturate(1.0 - dist);
-  float4 color = hsla_to_rgba(glow.color);
-  float3 hot = mix(color.rgb, float3(1.0), 0.55);
-  float energy = glow.intensity * flick * color.a;
-  float3 light = (color.rgb * halo + hot * core * 0.9) * energy;
-  return float4(light, saturate((halo * 0.5 + core) * energy) * 0.5);
 }

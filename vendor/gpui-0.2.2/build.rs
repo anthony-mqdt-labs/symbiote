@@ -134,8 +134,6 @@ mod macos {
             "Shadow".into(),
             "Glass".into(),
             "GlassInputIndex".into(),
-            "Glow".into(),
-            "GlowInputIndex".into(),
             "QuadInputIndex".into(),
             "Underline".into(),
             "UnderlineInputIndex".into(),

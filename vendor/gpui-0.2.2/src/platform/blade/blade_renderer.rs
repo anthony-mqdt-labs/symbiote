@@ -813,8 +813,8 @@ impl BladeRenderer {
                     );
                     encoder.draw(0, 4, 0, sprites.len() as u32);
                 }
-                // Glass and glow are Metal-only in this fork; other backends skip them.
-                PrimitiveBatch::Glass(_) | PrimitiveBatch::Glows(_) => {}
+                // Glass is Metal-only in this fork; other backends skip them.
+                PrimitiveBatch::Glass(_) => {}
                 PrimitiveBatch::Surfaces(surfaces) => {
                     let mut _encoder = pass.with(&self.pipelines.surfaces);
 

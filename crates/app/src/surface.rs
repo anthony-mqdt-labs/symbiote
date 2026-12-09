@@ -99,7 +99,7 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("UiMsg.Mode.offline", "Header", "Pill text and colour; offline also replaces the Focus input with the daemon's label", Wired(&["self.offline = offline", "if self.offline {"])),
     e("UiMsg.Mode.label", "Header", "Pill text \"Assistant: <label>\" online; offline it fills the Focus region", Wired(&["format!(\"Assistant: {}\", self.mode_label)", "self.mode_label.clone()"])),
     e("UiMsg.Mode.llm_mode", "Header", "Raw tier id", Internal("the app shows `label`, which names the same tier")),
-    e("UiMsg.ConnectionStatus", "Header", "Amber glass banner with sizzling neon under the header while the daemon is down", Wired(&["UiMsg::ConnectionStatus { connected, error }"])),
+    e("UiMsg.ConnectionStatus", "Header", "Amber notice under the header while the daemon is down", Wired(&["UiMsg::ConnectionStatus { connected, error }"])),
     e("UiMsg.ConnectionStatus.connected", "Header", "Line hidden once connected", Wired(&["if !self.connected {"])),
     e("UiMsg.ConnectionStatus.error", "Header", "Line text, else \"Starting the symbiote daemon…\"", Wired(&["self.conn_error.clone().unwrap_or_else"])),
     // ── Focus ──
@@ -125,7 +125,7 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("TrackInfo.recommended", "Track picker", "\"Recommended\" pill + brighter border", Wired(&["t.recommended.then("])),
     e("ClientMsg.StartTrack", "Track picker", "Sent by a track-row click", Wired(&["ClientMsg::StartTrack {"])),
     // ── Status band ──
-    e("TasksView.probe_status", "Status band", "The band's glass tint, neon edge and word: Failing (red, sizzling), Passing (green), Running / Verifying (amber), Not run yet (no light); drives the quiz pointer", Wired(&["match t.probe_status.as_str()", "band_colors(band.tone)", "band_neon(band.tone)", "quiz_pointer(&t.probe_status"])),
+    e("TasksView.probe_status", "Status band", "The band's fill and word: Failing (red), Passing (green), Running / Verifying (amber), Not run yet (grey); drives the quiz pointer", Wired(&["match t.probe_status.as_str()", "band_colors(band.tone)", "quiz_pointer(&t.probe_status"])),
     e("TasksView.probe_cmd", "Status band", "Probe command on the band (monospace), with \"Copy\" beside it; Run probe types it into the Probe session", Wired(&["has_slice.then(|| t.probe_cmd.clone())", "if let Some(probe) = band.probe_cmd", "t.run_in_background(&cmd"])),
     e("TasksView.stderr_pointer", "Status band", "Monospace error excerpt at the bottom of the band", Wired(&["stderr_pointer: t.stderr_pointer.clone()", "if let Some(p) = &band.stderr_pointer"])),
     e("ClientMsg.RunProbe", "Status band", "\"Run probe\" button on the band's first line: runs the probe in the Probe session (a second shell with the same zsh hooks, spawned on first use, shown in the drawer's Probe tab), which the daemon sees through the hook. The learner's terminal, focus and drawer are untouched; the Probe tab gets a dot. \"Running…\" (ignored) until the daemon picks the run up, and while the band is Running / Verifying. RunProbe itself is sent only when that shell can't open a PTY", Wired(&["msg: ClientMsg::RunProbe", "self.action(band.run", "ClientMsg::RunProbe => this.run_probe(window, cx)", "self.send(ClientMsg::RunProbe)", "TerminalView::new(root, env, false", "self.drawer.arrived(DrawerTab::Probe, PROBE_KEY)", "self.probe.busy("])),

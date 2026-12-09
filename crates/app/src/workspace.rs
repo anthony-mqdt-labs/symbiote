@@ -70,17 +70,6 @@ fn band_colors(t: Tone) -> (u32, u32) {
     }
 }
 
-/// The band's neon: (colour, sizzling). A failing probe is the alarm; running and passing glow
-/// steadily; "Not run yet" has no light.
-fn band_neon(t: Tone) -> Option<(u32, bool)> {
-    match t {
-        Tone::Red => Some((RED, true)),
-        Tone::Green => Some((GREEN, false)),
-        Tone::Amber => Some((AMBER, false)),
-        _ => None,
-    }
-}
-
 /// Switch for a Settings toggle: flat track, square-ish knob (small radii, per the visual style).
 fn switch(on: bool) -> Div {
     let track = div().flex().items_center().w(px(30.0)).h(px(16.0)).p(px(2.0)).rounded(px(3.0)).bg(rgb(if on { GREEN } else { RULE }));
@@ -99,8 +88,6 @@ pub struct WorkspaceView {
     middle_scroll: gpui::ScrollHandle,
     reply_scroll: gpui::ScrollHandle,
     overflowing: [Rc<Cell<bool>>; 2],
-    /// Redraw ticks while a band or banner sizzles (see `render`); `None` when nothing does.
-    sizzle: Option<gpui::Task<()>>,
     client: Client,
     terminal: WeakEntity<TerminalView>,
     /// The Probe session's root and env (the learner's shell's, so the same zsh hooks report it).
@@ -153,8 +140,6 @@ pub enum Section {
 const SECTIONS: [(Section, &str); 4] = [(Section::General, "General"), (Section::Assistant, "Assistant"), (Section::Features, "Features"), (Section::Terminal, "Terminal")];
 /// The modal card: fixed, so every section is laid out to fit without scrolling.
 const MODAL_W: f32 = 760.0;
-/// Redraw interval while an alarm's neon sizzles.
-const SIZZLE_TICK: std::time::Duration = std::time::Duration::from_millis(80);
 const MODAL_H: f32 = 500.0;
 /// Modal fade-in, seconds.
 const MODAL_FADE: f32 = 0.18;
@@ -334,7 +319,6 @@ impl WorkspaceView {
             middle_scroll: gpui::ScrollHandle::new(),
             reply_scroll: gpui::ScrollHandle::new(),
             overflowing: Default::default(),
-            sizzle: None,
         }
     }
 
@@ -833,16 +817,13 @@ impl WorkspaceView {
     fn band(&self, cx: &mut Context<Self>) -> Option<Div> {
         let band = self.s.view_task(Instant::now())?.band;
         let (fill, fg) = band_colors(band.tone);
-        // Glass tinted with the result colour (painted first: it refracts what is under the
-        // band), then the content, then the neon tube on top.
         let mut b = div()
-            .relative()
             .flex()
             .flex_col()
             .gap_2()
             .px_3()
             .py_3()
-            .child(effects::glass(px(0.0), effects::tinted_glass(rgba_of(fill, 0.82))))
+            .bg(rgb(fill))
             .text_color(rgb(fg))
             .child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(band.status)).child(on_band(self.action(band.run, fg, cx))));
         if let Some(probe) = band.probe_cmd {
@@ -859,9 +840,6 @@ impl WorkspaceView {
         }
         if let Some(p) = &band.stderr_pointer {
             b = b.child(div().flex().flex_col().p_2().rounded_md().bg(rgba(0x0000_0040)).font_family(MONO).text_xs().children(p.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() }))));
-        }
-        if let Some((color, alarm)) = band_neon(band.tone) {
-            b = b.child(effects::glow(px(0.0), effects::neon(color, alarm, 1.0)).p(px(2.0)));
         }
         Some(b)
     }
@@ -1225,35 +1203,9 @@ impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The pane is translucent: the desktop's blur shows through it (main.rs `Blurred`).
         let mut root = div().id("workspace").flex().flex_col().size_full().bg(rgba_of(PANEL, effects::PANE_ALPHA)).text_color(rgb(TEXT)).text_size(px(SM)).child(self.header(cx));
-        let mut alarm = false;
         if let Some(message) = self.s.view_connection() {
-            // Daemon down: an amber glass banner with sizzling neon.
-            alarm = true;
-            let banner = div()
-                .relative()
-                .mx_3()
-                .mb_2()
-                .px_3()
-                .py_2()
-                .text_color(rgb(AMBER))
-                .child(effects::glass(px(3.0), effects::tinted_glass(rgba_of(AMBER, 0.12))))
-                .child(div().relative().child(message))
-                .child(effects::glow(px(3.0), effects::neon(AMBER, true, 2.0)));
-            root = root.child(banner);
-        }
-        alarm |= self.s.view_task(Instant::now()).is_some_and(|t| band_neon(t.band.tone).is_some_and(|(_, sizzle)| sizzle));
-        // The sizzle is computed from the clock in the shader, so ~12 redraws a second are
-        // enough. Every frame cost 20-30% CPU in a release build (measured 2026-12-09); this
-        // is ~5x less. Dropping the task stops the ticks when the alarm ends.
-        if alarm != self.sizzle.is_some() {
-            self.sizzle = alarm.then(|| {
-                cx.spawn(async move |this, cx| loop {
-                    cx.background_executor().timer(SIZZLE_TICK).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                })
-            });
+            // Daemon down: a quiet amber notice under the header.
+            root = root.child(div().mx_3().mb_2().px_3().py_2().rounded(px(3.0)).border_1().border_color(rgba_of(AMBER, 0.45)).bg(rgba_of(AMBER, 0.10)).text_color(rgb(AMBER)).child(message));
         }
         root = root.children(self.band(cx));
         // The band on top and Focus at the bottom stay put. The middle can scroll, but a normal

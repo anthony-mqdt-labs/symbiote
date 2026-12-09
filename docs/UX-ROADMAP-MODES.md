@@ -22,12 +22,14 @@ them), no confirm prompts, and the terminal's shell keeps running while a mode i
   size remembered; ⌘0, ⌘= / ⌘-, Esc once clicked, also in the View menu), long Focus replies paged
   (Back / Next), the glossary and the checkpoint quiz as modals.
 - Glass: translucent window with a WindowServer blur (the macOS 27 fix is in the GPUI fork),
-  hard-edged glass on modals and banners, neon glow on failing bands.
+  hard-edged glass on modals. The status band is a solid fill and the daemon-down notice a flat
+  amber box.
 - Phase 3 check: the app logs `pane_overflow` when the pane's middle or a reply page has to scroll;
   `scripts/replay-gallery.py` (smoke or full) fails on it. All three recorded journeys pass at the
   default 1440×900.
-- Neon: seen flickering across frames. Redraws are throttled to ~12/s while a band sizzles:
-  6% CPU in a release build, down from 20–30% at every frame (2026-12-09).
+- Neon: moved to the `neon-banners` branch (2026-12-09), the glow shader in the GPUI fork
+  included, and the banners went back to a plain design. On that branch, redraws are throttled to
+  ~12/s while a band sizzles: 6% CPU in a release build, against 20–30% when it redrew every frame.
 - Not checked by eye yet: ⌘-scroll zoom on the map, and each menu shortcut pressed as a key
   (background control can't send ⌘ keys; the View menu's map items were checked via the menu).
 

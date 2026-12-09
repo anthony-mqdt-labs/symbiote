@@ -33,7 +33,6 @@ pub(crate) struct Scene {
     pub(crate) polychrome_sprites: Vec<PolychromeSprite>,
     pub(crate) surfaces: Vec<PaintSurface>,
     pub(crate) glasses: Vec<Glass>,
-    pub(crate) glows: Vec<Glow>,
 }
 
 impl Scene {
@@ -49,7 +48,6 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.glasses.clear();
-        self.glows.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -117,10 +115,6 @@ impl Scene {
                 glass.order = order;
                 self.glasses.push(glass.clone());
             }
-            Primitive::Glow(glow) => {
-                glow.order = order;
-                self.glows.push(glow.clone());
-            }
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
@@ -147,7 +141,6 @@ impl Scene {
             .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
         self.surfaces.sort_by_key(|surface| surface.order);
         self.glasses.sort_by_key(|glass| glass.order);
-        self.glows.sort_by_key(|glow| glow.order);
     }
 
     #[cfg_attr(
@@ -183,9 +176,6 @@ impl Scene {
             glasses: &self.glasses,
             glasses_start: 0,
             glasses_iter: self.glasses.iter().peekable(),
-            glows: &self.glows,
-            glows_start: 0,
-            glows_iter: self.glows.iter().peekable(),
         }
     }
 }
@@ -208,7 +198,6 @@ pub(crate) enum PrimitiveKind {
     PolychromeSprite,
     Surface,
     Glass,
-    Glow,
 }
 
 pub(crate) enum PaintOperation {
@@ -227,7 +216,6 @@ pub(crate) enum Primitive {
     PolychromeSprite(PolychromeSprite),
     Surface(PaintSurface),
     Glass(Glass),
-    Glow(Glow),
 }
 
 impl Primitive {
@@ -241,7 +229,6 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.bounds,
             Primitive::Surface(surface) => &surface.bounds,
             Primitive::Glass(glass) => &glass.bounds,
-            Primitive::Glow(glow) => &glow.bounds,
         }
     }
 
@@ -255,7 +242,6 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
             Primitive::Glass(glass) => &glass.content_mask,
-            Primitive::Glow(glow) => &glow.content_mask,
         }
     }
 }
@@ -292,9 +278,6 @@ struct BatchIterator<'a> {
     glasses: &'a [Glass],
     glasses_start: usize,
     glasses_iter: Peekable<slice::Iter<'a, Glass>>,
-    glows: &'a [Glow],
-    glows_start: usize,
-    glows_iter: Peekable<slice::Iter<'a, Glow>>,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -325,7 +308,6 @@ impl<'a> Iterator for BatchIterator<'a> {
                 PrimitiveKind::Surface,
             ),
             (self.glasses_iter.peek().map(|g| g.order), PrimitiveKind::Glass),
-            (self.glows_iter.peek().map(|g| g.order), PrimitiveKind::Glow),
         ];
         orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
 
@@ -470,20 +452,6 @@ impl<'a> Iterator for BatchIterator<'a> {
                 self.glasses_start = end;
                 Some(PrimitiveBatch::Glass(&self.glasses[start..end]))
             }
-            PrimitiveKind::Glow => {
-                let start = self.glows_start;
-                let mut end = start + 1;
-                self.glows_iter.next();
-                while self
-                    .glows_iter
-                    .next_if(|g| (g.order, batch_kind) < max_order_and_kind)
-                    .is_some()
-                {
-                    end += 1;
-                }
-                self.glows_start = end;
-                Some(PrimitiveBatch::Glows(&self.glows[start..end]))
-            }
         }
     }
 }
@@ -512,7 +480,6 @@ pub(crate) enum PrimitiveBatch<'a> {
     Surfaces(&'a [PaintSurface]),
     /// Each batch samples everything drawn before it, so the renderer snapshots the frame first.
     Glass(&'a [Glass]),
-    Glows(&'a [Glow]),
 }
 
 /// A pane of glass: refracts, frosts and tints whatever was drawn under it in this frame.
@@ -543,35 +510,6 @@ pub(crate) struct Glass {
 impl From<Glass> for Primitive {
     fn from(glass: Glass) -> Self {
         Primitive::Glass(glass)
-    }
-}
-
-/// Additive light from a rounded-rect tube (neon): a hot core, a Gaussian halo and a long tail.
-/// `bounds` is the drawn quad: the tube's rect grown by `margin` for the halo.
-#[derive(Debug, Clone)]
-#[repr(C)]
-pub(crate) struct Glow {
-    pub order: DrawOrder,
-    pub margin: ScaledPixels,
-    pub bounds: Bounds<ScaledPixels>,
-    pub content_mask: ContentMask<ScaledPixels>,
-    pub corner_radii: Corners<ScaledPixels>,
-    pub color: Hsla,
-    /// Tube width, drawn inside the rect's edge. 0 = the whole rect emits.
-    pub thickness: ScaledPixels,
-    /// Halo sigma in device pixels.
-    pub radius: ScaledPixels,
-    pub intensity: f32,
-    /// 0 = steady; 1 = a failing neon tube (jitter, sizzle along the tube, dropouts).
-    pub flicker: f32,
-    /// Seconds, from the caller's clock; drives the flicker.
-    pub time: f32,
-    pub seed: f32,
-}
-
-impl From<Glow> for Primitive {
-    fn from(glow: Glow) -> Self {
-        Primitive::Glow(glow)
     }
 }
 

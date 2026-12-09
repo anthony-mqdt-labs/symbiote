@@ -1,6 +1,6 @@
 use super::metal_atlas::MetalAtlas;
 use crate::{
-    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, Glass, Glow, MonochromeSprite,
+    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, Glass, MonochromeSprite,
     PaintSurface,
     Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
     Surface, Underline, point, size,
@@ -111,7 +111,6 @@ pub(crate) struct MetalRenderer {
     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
     surfaces_pipeline_state: metal::RenderPipelineState,
     glass_pipeline_state: metal::RenderPipelineState,
-    glow_pipeline_state: metal::RenderPipelineState,
     /// Mipmapped copy of the frame so far, read by glass (level 0 = sharp, higher = frosted).
     backdrop_texture: Option<metal::Texture>,
     unit_vertices: metal::Buffer,
@@ -265,15 +264,6 @@ impl MetalRenderer {
             "glass_fragment",
             [metal::MTLBlendFactor::One, metal::MTLBlendFactor::Zero],
         );
-        // Glow is light: it adds and never darkens.
-        let glow_pipeline_state = build_blend_pipeline_state(
-            &device,
-            &library,
-            "glow",
-            "glow_vertex",
-            "glow_fragment",
-            [metal::MTLBlendFactor::One, metal::MTLBlendFactor::One],
-        );
 
         let command_queue = device.new_command_queue();
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone()));
@@ -294,7 +284,6 @@ impl MetalRenderer {
             polychrome_sprites_pipeline_state,
             surfaces_pipeline_state,
             glass_pipeline_state,
-            glow_pipeline_state,
             backdrop_texture: None,
             unit_vertices,
             instance_buffer_pool,
@@ -571,13 +560,6 @@ impl MetalRenderer {
                         command_encoder,
                     )
                 }
-                PrimitiveBatch::Glows(glows) => self.draw_glows(
-                    glows,
-                    instance_buffer,
-                    &mut instance_offset,
-                    viewport_size,
-                    command_encoder,
-                ),
             };
             if !ok {
                 command_encoder.end_encoding();
@@ -749,26 +731,8 @@ impl MetalRenderer {
         )
     }
 
-    fn draw_glows(
-        &self,
-        glows: &[Glow],
-        instance_buffer: &mut InstanceBuffer,
-        instance_offset: &mut usize,
-        viewport_size: Size<DevicePixels>,
-        command_encoder: &metal::RenderCommandEncoderRef,
-    ) -> bool {
-        self.draw_instanced(
-            &self.glow_pipeline_state,
-            glows,
-            instance_buffer,
-            instance_offset,
-            viewport_size,
-            command_encoder,
-        )
-    }
-
     /// One instanced unit-quad draw: vertices at 0, instances at 1 (vertex and fragment),
-    /// viewport size at 2. Glass and glow share this layout (`GlassInputIndex`, `GlowInputIndex`).
+    /// viewport size at 2. Glass uses this layout (`GlassInputIndex`).
     fn draw_instanced<T>(
         &self,
         pipeline: &metal::RenderPipelineState,
@@ -1555,14 +1519,6 @@ enum GlassInputIndex {
     Glasses = 1,
     ViewportSize = 2,
     Backdrop = 3,
-}
-
-#[allow(dead_code)]
-#[repr(C)]
-enum GlowInputIndex {
-    Vertices = 0,
-    Glows = 1,
-    ViewportSize = 2,
 }
 
 #[repr(C)]
