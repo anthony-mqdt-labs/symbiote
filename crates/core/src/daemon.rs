@@ -241,7 +241,8 @@ pub fn run(root: PathBuf) -> io::Result<()> {
 
     let (tx, rx) = channel::<Msg>();
     spawn_accept(listener, tx.clone());
-    let _watcher = spawn_watcher(&root, tx.clone());
+    // A home has no task of its own, and watching it would report every track's saves here.
+    let _watcher = (!crate::home::is_home(&root)).then(|| spawn_watcher(&root, tx.clone())).flatten();
     let ttx = tx.clone();
     std::thread::spawn(move || {
         let mut last = Instant::now();

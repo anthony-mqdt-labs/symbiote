@@ -42,7 +42,7 @@ dotfiles. Pick a track when asked — Go is recommended.
 
 ### Switching tracks
 
-Open **View ▸ Choose Track…** (or **Switch Track…**), or click the track's name beside
+Open **View ▸ Choose Track…**, or click the track's name beside
 "Symbiote" at the top of the pane. Every track is listed; the one you are on says **Current**, and
 each track you have started shows how far you got ("Slice 3 of 10"). Click another track to
 switch to it. Nothing is asked and nothing is deleted:
