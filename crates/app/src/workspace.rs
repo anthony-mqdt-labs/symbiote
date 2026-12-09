@@ -682,17 +682,41 @@ impl WorkspaceView {
     /// starts with "/", then the input. Offline: the daemon's label instead.
     fn focus_region(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let shell = div().flex().flex_col().gap_2().px_3().py_2().border_t_1().border_color(rgb(RULE));
-        let (markdown, busy, input) = match self.s.view_focus(&self.input, self.input_focus.is_focused(window)) {
+        let (markdown, page, busy, input) = match self.s.view_focus(&self.input, self.input_focus.is_focused(window)) {
             FocusView::Offline { label } => return shell.child(div().p_2().rounded_md().border_1().border_color(rgb(RULE)).text_color(rgb(DIM)).child(label)),
-            FocusView::Online { markdown, busy, input } => (markdown, busy, input),
+            FocusView::Online { markdown, page, busy, input } => (markdown, page, busy, input),
         };
         let mut shell = shell;
         if !markdown.is_empty() || busy {
+            let (at, count) = page;
             let mut body = crate::markdown::render(&markdown, TEXT, DIM, mono_block, cx);
-            if busy {
+            if busy && at + 1 == count {
                 body = body.child(div().text_color(rgb(DIM)).child("…"));
             }
+            // Pages are sized to fit; the scroll only catches an underestimate.
             shell = shell.child(div().id("focus-reply").max_h(px(220.0)).overflow_y_scroll().pl_2().border_l_2().border_color(rgb(ASSISTANT)).child(body));
+            if count > 1 {
+                let turn = |id: &'static str, label: &'static str, to: Option<usize>, cx: &mut Context<Self>| {
+                    let b = button(id, label, if to.is_some() { TEXT } else { DIM });
+                    match to {
+                        Some(to) => b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.s.focus_page = to;
+                            cx.notify();
+                        })),
+                        None => b,
+                    }
+                };
+                shell = shell.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .child(turn("focus-prev", "‹ Back", at.checked_sub(1), cx))
+                        .child(div().text_color(rgb(DIM)).child(format!("{} of {}", at + 1, count)))
+                        .child(turn("focus-next", "Next ›", (at + 1 < count).then_some(at + 1), cx)),
+                );
+            }
         }
         if !input.commands.is_empty() {
             shell = shell.child(div().flex().flex_col().gap_1().children(input.commands.iter().map(|(c, what)| row(div().font_family(MONO).text_color(rgb(TEXT)).child(*c), div().text_color(rgb(DIM)).child(*what)))));

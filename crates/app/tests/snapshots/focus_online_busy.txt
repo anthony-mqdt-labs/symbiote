@@ -5,6 +5,10 @@
     },
     Online {
         markdown: "An **answer** with `code`",
+        page: (
+            0,
+            1,
+        ),
         busy: true,
         input: InputView {
             text: "Ask, or type / for commands",

@@ -104,7 +104,7 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("UiMsg.ConnectionStatus.error", "Header", "Line text, else \"Starting the symbiote daemon…\"", Wired(&["self.conn_error.clone().unwrap_or_else"])),
     // ── Focus ──
     e("UiMsg.SetFocus", "Focus", "Reply above the input at the bottom of the pane (Markdown)", Wired(&["UiMsg::SetFocus {"])),
-    e("UiMsg.SetFocus.text", "Focus", "Rendered Markdown answer/explanation, with an assistant-colour rule", Wired(&["markdown: self.focus_text.clone()", "crate::markdown::render(&markdown"])),
+    e("UiMsg.SetFocus.text", "Focus", "Rendered Markdown answer/explanation, with an assistant-colour rule; a long reply is split into pages that fit, with Back/Next and \"n of m\" instead of a scroll box", Wired(&["reply_pages(&self.focus_text)", "crate::markdown::render(&markdown", "\"focus-next\""])),
     e("UiMsg.SetFocus.busy", "Focus", "\"…\" while the model is working", Wired(&["busy: self.focus_busy", "if busy {"])),
     e("ClientMsg.Input", "Focus", "Enter in the bottom input (\"Ask, or type / for commands\"; Tier 1 only) sends the text or slash command; Show hint sends `/hint` at any tier", Wired(&["ClientMsg::Input { text }"])),
     e("Slash./hint", "Focus", "\"Show hint\" button under the task's Next line, any tier, until the hint shows or the probe is green; a click opens the drawer on Help. Tier 0: the slice hint at once; Tier 1: the model's nudge first, the slice hint on the second. Also typed; listed under the input when it starts with /", Wired(&["/hint", "SLASH_COMMANDS.iter()", "label: \"Show hint\"", "s.show_hint.clone()", "ClientMsg::Input { text } if text == \"/hint\" => Some(DrawerTab::Help)"])),
