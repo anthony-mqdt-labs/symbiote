@@ -60,15 +60,34 @@ fn hex(t: Tone) -> u32 {
     }
 }
 
-/// Status band (fill, text) by probe tone. White on red/green; dark text on amber for contrast.
+/// Status band (tint, text) by probe tone. The band is mostly see-through (`BAND_TINT` of its
+/// colour), so its text is light on every tone.
 fn band_colors(t: Tone) -> (u32, u32) {
     match t {
         Tone::Red => (BAND_RED, WHITE),
         Tone::Green => (BAND_GREEN, WHITE),
-        Tone::Amber => (AMBER, PANEL),
+        Tone::Amber => (AMBER, WHITE),
         _ => (RULE, TEXT),
     }
 }
+
+/// How much of the band's colour shows: a little, so the neon word carries the state.
+const BAND_TINT: f32 = 0.18;
+
+/// The status word's neon: (colour, flickering). A failing probe is the alarm; passing and
+/// working glow steady; "Not run yet" is plain text.
+fn band_neon(t: Tone) -> Option<(u32, bool)> {
+    match t {
+        Tone::Red => Some((RED, true)),
+        Tone::Green => Some((GREEN, false)),
+        Tone::Amber => Some((AMBER, false)),
+        _ => None,
+    }
+}
+
+/// Redraw interval while the failing word flickers: the flicker is computed from the clock in
+/// the shader, so ~12 redraws a second are enough (every frame cost 20-30% CPU on neon-banners).
+const SIZZLE_TICK: std::time::Duration = std::time::Duration::from_millis(80);
 
 /// Switch for a Settings toggle: flat track, square-ish knob (small radii, per the visual style).
 fn switch(on: bool) -> Div {
@@ -122,6 +141,8 @@ pub struct WorkspaceView {
     track_label: Option<String>,
     /// The Courses window's custom courses (home.rs), read from disk when it opens or changes.
     courses: Vec<(String, symbiote_core::home::Course, Option<symbiote_core::home::Progress>)>,
+    /// Redraw ticks while the band's word flickers (see `render`); `None` when it doesn't.
+    sizzle: Option<gpui::Task<()>>,
     /// The Courses window's one text field: the new course's brief, or a course being renamed.
     course_edit: Option<(CourseEdit, String)>,
 }
@@ -380,6 +401,7 @@ impl WorkspaceView {
             track_label: None,
             courses: vec![],
             course_edit: None,
+            sizzle: None,
         }
     }
 
@@ -489,6 +511,11 @@ impl WorkspaceView {
 
     fn send(&self, m: ClientMsg) {
         self.client.send(m);
+    }
+
+    /// main.rs: this pane went out of sight. Its flicker stops ticking (`render` restarts it).
+    pub fn hidden(&mut self) {
+        self.sizzle = None;
     }
 
     /// main.rs, after a switch: e.g. StartTrack for the track just opened.
@@ -1103,9 +1130,13 @@ impl WorkspaceView {
             .gap_2()
             .px_3()
             .py_3()
-            .bg(rgb(fill))
-            .text_color(rgb(fg))
-            .child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(band.status)).child(on_band(self.action(band.run, fg, cx))));
+            .bg(rgba_of(fill, BAND_TINT))
+            .text_color(rgb(fg));
+        let word = match band_neon(band.tone) {
+            Some((color, alarm)) => effects::neon_text(band.status, color, alarm),
+            None => div().child(band.status),
+        };
+        b = b.child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(word)).child(on_band(self.action(band.run, fg, cx))));
         if let Some(probe) = band.probe_cmd {
             let copy = probe.clone();
             // At 520 px the command takes what the button leaves, and wraps.
@@ -1486,6 +1517,18 @@ impl Render for WorkspaceView {
         if let Some(message) = self.s.view_connection() {
             // Daemon down: a quiet amber notice under the header.
             root = root.child(div().mx_3().mb_2().px_3().py_2().rounded(px(3.0)).border_1().border_color(rgba_of(AMBER, 0.45)).bg(rgba_of(AMBER, 0.10)).text_color(rgb(AMBER)).child(message));
+        }
+        let alarm = self.s.view_task(Instant::now()).is_some_and(|t| band_neon(t.band.tone).is_some_and(|(_, flicker)| flicker));
+        // Dropping the task stops the ticks when the alarm ends.
+        if alarm != self.sizzle.is_some() {
+            self.sizzle = alarm.then(|| {
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(SIZZLE_TICK).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                })
+            });
         }
         root = root.children(self.band(cx));
         // The band on top and Focus at the bottom stay put. The middle can scroll, but a normal

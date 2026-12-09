@@ -127,6 +127,9 @@ impl Root {
         s.terminal.update(cx, |t, _| t.shown_in(window));
         for (k, other) in &self.sessions {
             other.terminal.update(cx, |t, _| t.set_shown(*k == dir));
+            if *k != dir {
+                other.workspace.update(cx, |w, _| w.hidden());
+            }
         }
         window.set_window_title(&terminal::title_for_root(&dir));
         log("info", "track_switched", json!({"from": from, "to": dir, "new_session": fresh, "sessions": self.sessions.len(), "ms": started.elapsed().as_millis() as u64}));
