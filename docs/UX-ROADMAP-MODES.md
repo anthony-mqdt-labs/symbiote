@@ -22,14 +22,18 @@ them), no confirm prompts, and the terminal's shell keeps running while a mode i
   size remembered; ⌘0, ⌘= / ⌘-, Esc once clicked, also in the View menu), long Focus replies paged
   (Back / Next), the glossary and the checkpoint quiz as modals.
 - Glass: translucent window with a WindowServer blur (the macOS 27 fix is in the GPUI fork),
-  hard-edged glass on modals. The status band is a solid fill and the daemon-down notice a flat
-  amber box.
+  hard-edged glass on modals. The daemon-down notice is a flat amber box.
+- Status band (2026-12-09, operator's request): an 18% tint of its colour, with the status word
+  lit as neon: the letters at ~86% opacity plus a grainy glow of their own shape
+  (`Window::paint_glyph_glow` in the GPUI fork, Metal only). Failing flickers and redraws ~12/s,
+  only while its pane is on screen; Passing, Running and Verifying glow steady. Not yet judged by
+  eye; glow radius, intensity, tint and flicker are one constant each.
+- The assistant tier pill sits under the Focus input (it used to be in the header).
 - Phase 3 check: the app logs `pane_overflow` when the pane's middle or a reply page has to scroll;
   `scripts/replay-gallery.py` (smoke or full) fails on it. All three recorded journeys pass at the
   default 1440×900.
-- Neon: moved to the `neon-banners` branch (2026-12-09), the glow shader in the GPUI fork
-  included, and the banners went back to a plain design. On that branch, redraws are throttled to
-  ~12/s while a band sizzles: 6% CPU in a release build, against 20–30% when it redrew every frame.
+- The tube-glow banners stay on the `neon-banners` branch; the neon word above is a separate,
+  glyph-shaped glow.
 - Not checked by eye yet: ⌘-scroll zoom on the map, and each menu shortcut pressed as a key
   (background control can't send ⌘ keys; the View menu's map items were checked via the menu).
 
@@ -45,6 +49,10 @@ them), no confirm prompts, and the terminal's shell keeps running while a mode i
 - **Terminal:** one session per track (shell, pane, daemon connection), kept alive while hidden.
   A shell can only change folder by having `cd` typed into it, which the rules forbid; the operator
   chose this over closing the old shell (2026-12-09).
+- **Courses** (View ▸ Courses…): create a custom course any time (its own fresh folder; needs an
+  assistant), and Open, Rename, Show in Finder, Start over, Archive / Restore. A course keeps
+  `.symbiote/course.json` (brief, title, archived). Archive only hides it: an open session's
+  folder never moves and nothing is deleted.
 - **Entry points:** View ▸ Choose Track…, the header's quiet `<track> ▾` link,
   and the "No track yet" call to action. The modal lists every track (Current pill, "Slice n of m").
 - **Logs:** `track_switch_requested`, `track_switched` (app), `root_migrated`,
