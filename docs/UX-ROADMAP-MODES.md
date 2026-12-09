@@ -33,6 +33,25 @@ them), no confirm prompts, and the terminal's shell keeps running while a mode i
 - Not checked by eye yet: ⌘-scroll zoom on the map, and each menu shortcut pressed as a key
   (background control can't send ⌘ keys; the View menu's map items were checked via the menu).
 
+## Track switching (2026-12-09, branch `track-switching`)
+
+- **Layout:** one folder per track under the home (`~/Symbiote/<track>/`, `crates/core/src/home.rs`).
+  The home's `.symbiote/home.json` marks it and names the track last open. A pre-switching
+  `~/Symbiote` holding one track moves into `<home>/<track>/` once, by renames, resumable, never
+  over an existing folder and never while a daemon serves it (then switching is off for that run).
+- **Daemon:** one per folder, unchanged. Re-rooting one daemon would mean resetting its per-root
+  state, its watcher and its socket (which lives in the root), and the shell's hooks would still
+  point at the old socket. A daemon refuses to scaffold into a home.
+- **Terminal:** one session per track (shell, pane, daemon connection), kept alive while hidden.
+  A shell can only change folder by having `cd` typed into it, which the rules forbid; the operator
+  chose this over closing the old shell (2026-12-09).
+- **Entry points:** View ▸ Choose Track… and Switch Track…, the header's quiet `<track> ▾` link,
+  and the "No track yet" call to action. The modal lists every track (Current pill, "Slice n of m").
+- **Logs:** `track_switch_requested`, `track_switched` (app), `root_migrated`,
+  `root_migration_deferred`, `root_migration_failed`, `track_start_in_home`.
+- Open: the home's own session (the shell opened before any track existed) stays alive but has
+  no row to return to; a custom course can only be started from a window with no track.
+
 ## What was there before (2026-12-08, start)
 
 - **No menu bar, actions or key bindings.** `main.rs` opens one window and no `set_menus`,
