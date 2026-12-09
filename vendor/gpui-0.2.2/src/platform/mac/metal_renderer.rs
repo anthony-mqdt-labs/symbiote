@@ -1,6 +1,6 @@
 use super::metal_atlas::MetalAtlas;
 use crate::{
-    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, Glass, MonochromeSprite,
+    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, Glass,
     PaintSurface,
     Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
     Surface, Underline, point, size,
@@ -111,6 +111,7 @@ pub(crate) struct MetalRenderer {
     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
     surfaces_pipeline_state: metal::RenderPipelineState,
     glass_pipeline_state: metal::RenderPipelineState,
+    glyph_glow_pipeline_state: metal::RenderPipelineState,
     /// Mipmapped copy of the frame so far, read by glass (level 0 = sharp, higher = frosted).
     backdrop_texture: Option<metal::Texture>,
     unit_vertices: metal::Buffer,
@@ -264,6 +265,15 @@ impl MetalRenderer {
             "glass_fragment",
             [metal::MTLBlendFactor::One, metal::MTLBlendFactor::Zero],
         );
+        // Neon is light: it adds and never darkens.
+        let glyph_glow_pipeline_state = build_blend_pipeline_state(
+            &device,
+            &library,
+            "glyph_glow",
+            "glyph_glow_vertex",
+            "glyph_glow_fragment",
+            [metal::MTLBlendFactor::One, metal::MTLBlendFactor::One],
+        );
 
         let command_queue = device.new_command_queue();
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone()));
@@ -284,6 +294,7 @@ impl MetalRenderer {
             polychrome_sprites_pipeline_state,
             surfaces_pipeline_state,
             glass_pipeline_state,
+            glyph_glow_pipeline_state,
             backdrop_texture: None,
             unit_vertices,
             instance_buffer_pool,
@@ -511,10 +522,20 @@ impl MetalRenderer {
                     viewport_size,
                     command_encoder,
                 ),
+                PrimitiveBatch::GlyphGlows { texture_id, glows } => self.draw_atlas_instances(
+                    &self.glyph_glow_pipeline_state,
+                    texture_id,
+                    glows,
+                    instance_buffer,
+                    &mut instance_offset,
+                    viewport_size,
+                    command_encoder,
+                ),
                 PrimitiveBatch::MonochromeSprites {
                     texture_id,
                     sprites,
-                } => self.draw_monochrome_sprites(
+                } => self.draw_atlas_instances(
+                    &self.monochrome_sprites_pipeline_state,
                     texture_id,
                     sprites,
                     instance_buffer,
@@ -1049,10 +1070,14 @@ impl MetalRenderer {
         true
     }
 
-    fn draw_monochrome_sprites(
+    /// Instances that sample one atlas texture with the sprite layout (`SpriteInputIndex`):
+    /// monochrome glyphs, and the neon glow around them.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_atlas_instances<T>(
         &self,
+        pipeline: &metal::RenderPipelineState,
         texture_id: AtlasTextureId,
-        sprites: &[MonochromeSprite],
+        sprites: &[T],
         instance_buffer: &mut InstanceBuffer,
         instance_offset: &mut usize,
         viewport_size: Size<DevicePixels>,
@@ -1077,7 +1102,7 @@ impl MetalRenderer {
             DevicePixels(texture.width() as i32),
             DevicePixels(texture.height() as i32),
         );
-        command_encoder.set_render_pipeline_state(&self.monochrome_sprites_pipeline_state);
+        command_encoder.set_render_pipeline_state(pipeline);
         command_encoder.set_vertex_buffer(
             SpriteInputIndex::Vertices as u64,
             Some(&self.unit_vertices),
@@ -1491,6 +1516,16 @@ enum UnderlineInputIndex {
     Vertices = 0,
     Underlines = 1,
     ViewportSize = 2,
+}
+
+#[allow(dead_code)] // the shader's names for the sprite layout, which the glyph glow shares
+#[repr(C)]
+enum GlyphGlowInputIndex {
+    Vertices = 0,
+    Glows = 1,
+    ViewportSize = 2,
+    AtlasTextureSize = 3,
+    AtlasTexture = 4,
 }
 
 #[repr(C)]

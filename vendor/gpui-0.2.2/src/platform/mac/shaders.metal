@@ -1344,3 +1344,100 @@ fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
   float4 under = backdrop.sample(backdrop_sampler, p * inv_size, level(0.0));
   return mix(under, color, coverage);
 }
+
+// --- Neon text (Symbiote fork) ------------------------------------------------------------
+// Light around a glyph: a Gaussian halo of the glyph's own atlas mask, with grain, plus a hot
+// core on the glyph itself. The quad is the glyph's raster bounds grown by `margin` device
+// pixels, which map 1:1 to atlas texels; taps outside the glyph's own tile read as empty, so a
+// neighbouring glyph in the atlas never bleeds in. Drawn additively (light never darkens).
+
+struct GlyphGlowVertexOutput {
+  float4 position [[position]];
+  float2 texel;
+  uint id [[flat]];
+  float clip_distance [[clip_distance]][4];
+};
+
+struct GlyphGlowFragmentInput {
+  float4 position [[position]];
+  float2 texel;
+  uint id [[flat]];
+};
+
+vertex GlyphGlowVertexOutput glyph_glow_vertex(
+    uint unit_vertex_id [[vertex_id]], uint glow_id [[instance_id]],
+    constant float2 *unit_vertices [[buffer(GlyphGlowInputIndex_Vertices)]],
+    constant GlyphGlow *glows [[buffer(GlyphGlowInputIndex_Glows)]],
+    constant Size_DevicePixels *viewport_size [[buffer(GlyphGlowInputIndex_ViewportSize)]]) {
+  float2 unit_vertex = unit_vertices[unit_vertex_id];
+  GlyphGlow g = glows[glow_id];
+  float4 device_position = to_device_position(unit_vertex, g.bounds, viewport_size);
+  float4 clip = distance_from_clip_rect(unit_vertex, g.bounds, g.content_mask.bounds);
+  float2 tile_origin = float2(g.tile.bounds.origin.x, g.tile.bounds.origin.y);
+  float2 texel = tile_origin - g.margin + unit_vertex * float2(g.bounds.size.width, g.bounds.size.height);
+  return GlyphGlowVertexOutput{device_position, texel, glow_id, {clip.x, clip.y, clip.z, clip.w}};
+}
+
+float glyph_mask(texture2d<float> atlas, float2 texel, float2 lo, float2 hi) {
+  if (any(texel < lo) || any(texel >= hi)) {
+    return 0.0;
+  }
+  return atlas.read(uint2(texel)).a;
+}
+
+float neon_hash11(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+
+float neon_hash21(float2 p) { return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+
+float neon_noise11(float x) {
+  float i = floor(x);
+  float f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(neon_hash11(i), neon_hash11(i + 1.0), f);
+}
+
+// A neon tube's brightness at time t: fast hum, a sizzle that crawls along the sign, and now and
+// then a stutter (about one 250 ms window in seven drops out in bursts). `amount` 0 = steady.
+float neon_flicker(float t, float seed, float along, float amount) {
+  if (amount <= 0.0) {
+    return 1.0;
+  }
+  float hum = 0.9 + 0.1 * neon_noise11(t * 37.0 + seed * 13.0);
+  float sizzle = 0.8 + 0.2 * neon_noise11(along - t * 14.0 + seed * 7.0);
+  float stutter_on = step(0.86, neon_hash11(floor(t * 4.0) * 1.7 + seed));
+  float stutter = mix(1.0, 0.25 + 0.75 * step(0.45, neon_hash11(floor(t * 38.0) + seed)), stutter_on);
+  return mix(1.0, hum * sizzle * stutter, amount);
+}
+
+fragment float4 glyph_glow_fragment(GlyphGlowFragmentInput input [[stage_in]],
+                                    constant GlyphGlow *glows [[buffer(GlyphGlowInputIndex_Glows)]],
+                                    texture2d<float> atlas [[texture(GlyphGlowInputIndex_AtlasTexture)]]) {
+  GlyphGlow g = glows[input.id];
+  float2 lo = float2(g.tile.bounds.origin.x, g.tile.bounds.origin.y);
+  float2 hi = lo + float2(g.tile.bounds.size.width, g.tile.bounds.size.height);
+  float s = max(g.radius, 0.5);
+
+  // Gaussian-weighted taps on rings out to ~2.5 sigma, each ring turned so the taps interleave.
+  float sum = glyph_mask(atlas, input.texel, lo, hi);
+  float weight = 1.0;
+  for (int ring = 1; ring <= 4; ring++) {
+    float r = s * 0.62 * float(ring);
+    float w = exp(-r * r / (2.0 * s * s));
+    for (int k = 0; k < 12; k++) {
+      float a = (float(k) + 0.5 * float(ring)) * 0.5235988;
+      sum += glyph_mask(atlas, input.texel + r * float2(cos(a), sin(a)), lo, hi) * w;
+      weight += w;
+    }
+  }
+  float halo = saturate(sum / weight * 2.2);
+  // A little grain, as in gas-lit glass, fixed to the screen so it doesn't crawl when still.
+  halo *= 0.82 + 0.18 * neon_hash21(floor(input.position.xy * 0.5));
+  float core = glyph_mask(atlas, input.texel, lo, hi);
+
+  float flick = neon_flicker(g.time, g.seed, input.position.x / 24.0, g.flicker);
+  float4 color = hsla_to_rgba(g.color);
+  float energy = g.intensity * flick * color.a;
+  float3 hot = mix(color.rgb, float3(1.0), 0.5);
+  float3 light = (color.rgb * halo + hot * core * 0.45) * energy;
+  return float4(light, saturate((halo * 0.6 + core * 0.4) * energy) * 0.5);
+}
