@@ -6,6 +6,7 @@ pub mod config;
 pub mod control;
 pub mod daemon;
 pub mod graph;
+pub mod home;
 pub mod llm;
 pub mod model;
 pub mod shell;

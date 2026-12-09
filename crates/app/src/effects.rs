@@ -1,8 +1,8 @@
-//! Glass, painted by the vendored GPUI fork (`Window::paint_glass`). `glass` is an absolutely
-//! positioned `canvas` that fills its parent: put it as the parent's FIRST child (it must paint
-//! before the content on it).
+//! Glass and neon text, painted by the vendored GPUI fork (`Window::paint_glass`,
+//! `Window::paint_glyph_glow`). `glass` is an absolutely positioned `canvas` that fills its
+//! parent: put it as the parent's FIRST child (it must paint before the content on it).
 
-use gpui::{canvas, div, prelude::*, px, Corners, Div, GlassStyle, Hsla, Pixels, Window};
+use gpui::{canvas, div, point, prelude::*, px, Corners, Div, GlassStyle, Hsla, Pixels, TextGlow, TextRun, Window};
 use std::time::Instant;
 
 /// Window transparency: how much of the desktop's blur shows through each surface (alpha of
@@ -38,6 +38,33 @@ pub fn scrim_glass(fade: f32) -> GlassStyle {
 pub fn ramp(from: Instant, secs: f32) -> (f32, bool) {
     let t = (from.elapsed().as_secs_f32() / secs).min(1.0);
     (1.0 - (1.0 - t).powi(3), t < 1.0)
+}
+
+/// Seconds since the first call: the clock the neon flicker runs on.
+fn now() -> f32 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f32()
+}
+
+/// A word lit like a neon sign: the letters in `color`, a little see-through, with a grainy glow
+/// of their own shape around them. `alarm` makes it flicker (the caller redraws ~12/s then).
+/// The glyphs are ordinary text (so it sizes and reads like any label); a canvas over them shapes
+/// the same text with the inherited style and adds the light glyph by glyph.
+pub fn neon_text(text: &'static str, color: u32, alarm: bool) -> Div {
+    let lit = layer(move |b, w| {
+        let style = w.text_style();
+        let size = style.font_size.to_pixels(w.rem_size());
+        let run = TextRun { len: text.len(), font: style.font(), color: style.color, background_color: None, underline: None, strikethrough: None };
+        let line = w.text_system().shape_line(text.into(), size, &[run], None);
+        let baseline = (style.line_height_in_pixels(w.rem_size()) - line.ascent - line.descent) / 2.0 + line.ascent;
+        let glow = TextGlow { color: gpui::rgb(color).into(), radius: px(5.0), intensity: if alarm { 1.15 } else { 0.9 }, flicker: if alarm { 0.8 } else { 0.0 }, time: now(), seed: 3.0 };
+        for r in &line.runs {
+            for g in &r.glyphs {
+                let _ = w.paint_glyph_glow(point(b.origin.x + g.position.x, b.origin.y + baseline), r.font_id, g.id, size, glow);
+            }
+        }
+    });
+    div().relative().text_color(rgba_of(color, 0.86)).child(text).child(lit)
 }
 
 #[cfg(test)]

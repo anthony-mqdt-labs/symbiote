@@ -33,6 +33,7 @@ pub(crate) struct Scene {
     pub(crate) polychrome_sprites: Vec<PolychromeSprite>,
     pub(crate) surfaces: Vec<PaintSurface>,
     pub(crate) glasses: Vec<Glass>,
+    pub(crate) glyph_glows: Vec<GlyphGlow>,
 }
 
 impl Scene {
@@ -48,6 +49,7 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.glasses.clear();
+        self.glyph_glows.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -115,6 +117,10 @@ impl Scene {
                 glass.order = order;
                 self.glasses.push(glass.clone());
             }
+            Primitive::GlyphGlow(glow) => {
+                glow.order = order;
+                self.glyph_glows.push(glow.clone());
+            }
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
@@ -141,6 +147,7 @@ impl Scene {
             .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
         self.surfaces.sort_by_key(|surface| surface.order);
         self.glasses.sort_by_key(|glass| glass.order);
+        self.glyph_glows.sort_by_key(|g| (g.order, g.tile.tile_id));
     }
 
     #[cfg_attr(
@@ -176,6 +183,9 @@ impl Scene {
             glasses: &self.glasses,
             glasses_start: 0,
             glasses_iter: self.glasses.iter().peekable(),
+            glyph_glows: &self.glyph_glows,
+            glyph_glows_start: 0,
+            glyph_glows_iter: self.glyph_glows.iter().peekable(),
         }
     }
 }
@@ -198,6 +208,7 @@ pub(crate) enum PrimitiveKind {
     PolychromeSprite,
     Surface,
     Glass,
+    GlyphGlow,
 }
 
 pub(crate) enum PaintOperation {
@@ -216,6 +227,7 @@ pub(crate) enum Primitive {
     PolychromeSprite(PolychromeSprite),
     Surface(PaintSurface),
     Glass(Glass),
+    GlyphGlow(GlyphGlow),
 }
 
 impl Primitive {
@@ -229,6 +241,7 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.bounds,
             Primitive::Surface(surface) => &surface.bounds,
             Primitive::Glass(glass) => &glass.bounds,
+            Primitive::GlyphGlow(g) => &g.bounds,
         }
     }
 
@@ -242,6 +255,7 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
             Primitive::Glass(glass) => &glass.content_mask,
+            Primitive::GlyphGlow(g) => &g.content_mask,
         }
     }
 }
@@ -278,6 +292,9 @@ struct BatchIterator<'a> {
     glasses: &'a [Glass],
     glasses_start: usize,
     glasses_iter: Peekable<slice::Iter<'a, Glass>>,
+    glyph_glows: &'a [GlyphGlow],
+    glyph_glows_start: usize,
+    glyph_glows_iter: Peekable<slice::Iter<'a, GlyphGlow>>,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -308,6 +325,7 @@ impl<'a> Iterator for BatchIterator<'a> {
                 PrimitiveKind::Surface,
             ),
             (self.glasses_iter.peek().map(|g| g.order), PrimitiveKind::Glass),
+            (self.glyph_glows_iter.peek().map(|g| g.order), PrimitiveKind::GlyphGlow),
         ];
         orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
 
@@ -452,6 +470,21 @@ impl<'a> Iterator for BatchIterator<'a> {
                 self.glasses_start = end;
                 Some(PrimitiveBatch::Glass(&self.glasses[start..end]))
             }
+            PrimitiveKind::GlyphGlow => {
+                let texture_id = self.glyph_glows_iter.peek().unwrap().tile.texture_id;
+                let start = self.glyph_glows_start;
+                let mut end = start + 1;
+                self.glyph_glows_iter.next();
+                while self
+                    .glyph_glows_iter
+                    .next_if(|g| (g.order, batch_kind) < max_order_and_kind && g.tile.texture_id == texture_id)
+                    .is_some()
+                {
+                    end += 1;
+                }
+                self.glyph_glows_start = end;
+                Some(PrimitiveBatch::GlyphGlows { texture_id, glows: &self.glyph_glows[start..end] })
+            }
         }
     }
 }
@@ -480,6 +513,39 @@ pub(crate) enum PrimitiveBatch<'a> {
     Surfaces(&'a [PaintSurface]),
     /// Each batch samples everything drawn before it, so the renderer snapshots the frame first.
     Glass(&'a [Glass]),
+    /// Neon light around text glyphs, sampled from the glyph atlas (Metal only).
+    GlyphGlows {
+        texture_id: AtlasTextureId,
+        glows: &'a [GlyphGlow],
+    },
+}
+
+/// Additive neon light around one glyph (a lit sign's tube): a blurred halo of the glyph's own
+/// shape with a little grain, plus a hot core on the glyph. `bounds` is the glyph's raster
+/// bounds grown by `margin`; the atlas tile is the glyph's, as in [`MonochromeSprite`].
+#[derive(Debug, Clone)]
+#[repr(C)]
+pub(crate) struct GlyphGlow {
+    pub order: DrawOrder,
+    pub margin: ScaledPixels,
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: ContentMask<ScaledPixels>,
+    pub color: Hsla,
+    pub tile: AtlasTile,
+    /// Halo sigma in device pixels.
+    pub radius: ScaledPixels,
+    pub intensity: f32,
+    /// 0 = steady; 1 = a failing tube (hum, sizzle, dropouts).
+    pub flicker: f32,
+    /// Seconds, from the caller's clock; drives the flicker.
+    pub time: f32,
+    pub seed: f32,
+}
+
+impl From<GlyphGlow> for Primitive {
+    fn from(g: GlyphGlow) -> Self {
+        Primitive::GlyphGlow(g)
+    }
 }
 
 /// A pane of glass: refracts, frosts and tints whatever was drawn under it in this frame.

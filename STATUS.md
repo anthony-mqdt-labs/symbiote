@@ -29,6 +29,10 @@ All work listed here is committed on local main (aaac335, 2026-11-29).
 - **Two tiers**: Tier 1 (`spark` / OpenAI-compatible) with JIT compilation, persona state machine,
   two-axis review, `/wait-what` `/hint` `/mock` `/next` `/retro`; Tier 0 deterministic drills,
   quizzes, lessons and static checks, with automatic fallback and recovery.
+- **Tracks and courses** (2026-12-09): one project folder per track under `~/Symbiote/`
+  (`crates/core/src/home.rs`), a one-time move of a single-track `~/Symbiote`, one live session
+  (shell, pane, daemon) per track, Choose Track with progress, and a Courses window for custom
+  courses. See docs/UX-ROADMAP-MODES.md "Track switching".
 - **Content**: 3 bundled tracks (Go, Rust, TS: 10 slices each incl. Ring 4) in TOML; every slice has a practice-only quiz for offline Practice.
 - **Recent hardening**: outbound message queueing on socket loss, quiz-answer replay dedupe,
   static-check convergence on greens/saves, real JIT cancel flag, raw-path socket keys,

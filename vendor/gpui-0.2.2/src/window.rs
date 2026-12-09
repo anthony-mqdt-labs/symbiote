@@ -3029,6 +3029,51 @@ impl Window {
         Ok(())
     }
 
+    /// Paint neon light around a glyph (the glyph itself is painted by [`Self::paint_glyph`]):
+    /// additive, so it brightens what is under it and never darkens. Animate a flicker by passing a
+    /// moving `time` and redrawing. Metal only; other backends draw nothing.
+    ///
+    /// The y component of the origin is the baseline of the glyph.
+    pub fn paint_glyph_glow(&mut self, origin: Point<Pixels>, font_id: FontId, glyph_id: GlyphId, font_size: Pixels, glow: TextGlow) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+        let opacity = self.element_opacity();
+        let scale_factor = self.scale_factor();
+        let glyph_origin = origin.scale(scale_factor);
+        let subpixel_variant = Point {
+            x: (glyph_origin.x.0.fract() * SUBPIXEL_VARIANTS_X as f32).floor() as u8,
+            y: (glyph_origin.y.0.fract() * SUBPIXEL_VARIANTS_Y as f32).floor() as u8,
+        };
+        let params = RenderGlyphParams { font_id, glyph_id, font_size, subpixel_variant, scale_factor, is_emoji: false };
+        let raster_bounds = self.text_system().raster_bounds(&params)?;
+        if raster_bounds.is_zero() {
+            return Ok(());
+        }
+        let tile = self
+            .sprite_atlas
+            .get_or_insert_with(&params.clone().into(), &mut || {
+                let (size, bytes) = self.text_system().rasterize_glyph(&params)?;
+                Ok(Some((size, Cow::Owned(bytes))))
+            })?
+            .expect("Callback above only errors or returns Some");
+        let glyph_bounds = Bounds { origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into), size: tile.bounds.size.map(Into::into) };
+        // The halo falls to nothing by ~3 sigma; whole device pixels keep texels aligned.
+        let margin = ScaledPixels((glow.radius.0 * scale_factor * 3.0).ceil());
+        self.next_frame.scene.insert_primitive(crate::scene::GlyphGlow {
+            order: 0,
+            margin,
+            bounds: glyph_bounds.dilate(margin),
+            content_mask: self.content_mask().scale(scale_factor),
+            color: glow.color,
+            tile,
+            radius: ScaledPixels(glow.radius.0 * scale_factor),
+            intensity: glow.intensity * opacity,
+            flicker: glow.flicker,
+            time: glow.time,
+            seed: glow.seed,
+        });
+        Ok(())
+    }
+
     /// Paints an emoji glyph into the scene for the next frame at the current z-index.
     ///
     /// The y component of the origin is the baseline of the glyph.
@@ -5130,6 +5175,23 @@ pub fn outline(
         border_color: border_color.into(),
         border_style,
     }
+}
+
+/// How [`Window::paint_glyph_glow`] lights a glyph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextGlow {
+    /// Light colour.
+    pub color: Hsla,
+    /// Halo sigma.
+    pub radius: Pixels,
+    /// Brightness multiplier, around 0..2.
+    pub intensity: f32,
+    /// 0 = steady; 1 = a failing neon tube.
+    pub flicker: f32,
+    /// Seconds from the caller's clock; drives the flicker.
+    pub time: f32,
+    /// Decorrelates the flicker of glyphs that share a clock.
+    pub seed: f32,
 }
 
 /// How [`Window::paint_glass`] treats the pixels under it.

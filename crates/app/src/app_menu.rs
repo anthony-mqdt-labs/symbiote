@@ -15,6 +15,7 @@ actions!(
         About,
         OpenSettings,
         ChooseTrack,
+        OpenCourses,
         Hide,
         HideOthers,
         ShowAll,
@@ -88,6 +89,7 @@ pub fn install(cx: &mut App) {
             name: "View".into(),
             items: vec![
                 MenuItem::action("Choose Track…", ChooseTrack),
+                MenuItem::action("Courses…", OpenCourses),
                 MenuItem::action("Toggle Drawer", ToggleDrawer),
                 MenuItem::separator(),
                 // Enabled while the map card has the keyboard (after a click on it).

@@ -1,0 +1,36 @@
+PickerView {
+    message: Some(
+        "Switching tracks needs this project in its own folder, and Symbiote could not move it yet (another Symbiote window may be using it). Quit Symbiote and open it again to retry.",
+    ),
+    tracks: [
+        TrackRow {
+            title: "go track",
+            goal: "go capstone",
+            recommended: true,
+            folder: "go",
+            start: Some(
+                StartTrack {
+                    track: "go",
+                },
+            ),
+            progress: Some(
+                "Slice 3 of 10",
+            ),
+            current: true,
+        },
+        TrackRow {
+            title: "rust track",
+            goal: "rust capstone",
+            recommended: false,
+            folder: "rust",
+            start: Some(
+                StartTrack {
+                    track: "rust",
+                },
+            ),
+            progress: None,
+            current: false,
+        },
+    ],
+    custom_hint: None,
+}

@@ -304,7 +304,7 @@ impl DirectXRenderer {
                 } => self.draw_polychrome_sprites(texture_id, sprites),
                 PrimitiveBatch::Surfaces(surfaces) => self.draw_surfaces(surfaces),
                 // Glass is Metal-only in this fork; other backends skip them.
-                PrimitiveBatch::Glass(_) => Ok(()),
+                PrimitiveBatch::Glass(_) | PrimitiveBatch::GlyphGlows { .. } => Ok(()),
             }.context(format!("scene too large: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
                     scene.paths.len(),
                     scene.shadows.len(),

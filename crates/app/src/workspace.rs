@@ -60,15 +60,34 @@ fn hex(t: Tone) -> u32 {
     }
 }
 
-/// Status band (fill, text) by probe tone. White on red/green; dark text on amber for contrast.
+/// Status band (tint, text) by probe tone. The band is mostly see-through (`BAND_TINT` of its
+/// colour), so its text is light on every tone.
 fn band_colors(t: Tone) -> (u32, u32) {
     match t {
         Tone::Red => (BAND_RED, WHITE),
         Tone::Green => (BAND_GREEN, WHITE),
-        Tone::Amber => (AMBER, PANEL),
+        Tone::Amber => (AMBER, WHITE),
         _ => (RULE, TEXT),
     }
 }
+
+/// How much of the band's colour shows: a little, so the neon word carries the state.
+const BAND_TINT: f32 = 0.18;
+
+/// The status word's neon: (colour, flickering). A failing probe is the alarm; passing and
+/// working glow steady; "Not run yet" is plain text.
+fn band_neon(t: Tone) -> Option<(u32, bool)> {
+    match t {
+        Tone::Red => Some((RED, true)),
+        Tone::Green => Some((GREEN, false)),
+        Tone::Amber => Some((AMBER, false)),
+        _ => None,
+    }
+}
+
+/// Redraw interval while the failing word flickers: the flicker is computed from the clock in
+/// the shader, so ~12 redraws a second are enough (every frame cost 20-30% CPU on neon-banners).
+const SIZZLE_TICK: std::time::Duration = std::time::Duration::from_millis(80);
 
 /// Switch for a Settings toggle: flat track, square-ish knob (small radii, per the visual style).
 fn switch(on: bool) -> Div {
@@ -114,7 +133,63 @@ pub struct WorkspaceView {
     pub(crate) map_keys: FocusHandle,
     /// Where focus was before a click on the map card took it; it goes back when the card hides.
     pub(crate) map_return: Option<FocusHandle>,
+    /// The folder holding one folder per track (home.rs); `None` = switching is off here.
+    home: Option<PathBuf>,
+    /// Choose Track's started folders and bundled tracks, read from disk when it opens.
+    shelf: (Vec<TrackInfo>, Vec<(String, symbiote_core::home::Progress)>),
+    /// The running track's short name for the header link; `None` until a track runs here.
+    track_label: Option<String>,
+    /// The Courses window's custom courses (home.rs), read from disk when it opens or changes.
+    courses: Vec<(String, symbiote_core::home::Course, Option<symbiote_core::home::Progress>)>,
+    /// Redraw ticks while the band's word flickers (see `render`); `None` when it doesn't.
+    sizzle: Option<gpui::Task<()>>,
+    /// The Courses window's one text field: the new course's brief, or a course being renamed.
+    course_edit: Option<(CourseEdit, String)>,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+enum CourseEdit {
+    New,
+    Rename(String),
+}
+
+enum LineKey {
+    Enter,
+    Edited,
+    Pass,
+}
+
+/// One-line text editing shared by the Focus input and the Courses fields.
+fn line_key(buf: &mut String, k: &gpui::Keystroke, cx: &mut Context<WorkspaceView>) -> LineKey {
+    match k.key.as_str() {
+        "enter" => return LineKey::Enter,
+        "backspace" if k.modifiers.alt || k.modifiers.platform => buf.clear(),
+        "backspace" => {
+            buf.pop();
+        }
+        "escape" => buf.clear(),
+        "v" if k.modifiers.platform => {
+            if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                buf.push_str(&t.replace('\n', " "));
+            }
+        }
+        _ if k.modifiers.platform || k.modifiers.control => return LineKey::Pass,
+        _ => match &k.key_char {
+            Some(c) => buf.push_str(c),
+            None => return LineKey::Pass,
+        },
+    }
+    LineKey::Edited
+}
+
+/// Asks main.rs to show the track in `folder` (under the home), opening its session first if
+/// needed, then to send `start` to that track's daemon. Never handled by this pane itself.
+pub struct SwitchTrack {
+    pub folder: String,
+    pub start: Option<ClientMsg>,
+}
+
+impl gpui::EventEmitter<SwitchTrack> for WorkspaceView {}
 
 /// A goal-framed view over the working layout: the app fades and frosts under a centred card.
 /// The learner opens every modal themselves (gear, ⌘, , Choose a track); nothing opens one on them.
@@ -122,6 +197,8 @@ pub struct WorkspaceView {
 pub enum Modal {
     Settings(Section),
     Tracks,
+    /// Custom courses: create, open, rename, show in Finder, start over, archive / restore.
+    Courses,
     About,
     /// The glossary, on this page of earned terms.
     Glossary(usize),
@@ -290,7 +367,7 @@ fn result_lines(r: ResultView) -> Div {
 }
 
 impl WorkspaceView {
-    pub fn new(client: Client, mut rx: UnboundedReceiver<UiMsg>, terminal: WeakEntity<TerminalView>, probe_env: (PathBuf, HashMap<String, String>), cx: &mut Context<Self>) -> Self {
+    pub fn new(client: Client, mut rx: UnboundedReceiver<UiMsg>, terminal: WeakEntity<TerminalView>, probe_env: (PathBuf, HashMap<String, String>), home: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
             while let Some(m) = rx.next().await {
                 if this.update(cx, |this, cx| this.apply(m, cx)).is_err() {
@@ -319,7 +396,101 @@ impl WorkspaceView {
             middle_scroll: gpui::ScrollHandle::new(),
             reply_scroll: gpui::ScrollHandle::new(),
             overflowing: Default::default(),
+            home,
+            shelf: Default::default(),
+            track_label: None,
+            courses: vec![],
+            course_edit: None,
+            sizzle: None,
         }
+    }
+
+    /// A new custom course from `brief`: its own fresh folder (home.rs), then main.rs opens it and
+    /// sends the brief to its daemon, which generates the course.
+    fn create_course(&mut self, brief: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(home) = self.home.clone() else { return };
+        match symbiote_core::home::new_course(&home, &brief) {
+            Ok(folder) => {
+                self.course_edit = None;
+                self.close_modal(window, cx);
+                symbiote_core::util::log("info", "track_switch_requested", serde_json::json!({"from": self.current_folder(), "to": folder, "custom": true}));
+                cx.emit(SwitchTrack { folder, start: Some(ClientMsg::Input { text: brief }) });
+            }
+            Err(e) => {
+                symbiote_core::util::log("error", "course_create_failed", serde_json::json!({"error_type": "io", "message": e.to_string()}));
+                self.settings_error = Some(format!("Could not create the course folder: {e}"));
+            }
+        }
+    }
+
+    /// Change one course's record (rename, archive, restore) and re-read the list.
+    fn update_course(&mut self, folder: &str, event: &str, f: impl FnOnce(&mut symbiote_core::home::Course)) {
+        let Some(home) = &self.home else { return };
+        let Some(mut c) = self.courses.iter().find(|(f, _, _)| f == folder).map(|(_, c, _)| c.clone()) else { return };
+        f(&mut c);
+        match symbiote_core::home::save_course(&home.join(folder), &c) {
+            Ok(()) => symbiote_core::util::log("info", event, serde_json::json!({"folder": folder})),
+            Err(e) => {
+                symbiote_core::util::log("error", "course_update_failed", serde_json::json!({"error_type": "io", "message": e.to_string(), "folder": folder}));
+                self.settings_error = Some(format!("Could not save the course: {e}"));
+            }
+        }
+        self.courses = symbiote_core::home::courses(home);
+    }
+
+    fn on_course_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((edit, mut buf)) = self.course_edit.take() else { return };
+        let key = line_key(&mut buf, &ev.keystroke, cx);
+        match key {
+            LineKey::Enter => match edit {
+                CourseEdit::New if !buf.trim().is_empty() && !self.s.offline => return self.create_course(buf.trim().to_string(), window, cx),
+                CourseEdit::Rename(folder) => {
+                    let title = Some(buf.trim().to_string()).filter(|t| !t.is_empty());
+                    self.update_course(&folder, "course_renamed", |c| c.title = title);
+                }
+                CourseEdit::New => self.course_edit = Some((edit, buf)),
+            },
+            LineKey::Edited => self.course_edit = Some((edit, buf)),
+            LineKey::Pass => {
+                self.course_edit = Some((edit, buf));
+                return;
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// This window's track folder name under the home, if it shows one.
+    fn current_folder(&self) -> Option<String> {
+        let root = &self.probe_env.0;
+        match &self.home {
+            Some(h) if h != root => root.file_name().map(|n| n.to_string_lossy().to_string()),
+            Some(_) => None,
+            // Switching off: the single-track root itself, named by its track.
+            None => self.shelf.1.first().map(|(f, _)| f.clone()),
+        }
+    }
+
+    /// Re-read the tracks and every started folder's progress (small files; on open only).
+    fn refresh_shelf(&mut self) {
+        let root = self.probe_env.0.clone();
+        let started = match &self.home {
+            Some(h) => symbiote_core::home::started(h),
+            None => symbiote_core::home::progress(&root).map(|p| vec![(p.track.clone(), p)]).unwrap_or_default(),
+        };
+        self.track_label = symbiote_core::home::progress(&root).map(|p| p.title.split(" · ").next().unwrap_or(&p.title).to_string());
+        self.shelf = (symbiote_core::track::list_tracks(), started);
+    }
+
+    /// A track row was picked: the current one just closes the window; another one is shown by
+    /// main.rs (SwitchTrack). Rows are not clickable while switching is off.
+    fn pick_track(&mut self, folder: String, start: Option<ClientMsg>, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_modal(window, cx);
+        if self.current_folder().as_deref() == Some(folder.as_str()) {
+            return;
+        }
+        symbiote_core::util::log("info", "track_switch_requested", serde_json::json!({"from": self.current_folder(), "to": folder}));
+        cx.emit(SwitchTrack { folder, start });
     }
 
     fn apply(&mut self, m: UiMsg, cx: &mut Context<Self>) {
@@ -330,7 +501,11 @@ impl WorkspaceView {
                 p.update(cx, |t, cx| t.set_config_font(font.as_deref(), cx));
             }
         }
+        let first_task = matches!(m, UiMsg::SetTasks(_)) && self.track_label.is_none();
         self.s.apply(m);
+        if first_task {
+            self.refresh_shelf();
+        }
         cx.notify();
     }
 
@@ -338,37 +513,35 @@ impl WorkspaceView {
         self.client.send(m);
     }
 
-    fn on_input_key(&mut self, ev: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
+    /// main.rs: this pane went out of sight. Its flicker stops ticking (`render` restarts it).
+    pub fn hidden(&mut self) {
+        self.sizzle = None;
+    }
+
+    /// main.rs, after a switch: e.g. StartTrack for the track just opened.
+    pub fn send_to_daemon(&self, m: ClientMsg) {
+        self.client.send(m);
+    }
+
+    fn on_input_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.s.offline {
             return;
         }
-        let k = &ev.keystroke;
-        match k.key.as_str() {
-            "enter" => {
-                let text = std::mem::take(&mut self.input);
-                if !text.trim().is_empty() {
-                    self.s.submitted(&text);
-                    self.send(ClientMsg::Input { text });
-                }
+        let mut input = std::mem::take(&mut self.input);
+        let key = line_key(&mut input, &ev.keystroke, cx);
+        match key {
+            LineKey::Enter if input.trim().is_empty() => {}
+            // No track here: the text is a course brief; that course gets its own folder.
+            LineKey::Enter if self.s.picker.is_some() && self.home.is_some() && !input.starts_with('/') => self.create_course(input, window, cx),
+            LineKey::Enter => {
+                self.s.submitted(&input);
+                self.send(ClientMsg::Input { text: input });
             }
-            "backspace" => {
-                if k.modifiers.alt || k.modifiers.platform {
-                    self.input.clear();
-                } else {
-                    self.input.pop();
-                }
+            LineKey::Edited => self.input = input,
+            LineKey::Pass => {
+                self.input = input;
+                return;
             }
-            "escape" => self.input.clear(),
-            "v" if k.modifiers.platform => {
-                if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.input.push_str(&t.replace('\n', " "));
-                }
-            }
-            _ if k.modifiers.platform || k.modifiers.control => return,
-            _ => match &k.key_char {
-                Some(c) => self.input.push_str(c),
-                None => return,
-            },
         }
         cx.stop_propagation();
         cx.notify();
@@ -431,7 +604,6 @@ impl WorkspaceView {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let v = self.s.view_header();
         let settings_on = matches!(self.modal, Some((Modal::Settings(_), _)));
         let gear = button("settings-toggle", "⚙", if settings_on { TEXT } else { DIM }).on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Settings(Section::General), window, cx)));
         div()
@@ -440,8 +612,8 @@ impl WorkspaceView {
             .justify_between()
             .px_3()
             .py_2()
-            .child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote"))
-            .child(div().flex().items_center().gap_2().child(pill(v.pill, hex(v.pill_tone))).child(gear))
+            .child(div().flex().items_center().gap_2().child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)))
+            .child(gear)
     }
 
     /// Settings, one section at a time. Values change via the file, or the operator's own
@@ -543,12 +715,21 @@ impl WorkspaceView {
             }
         }
         self.settings_error = None;
+        if m == Modal::Tracks {
+            self.refresh_shelf();
+        }
+        // The Courses field takes typing only while its window is open.
+        self.course_edit = (m == Modal::Courses).then(|| (CourseEdit::New, String::new()));
+        if m == Modal::Courses {
+            self.courses = self.home.as_deref().map(symbiote_core::home::courses).unwrap_or_default();
+        }
         window.focus(&self.modal_focus);
         symbiote_core::util::log("info", "modal_opened", serde_json::json!({"modal": format!("{m:?}")}));
         cx.notify();
     }
 
     pub fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.course_edit = None;
         if self.modal.take().is_some() {
             if let Some(f) = self.modal_return.take() {
                 window.focus(&f);
@@ -573,7 +754,8 @@ impl WorkspaceView {
         }
         let (title, body) = match m {
             Modal::Settings(section) => ("Settings", self.settings_body(section, cx).into_any_element()),
-            Modal::Tracks => ("Choose a track", self.picker_card(cx).unwrap_or_else(|| div().text_color(rgb(DIM)).child("A track is already running. Its task is in the pane.").into_any_element())),
+            Modal::Tracks => ("Choose a track", self.picker_card(cx)),
+            Modal::Courses => ("Courses", self.courses_body(cx).into_any_element()),
             Modal::Glossary(page) => ("Glossary", self.glossary_body(page, cx).into_any_element()),
             Modal::Quiz => (self.s.view_quiz().map_or("Quiz", |q| q.title), self.quiz_body(cx).into_any_element()),
             Modal::About => (
@@ -615,6 +797,7 @@ impl WorkspaceView {
                 .track_focus(&self.modal_focus)
                 .key_context("Modal")
                 .on_action(cx.listener(|this, _: &CloseModal, window, cx| this.close_modal(window, cx)))
+                .on_key_down(cx.listener(Self::on_course_key))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_modal(window, cx)))
                 .flex()
                 .items_center()
@@ -750,7 +933,11 @@ impl WorkspaceView {
             shell = shell.child(div().flex().flex_col().gap_1().children(input.commands.iter().map(|(c, what)| row(div().font_family(MONO).text_color(rgb(TEXT)).child(*c), div().text_color(rgb(DIM)).child(*what)))));
         }
         let focused = input.focused;
-        shell.child(
+        // The assistant tier sits under the input it answers (offline, the box above says so).
+        let v = self.s.view_header();
+        let tier = div().flex().child(pill(v.pill, hex(v.pill_tone)));
+        shell
+            .child(
             div()
                 .id("focus-input")
                 .track_focus(&self.input_focus)
@@ -763,41 +950,165 @@ impl WorkspaceView {
                 .border_color(rgb(if focused { DIM } else { RULE }))
                 .cursor_text()
                 .child(div().text_color(rgb(hex(input.tone))).child(input.text)),
-        )
+            )
+            .child(tier)
     }
 
-    fn picker_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let v = self.s.view_picker()?;
+    /// The header's quiet way to Choose Track: the running track's short name, dim until hovered.
+    fn track_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let label = self.track_label.clone().filter(|_| self.s.tasks.is_some())?;
+        let link = div().id("switch-track").text_color(rgb(DIM)).cursor_pointer().hover(|s| s.text_color(rgb(TEXT))).child(format!("{label} ▾"));
+        Some(link.on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Tracks, window, cx))))
+    }
+
+    fn picker_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.current_folder();
+        let switching = self.home.is_some();
+        let v = self.s.view_tracks(&self.shelf.0, &self.shelf.1, current.as_deref(), switching);
         let mut c = div().flex().flex_col().gap_2().child(div().text_color(rgb(DIM)).child("One project, real toolchain, verified red→green slices."));
         if let Some(m) = &v.message {
             c = c.child(div().text_color(rgb(AMBER)).child(m.clone()));
         }
         for (i, t) in v.tracks.iter().enumerate() {
-            let msg = t.start.clone();
-            c = c.child(
-                div()
-                    .id(("track", i))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(if t.recommended { DIM } else { RULE }))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(RULE)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.send(msg.clone());
-                        this.close_modal(window, cx);
-                    }))
-                    .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child(t.title.clone())).children(t.recommended.then(|| pill("Recommended", TEXT))))
-                    .child(div().text_color(rgb(DIM)).child(t.goal.clone())),
-            );
+            let (folder, msg) = (t.folder.clone(), t.start.clone());
+            let row = div()
+                .id(("track", i))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(if t.current { TEXT } else if t.recommended { DIM } else { RULE }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().font_weight(FontWeight::BOLD).child(t.title.clone()))
+                        .children(t.current.then(|| pill("Current", GREEN)))
+                        .children(t.recommended.then(|| pill("Recommended", TEXT)))
+                        .child(div().flex_1())
+                        .children(t.progress.clone().map(|p| div().text_color(rgb(DIM)).child(p))),
+                )
+                .child(div().text_color(rgb(DIM)).child(t.goal.clone()));
+            // The current row, or any row while switching is off, only shows where things stand.
+            c = c.child(if t.current || !switching {
+                row
+            } else {
+                row.cursor_pointer().hover(|s| s.bg(rgb(RULE))).on_click(cx.listener(move |this, _, window, cx| this.pick_track(folder.clone(), msg.clone(), window, cx)))
+            });
         }
         if let Some(h) = v.custom_hint {
             c = c.child(div().text_color(rgb(DIM)).child(h));
         }
-        Some(c.into_any_element())
+        let manage = div().id("manage-courses").text_color(rgb(DIM)).cursor_pointer().hover(|s| s.text_color(rgb(TEXT))).child("New or custom course: Courses…");
+        c.child(manage.on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Courses, window, cx)))).into_any_element()
+    }
+
+    /// The Courses window: a field for a new course's brief, then each custom course with its
+    /// controls, then the archived ones. Archive only hides a course (home.rs `Course`).
+    fn courses_body(&self, cx: &mut Context<Self>) -> Div {
+        let current = self.current_folder();
+        let v = crate::view::courses_view(&self.courses, current.as_deref(), self.s.offline, self.home.is_some());
+        let mut c = div().flex().flex_col().gap_3();
+        if let Some(e) = &self.settings_error {
+            c = c.child(div().text_color(rgb(RED)).child(e.clone()));
+        }
+        if let Some(m) = v.message {
+            c = c.child(div().text_color(rgb(AMBER)).child(m));
+        }
+        c = c.child(card_title("New course"));
+        c = match v.new_off {
+            Some(why) => c.child(div().text_color(rgb(DIM)).child(why)),
+            None => {
+                let text = match &self.course_edit {
+                    Some((CourseEdit::New, t)) if !t.is_empty() => (format!("{t}▏"), TEXT),
+                    _ => ("Describe what you want to build, then press Enter".to_string(), DIM),
+                };
+                let field = div().id("course-brief").flex_1().p_2().rounded_md().bg(rgb(CODE)).border_1().border_color(rgb(if matches!(self.course_edit, Some((CourseEdit::New, _))) { DIM } else { RULE })).cursor_text().text_color(rgb(text.1)).child(text.0);
+                let field = field.on_click(cx.listener(|this, _, _, cx| {
+                    if !matches!(this.course_edit, Some((CourseEdit::New, _))) {
+                        this.course_edit = Some((CourseEdit::New, String::new()));
+                    }
+                    cx.notify();
+                }));
+                let create = button("course-create", "Create", TEXT).on_click(cx.listener(|this, _, window, cx| {
+                    if let Some((CourseEdit::New, t)) = this.course_edit.clone() {
+                        if !t.trim().is_empty() {
+                            this.create_course(t.trim().to_string(), window, cx);
+                        }
+                    }
+                }));
+                c.child(div().flex().items_center().gap_2().child(field).child(create))
+            }
+        };
+        let switching = self.home.is_some();
+        let offline = self.s.offline;
+        let row = |i: usize, r: &crate::view::CourseRowView, archived: bool, cx: &mut Context<Self>| -> Div {
+            let renaming = matches!(&self.course_edit, Some((CourseEdit::Rename(f), _)) if *f == r.folder);
+            let title: AnyElement = match &self.course_edit {
+                Some((CourseEdit::Rename(f), t)) if *f == r.folder => div().px_1().rounded_md().bg(rgb(CODE)).border_1().border_color(rgb(DIM)).child(format!("{t}▏")).into_any_element(),
+                _ => div().font_weight(FontWeight::BOLD).text_color(rgb(if archived { DIM } else { TEXT })).child(r.title.clone()).into_any_element(),
+            };
+            let mut actions = div().flex().items_center().gap_1();
+            let f = r.folder.clone();
+            if !archived && !r.current && switching {
+                let f = f.clone();
+                actions = actions.child(button(("course-open", i), "Open", TEXT).on_click(cx.listener(move |this, _, window, cx| this.pick_track(f.clone(), None, window, cx))));
+            }
+            if !archived && !renaming {
+                let (f, t) = (f.clone(), r.title.clone());
+                actions = actions.child(button(("course-rename", i), "Rename", TEXT).on_click(cx.listener(move |this, _, _, cx| {
+                    this.course_edit = Some((CourseEdit::Rename(f.clone()), t.clone()));
+                    cx.notify();
+                })));
+            }
+            if let Some(home) = self.home.clone() {
+                let dir = home.join(&f);
+                actions = actions.child(button(("course-reveal", i), "Show in Finder", TEXT).on_click(cx.listener(move |_, _, _, _| {
+                    let ok = std::process::Command::new("open").arg(&dir).spawn().map(|mut ch| std::thread::spawn(move || ch.wait())).is_ok();
+                    symbiote_core::util::log(if ok { "info" } else { "warn" }, "course_revealed", serde_json::json!({"ok": ok}));
+                })));
+            }
+            if !archived && !offline && switching {
+                let f = f.clone();
+                actions = actions.child(button(("course-again", i), "Start over", TEXT).on_click(cx.listener(move |this, _, window, cx| {
+                    let Some(brief) = this.courses.iter().find(|(x, _, _)| *x == f).map(|(_, c, _)| c.brief.clone()) else { return };
+                    this.update_course(&f, "course_archived", |c| c.archived = true);
+                    symbiote_core::util::log("info", "course_started_over", serde_json::json!({"folder": f}));
+                    this.create_course(brief, window, cx);
+                })));
+            }
+            if archived {
+                let f = f.clone();
+                actions = actions.child(button(("course-restore", i), "Restore", TEXT).on_click(cx.listener(move |this, _, _, cx| {
+                    this.update_course(&f, "course_restored", |c| c.archived = false);
+                    cx.notify();
+                })));
+            } else if !r.current {
+                let f = f.clone();
+                actions = actions.child(button(("course-archive", i), "Archive", DIM).on_click(cx.listener(move |this, _, _, cx| {
+                    this.update_course(&f, "course_archived", |c| c.archived = true);
+                    cx.notify();
+                })));
+            }
+            let head = div().flex().items_center().gap_2().child(title).children(r.current.then(|| pill("Current", GREEN))).child(div().flex_1()).child(div().text_color(rgb(DIM)).child(r.progress.clone()));
+            div().flex().flex_col().gap_1().p_2().rounded_md().border_1().border_color(rgb(if r.current { TEXT } else { RULE })).child(head).child(actions)
+        };
+        if v.active.is_empty() {
+            c = c.child(div().text_color(rgb(DIM)).child("No custom courses yet."));
+        }
+        for (i, r) in v.active.iter().enumerate() {
+            c = c.child(row(i, r, false, cx));
+        }
+        if !v.archived.is_empty() {
+            c = c.child(card_title(&format!("Archived ({})", v.archived.len())));
+            for (i, r) in v.archived.iter().enumerate() {
+                c = c.child(row(1000 + i, r, true, cx));
+            }
+        }
+        c
     }
 
     /// No track yet: the sidebar points at the picker; the picker itself is a modal.
@@ -823,9 +1134,13 @@ impl WorkspaceView {
             .gap_2()
             .px_3()
             .py_3()
-            .bg(rgb(fill))
-            .text_color(rgb(fg))
-            .child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(band.status)).child(on_band(self.action(band.run, fg, cx))));
+            .bg(rgba_of(fill, BAND_TINT))
+            .text_color(rgb(fg));
+        let word = match band_neon(band.tone) {
+            Some((color, alarm)) => effects::neon_text(band.status, color, alarm),
+            None => div().child(band.status),
+        };
+        b = b.child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(word)).child(on_band(self.action(band.run, fg, cx))));
         if let Some(probe) = band.probe_cmd {
             let copy = probe.clone();
             // At 520 px the command takes what the button leaves, and wraps.
@@ -1206,6 +1521,18 @@ impl Render for WorkspaceView {
         if let Some(message) = self.s.view_connection() {
             // Daemon down: a quiet amber notice under the header.
             root = root.child(div().mx_3().mb_2().px_3().py_2().rounded(px(3.0)).border_1().border_color(rgba_of(AMBER, 0.45)).bg(rgba_of(AMBER, 0.10)).text_color(rgb(AMBER)).child(message));
+        }
+        let alarm = self.s.view_task(Instant::now()).is_some_and(|t| band_neon(t.band.tone).is_some_and(|(_, flicker)| flicker));
+        // Dropping the task stops the ticks when the alarm ends.
+        if alarm != self.sizzle.is_some() {
+            self.sizzle = alarm.then(|| {
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(SIZZLE_TICK).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                })
+            });
         }
         root = root.children(self.band(cx));
         // The band on top and Focus at the bottom stay put. The middle can scroll, but a normal

@@ -6,17 +6,27 @@ Some(
                 title: "go track",
                 goal: "go capstone",
                 recommended: true,
-                start: StartTrack {
-                    track: "go",
-                },
+                folder: "go",
+                start: Some(
+                    StartTrack {
+                        track: "go",
+                    },
+                ),
+                progress: None,
+                current: false,
             },
             TrackRow {
                 title: "rust track",
                 goal: "rust capstone",
                 recommended: false,
-                start: StartTrack {
-                    track: "rust",
-                },
+                folder: "rust",
+                start: Some(
+                    StartTrack {
+                        track: "rust",
+                    },
+                ),
+                progress: None,
+                current: false,
             },
         ],
         custom_hint: None,
