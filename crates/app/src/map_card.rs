@@ -21,6 +21,8 @@ const RULE: u32 = 0x2a2c31;
 const TEXT: u32 = 0xe6e4df;
 const DIM: u32 = 0x9a9890;
 const HOVER: u32 = 0x34363c;
+/// Edges away from the focus: faint, still traceable.
+const FADED: u32 = 0x45474d;
 const MONO: &str = "Menlo";
 
 /// The layout is computed once at this width; zoom and pan do the rest, so resizing never reflows.
@@ -197,14 +199,32 @@ impl MapCard {
 
 /// The diagram's layout at the card's fixed layout width, or `None` when it can't be drawn
 /// (over the node cap, or empty): the card then shows the text fallback instead.
+/// Trimmed to what is drawn: the layout's own width is the wrap width (900), so a three-file
+/// map would otherwise fit as a speck off to one side (seen 2026-12-08).
 pub fn layout(graph: &symbiote_core::model::Graph) -> Option<Layout> {
-    let l = diagram::layout(graph, LAYOUT_W);
-    (!l.too_big && !l.nodes.is_empty()).then_some(l)
+    let mut l = diagram::layout(graph, LAYOUT_W);
+    if l.too_big || l.nodes.is_empty() {
+        return None;
+    }
+    let pts = l.nodes.iter().flat_map(|n| [(n.x, n.y), (n.x + n.w, n.y + n.h)]).chain(l.edges.iter().flat_map(|e| e.waypoints.iter().copied().chain([e.from, e.to])));
+    let (x0, y0, x1, y1) = pts.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(a, b, c, d), (x, y)| (a.min(x), b.min(y), c.max(x), d.max(y)));
+    let shift = |p: &mut (f32, f32)| *p = (p.0 - x0, p.1 - y0);
+    for n in &mut l.nodes {
+        (n.x, n.y) = (n.x - x0, n.y - y0);
+    }
+    for e in &mut l.edges {
+        shift(&mut e.from);
+        shift(&mut e.to);
+        e.waypoints.iter_mut().for_each(shift);
+    }
+    (l.width, l.height) = (x1 - x0, y1 - y0);
+    Some(l)
 }
 
 fn tool(id: &'static str, label: impl Into<gpui::SharedString>) -> gpui::Stateful<Div> {
     div()
         .id(id)
+        .flex_shrink_0()
         .px_2()
         .py(px(2.0))
         .rounded(px(3.0))
@@ -299,15 +319,15 @@ pub fn render(
                 w.map.drag = Some(Drag::Move { grab: e.position, start: w.map.origin.unwrap_or_default() });
             }),
         )
-        .child(div().font_weight(gpui::FontWeight::BOLD).child(title));
+        .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().font_weight(gpui::FontWeight::BOLD).child(title));
     if let (Some(i), Some(l)) = (focus, diagram.as_ref()) {
         let name = l.nodes[i].lines.join(" ");
-        header = header.child(tool("map-unfocus", format!("{name}  ×")).on_click(cx.listener(|w, _, _, cx| {
+        header = header.child(tool("map-unfocus", format!("{name}  ×")).flex_shrink_0().on_click(cx.listener(|w, _, _, cx| {
             w.map.focus = None;
             cx.notify();
         })));
     }
-    header = header.child(div().flex_1()).child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(controls));
+    header = header.child(div().flex_shrink_0().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(controls));
     if let (Some(c), Some(l)) = (cam, diagram.clone()) {
         let (l1, l2) = (l.clone(), l.clone());
         header = header
@@ -315,7 +335,7 @@ pub fn render(
                 w.map.zoom(1.0 / STEP, has_side);
                 cx.notify();
             })))
-            .child(div().w(px(44.0)).text_center().text_color(rgb(DIM)).child(format!("{:.0}%", c.zoom * 100.0)))
+            .child(div().w(px(44.0)).flex_shrink_0().text_center().text_color(rgb(DIM)).child(format!("{:.0}%", c.zoom * 100.0)))
             .child(tool("map-zoom-in", "+").on_click(cx.listener(move |w, _, _, cx| {
                 w.map.zoom(STEP, has_side);
                 cx.notify();
@@ -429,7 +449,7 @@ fn viewport(l: Rc<Layout>, cam: Cam, focus: Option<usize>, viewport_at: Rc<Cell<
                     b.line_to(point(o.x + px(x1 - dx * head - dy * head * 0.6 * side), o.y + px(y1 - dy * head + dx * head * 0.6 * side)));
                 }
                 if let Ok(path) = b.build() {
-                    window.paint_path(path, rgb(if on { crate::workspace::edge_color(&e.kind) } else { RULE }));
+                    window.paint_path(path, rgb(if on { crate::workspace::edge_color(&e.kind) } else { FADED }));
                 }
             }
         },
@@ -543,6 +563,17 @@ mod tests {
 
         let f = Cam::center_on((50.0, 20.0), 2.0, (300.0, 200.0));
         assert_eq!(f.at((50.0, 20.0)), (150.0, 100.0));
+    }
+
+    #[test]
+    fn layout_is_trimmed_to_what_is_drawn() {
+        let node = |id: &str| GraphNode { id: id.into(), label: id.into() };
+        let g = Graph { nodes: vec![node("a"), node("b")], edges: vec![GraphEdge { from: "a".into(), to: "b".into(), kind: "calls".into() }] };
+        let l = layout(&g).unwrap();
+        assert!(l.width < 200.0, "two small boxes, not the 900 px wrap width: {}", l.width);
+        let x0 = l.nodes.iter().map(|n| n.x).fold(f32::MAX, f32::min);
+        let y0 = l.nodes.iter().map(|n| n.y).fold(f32::MAX, f32::min);
+        assert_eq!((x0, y0), (0.0, 0.0), "drawn content starts at the origin");
     }
 
     #[test]
