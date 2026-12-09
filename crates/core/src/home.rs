@@ -147,24 +147,69 @@ pub fn progress(folder: &Path) -> Option<Progress> {
     let st = load_state(folder)?;
     let track = st.track.clone()?;
     let t = crate::track::load(Path::new(st.track_dir.as_deref()?)).ok()?;
+    let title = course(folder).and_then(|c| c.title).unwrap_or(t.def.title);
     let of = t.slices.len();
     let pos = st.slice_id.as_deref().and_then(|id| t.slices.iter().position(|s| s.id == id));
     let done = pos.is_none() && of > 0 && st.passed_slices.len() >= of;
     let at = pos.map(|i| i + 1).unwrap_or(if done { of } else { 1 });
-    Some(Progress { track, title: t.def.title, goal: t.def.capstone_goal, at, of, done })
+    Some(Progress { track, title, goal: t.def.capstone_goal, at, of, done })
 }
 
-/// Every track folder under `home` with a started track, by folder name.
-pub fn started(home: &Path) -> Vec<(String, Progress)> {
-    let mut out: Vec<_> = fs::read_dir(home)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-        .filter_map(|e| Some((e.file_name().to_string_lossy().to_string(), progress(&e.path())?)))
-        .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+/// Track folders under `home` by name, sorted (dot folders are never tracks).
+fn folders(home: &Path) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<_> = fs::read_dir(home).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| (e.file_name().to_string_lossy().to_string(), e.path())).filter(|(n, _)| !n.starts_with('.')).collect();
+    out.sort();
     out
+}
+
+/// Every track folder under `home` with a started track and not archived, by folder name.
+pub fn started(home: &Path) -> Vec<(String, Progress)> {
+    folders(home).into_iter().filter(|(_, d)| !course(d).is_some_and(|c| c.archived)).filter_map(|(n, d)| Some((n, progress(&d)?))).collect()
+}
+
+/// A custom course's record, `<folder>/.symbiote/course.json`: the brief it was generated from,
+/// the title the learner gave it, and whether it is archived (hidden from Choose Track; the
+/// folder and its files stay where they are, so an open session keeps working).
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Course {
+    pub brief: String,
+    pub title: Option<String>,
+    pub archived: bool,
+}
+
+pub fn course(folder: &Path) -> Option<Course> {
+    serde_json::from_str(&fs::read_to_string(folder.join(".symbiote/course.json")).ok()?).ok()
+}
+
+pub fn save_course(folder: &Path, c: &Course) -> std::io::Result<()> {
+    fs::create_dir_all(folder.join(".symbiote"))?;
+    write_atomic(&folder.join(".symbiote/course.json"), serde_json::to_string_pretty(c).unwrap_or_default().as_bytes())
+}
+
+/// A new folder for `brief` (its name, else name-2, name-3…: never an existing one) with its
+/// course record. The app then opens it and sends the brief to its daemon.
+pub fn new_course(home: &Path, brief: &str) -> std::io::Result<String> {
+    let base = folder_name(brief);
+    let name = (1..).map(|i| if i == 1 { base.clone() } else { format!("{base}-{i}") }).find(|n| !home.join(n).exists()).unwrap_or(base);
+    fs::create_dir(home.join(&name))?;
+    save_course(&home.join(&name), &Course { brief: brief.trim().to_string(), ..Default::default() })?;
+    log("info", "course_created", json!({"folder": name}));
+    Ok(name)
+}
+
+/// Every custom course under `home`, archived ones included: folders with a course record, and
+/// started tracks that are not bundled (generated before records existed; their goal stands in
+/// for the brief). Progress is `None` until the course is generated.
+pub fn courses(home: &Path) -> Vec<(String, Course, Option<Progress>)> {
+    folders(home)
+        .into_iter()
+        .filter_map(|(n, d)| {
+            let p = progress(&d);
+            let c = course(&d).or_else(|| p.as_ref().filter(|p| crate::track::find_bundled(&p.track).is_none()).map(|p| Course { brief: p.goal.clone(), ..Default::default() }))?;
+            Some((n, c, p))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -242,6 +287,24 @@ mod tests {
         fs::create_dir_all(home.join("rust")).unwrap();
         set_active(&home, Some("rust")).unwrap();
         assert_eq!(open(&home, |_| false).root, home.join("rust"));
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn courses_get_fresh_folders_and_archive_without_moving() {
+        let home = tmp("courses");
+        let a = new_course(&home, "A key/value store").unwrap();
+        let b = new_course(&home, "a key value store").unwrap();
+        assert_eq!((a.as_str(), b.as_str()), ("a-key-value-store", "a-key-value-store-2"), "never reuses a folder");
+        fs::create_dir_all(home.join("go")).unwrap(); // a bundled track's folder is not a course
+        let mut c = course(&home.join(&a)).unwrap();
+        assert_eq!(c.brief, "A key/value store");
+        c.archived = true;
+        c.title = Some("KV".into());
+        save_course(&home.join(&a), &c).unwrap();
+        let all: Vec<(String, bool)> = courses(&home).into_iter().map(|(f, c, _)| (f, c.archived)).collect();
+        assert_eq!(all, [(a.clone(), true), (b, false)]);
+        assert!(home.join(&a).is_dir(), "archiving leaves the folder in place");
         fs::remove_dir_all(home).unwrap();
     }
 

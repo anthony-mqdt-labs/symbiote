@@ -1,0 +1,26 @@
+CoursesView {
+    message: None,
+    new_off: None,
+    active: [
+        CourseRowView {
+            folder: "kv-store",
+            title: "My KV",
+            progress: "Slice 2 of 6",
+            current: true,
+        },
+        CourseRowView {
+            folder: "chat-server",
+            title: "A chat server with rooms",
+            progress: "Not generated yet",
+            current: false,
+        },
+    ],
+    archived: [
+        CourseRowView {
+            folder: "old-try",
+            title: "sh track",
+            progress: "Done · 6 slices",
+            current: false,
+        },
+    ],
+}

@@ -53,6 +53,18 @@ switch to it. Nothing is asked and nothing is deleted:
   and switching back shows it exactly as you left it. Symbiote never types `cd` into your shell.
 - Symbiote reopens the track you had open last.
 
+### Your own courses
+
+**View ▸ Courses…** (or "New or custom course: Courses…" at the bottom of Choose Track) manages
+courses the assistant builds for you. Type what you want to build in **New course** and press
+Enter: Symbiote makes a fresh folder for it (`~/Symbiote/<your-words>/`, never reusing one) and
+opens it, and the assistant generates the course there. This needs a connected assistant.
+
+Each course has **Open**, **Rename** (Enter saves), **Show in Finder**, **Start over** (archives
+this attempt and starts the same description in a new folder) and **Archive**. Archive hides a
+course from Choose Track; its folder and files stay where they are, and **Restore** under
+"Archived" brings it back. Nothing is ever deleted.
+
 **Upgrading from a version without switching:** if `~/Symbiote` already holds a track's files,
 Symbiote moves them once into `~/Symbiote/<track>/` the next time it opens (renames only; nothing
 is overwritten). If an editor had those files open, reopen them from the new folder. If the move
