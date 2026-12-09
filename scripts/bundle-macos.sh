@@ -25,6 +25,20 @@ for name in symbiote-app symbiote; do
   fi
 done
 
+# Refuse stale binaries: a source newer than the binary means cargo hasn't rebuilt it, and the
+# bundle would quietly ship old code (bugs: symbiote-shell-stale-bundle-binary-001).
+stale() { # <binary> <source paths...>
+  bin=$1; shift
+  newer=$(find "$@" -newer "$bin" -type f \( -name '*.rs' -o -name '*.metal' -o -name 'Cargo.toml' -o -name 'build.rs' \) -print -quit)
+  if [ -n "$newer" ] || [ Cargo.lock -nt "$bin" ]; then
+    echo "ERROR: '$bin' is older than its sources (${newer:-Cargo.lock})." >&2
+    echo "Run: cargo build$([ "$PROFILE" = release ] && echo ' --release')" >&2
+    exit 1
+  fi
+}
+stale "$BIN/symbiote-app" crates vendor
+stale "$BIN/symbiote" crates/core
+
 # Read version from the [workspace.package] table only, not a crate's [package].
 VERSION=$(awk '
   /^\[workspace\.package\]/ { in_ws = 1; next }
