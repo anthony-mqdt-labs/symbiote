@@ -814,3 +814,52 @@ fn copy_tree(from: &Path, to: &Path) {
         }
     }
 }
+
+/// Track switching (home.rs): a home never takes a scaffold; each track runs in its own folder
+/// with its own daemon, and reopening one resumes its slice, progress and files.
+#[test]
+fn tracks_switch_between_folders_and_resume() {
+    if !toolchain("go") || !toolchain("ts") {
+        return;
+    }
+    let home = std::fs::canonicalize(workspace("switch")).unwrap();
+    assert_eq!(symbiote_core::home::open(&home, |_| false).root, home, "a fresh home opens with no track");
+    let _home_d = spawn(&home, "http://127.0.0.1:9/v1"); // its Drop cleans the whole home
+    let mut lobby = Ui::connect(&home);
+    lobby.until(5, "picker", |v| v["type"] == "track_picker");
+    lobby.send(r#"{"type":"start_track","track":"go"}"#);
+    let p = lobby.until(5, "refused in the home", |v| v["type"] == "track_picker" && !v["message"].is_null());
+    assert!(p["message"].as_str().unwrap().contains("own folder"));
+    assert!(!home.join("go.mod").exists(), "nothing scaffolded into the home");
+
+    let start = |id: &str| {
+        let dir = home.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = spawn(&dir, "http://127.0.0.1:9/v1");
+        let mut ui = Ui::connect(&dir);
+        ui.send(&format!(r#"{{"type":"start_track","track":"{id}"}}"#));
+        ui.until(TOOLCHAIN_WAIT_S, "first slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+        (d, dir)
+    };
+    let (mut go_d, go) = start("go");
+    std::fs::write(go.join("notes.txt"), "learner work").unwrap();
+    let (mut ts_d, _ts) = start("ts");
+    let started: Vec<(String, usize, usize)> = symbiote_core::home::started(&home).into_iter().map(|(f, p)| (f, p.at, p.of)).collect();
+    assert_eq!(started.len(), 2, "{started:?}");
+    assert!(started.iter().all(|(_, at, of)| *at == 1 && *of > 1), "{started:?}");
+
+    // Switch away: the go daemon goes (as after its idle exit); the folder is kept as is.
+    for d in [&mut go_d, &mut ts_d] {
+        let _ = d.child.kill();
+        let _ = d.child.wait();
+    }
+    std::mem::forget(ts_d);
+    std::mem::forget(go_d);
+    // Switch back: a new daemon in the go folder resumes the same slice and files.
+    let _go2 = spawn(&go, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&go);
+    ui.until(TOOLCHAIN_WAIT_S, "resumed slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+    ui.send(r#"{"type":"start_track","track":"go"}"#); // the app always sends it; a running track ignores it
+    assert_eq!(std::fs::read_to_string(go.join("notes.txt")).unwrap(), "learner work");
+    assert_eq!(symbiote_core::home::progress(&go).unwrap().track, "go");
+}

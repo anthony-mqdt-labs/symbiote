@@ -1130,6 +1130,10 @@ impl Daemon {
     }
 
     fn begin_track(&mut self, dir: PathBuf) {
+        // A home folder holds one folder per track (home.rs); the app opens the track's own.
+        if crate::home::is_home(&self.root) {
+            return self.fail_notice("track_start_in_home", "Tracks run in their own folder: pick one from View ▸ Choose Track…");
+        }
         let t = match track::load(&dir) {
             Ok(t) => t,
             Err(e) => return self.fail_notice("track_load_failed", &e),
