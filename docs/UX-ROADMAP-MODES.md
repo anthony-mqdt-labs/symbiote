@@ -1,6 +1,6 @@
 # UX roadmap: modes, macOS conventions, no scrolling
 
-Status: **Phases 1–3 built** (2026-12-08), branch `ux-modes-and-macos`; Phase 4 waits on
+Status: **Phases 1–3 done** (2026-12-09), branch `ux-modes-and-macos`; Phase 4 waits on
 references. It is meant to change as we learn. The contract still holds: every wired item in `docs/UX-STATES.md` survives or moves on
 purpose (`surface.rs` fails `cargo test` otherwise).
 
@@ -19,10 +19,13 @@ them), no confirm prompts, and the terminal's shell keeps running while a mode i
 
 - Done: menu bar and shortcuts, remembered window frame, Settings and the track picker as modals
   that frost the app, the map as a floating card (drag, resize, zoom, pan, focus, fit; place and
-  size remembered; ⌘0, ⌘= / ⌘-, Esc once clicked), long Focus replies paged (Back / Next).
+  size remembered; ⌘0, ⌘= / ⌘-, Esc once clicked, also in the View menu), long Focus replies paged
+  (Back / Next), the glossary and the checkpoint quiz as modals.
 - Glass: translucent window with a WindowServer blur (the macOS 27 fix is in the GPUI fork),
   hard-edged glass on modals and banners, neon glow on failing bands.
-- Left in Phase 3: the expanded glossary, the checkpoint quiz.
+- Phase 3 check: the app logs `pane_overflow` when the pane's middle or a reply page has to scroll;
+  `scripts/replay-gallery.py` (smoke or full) fails on it. All three recorded journeys pass at the
+  default 1440×900.
 - Not checked by eye yet: ⌘-scroll zoom, each menu shortcut, the neon flicker over time, and the
   power cost of redrawing while a band is failing.
 
@@ -83,11 +86,14 @@ Candidates, one at a time, each its own decision:
   the user, rather than taking the whole main area.
 - **Done: long Focus replies** split into pages that fit (`reply_pages`), Back / Next and
   "n of m"; a new reply starts at page 1, streaming keeps the page you are on.
-- **Glossary expanded** → a drawer tab or a small mode, instead of a 260 px scroll box.
-- **Checkpoint quiz** at green: stays in the sidebar if it fits; a mode if not.
+- **Done: glossary → a modal.** The strip opens it: This slice (swaps, latest story) beside Earned
+  (terms newest first, six to a page, Newer / Older).
+- **Done: checkpoint quiz → a modal.** Seen 2026-12-09: at 900 px the quiz card fell below the
+  fold under the task and a paged reply. The task card now has a "Quiz ready" line with **Take the
+  quiz…**; the quiz opens over the app, and Continue → closes it.
 
-After this, the sidebar's middle should never need to scroll for a normal slice. Add a gallery
-check for that (heavy test, run on "hands off").
+After this, the sidebar's middle should never need to scroll for a normal slice. Checked by
+`pane_overflow` in the replay gallery (heavy test, run on "hands off").
 
 ### Phase 4: visual pass (blocked)
 

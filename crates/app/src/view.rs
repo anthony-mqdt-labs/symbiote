@@ -1224,7 +1224,7 @@ mod tests {
             say_this_not_that: vec![Swap { avoid: "try again".into(), say: "retry with backoff".into() }],
             story: Some("Jobs failed once and were lost; now they retry.".into()),
         };
-        let mut gl = state(vec![UiMsg::UpsertGlossary(g)]);
+        let gl = state(vec![UiMsg::UpsertGlossary(g)]);
         case("glossary_strip", dbg(gl.view_glossary()));
         case("glossary_full", dbg(gl.view_glossary_detail(0)));
         out

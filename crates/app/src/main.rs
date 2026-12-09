@@ -209,6 +209,11 @@ fn main() {
     });
 }
 
+extern "C" {
+    #[link_name = "getppid"]
+    fn libc_getppid() -> i32;
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -219,9 +224,4 @@ mod tests {
         assert!(err.contains("cannot create .symbiote/"), "{err}");
         std::fs::remove_file(&f).unwrap();
     }
-}
-
-extern "C" {
-    #[link_name = "getppid"]
-    fn libc_getppid() -> i32;
 }

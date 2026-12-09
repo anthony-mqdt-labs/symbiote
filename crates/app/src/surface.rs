@@ -168,7 +168,7 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("Quiz.answer_index", "Drawer", "Green option after answering", Wired(&["orig == q.answer_index"])),
     e("Quiz.explanation", "Drawer", "Explanation after answering", Wired(&["explanation: q.explanation.clone()", "if let Some(e) = r.explanation"])),
     // ── Quiz ──
-    e("UiMsg.PushQuiz", "Quiz", "Graded quiz card under the task (None removes it)", Wired(&["UiMsg::PushQuiz { quiz }", "fn quiz_card"])),
+    e("UiMsg.PushQuiz", "Quiz", "A line in the task card (Quiz ready / Quiz answered, or the quiz kind) with Take the quiz… / Review and continue…, which opens the Quiz modal; None removes it", Wired(&["UiMsg::PushQuiz { quiz }", "fn quiz_entry", "open_modal(Modal::Quiz", "fn quiz_body"])),
     e("UiMsg.PushQuiz.quiz", "Quiz", "Same id keeps order and answer across reconnects", Wired(&["prev.quiz.id == q.id"])),
     e("QuizView.id", "Quiz", "Sent back with the answer", Wired(&["let id = q.quiz.id.clone()"])),
     e("QuizView.kind", "Quiz", "Card title: Drill / Review / Warmup", Wired(&["match q.quiz.kind.as_str()"])),
@@ -177,7 +177,7 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("QuizView.options", "Quiz", "Shuffled clickable options", Wired(&["q.quiz.options[orig]"])),
     e("QuizView.concept", "Quiz", "\"concept · …\" line", Wired(&["format!(\"concept · {}\", q.quiz.concept)"])),
     e("ClientMsg.QuizAnswer", "Quiz", "Click an option (once)", Wired(&["ClientMsg::QuizAnswer { quiz_id: id.clone(), choice: orig }"])),
-    e("UiMsg.QuizResult", "Quiz", "Marks the answer; shows \"Continue →\"", Wired(&["UiMsg::QuizResult { quiz_id, correct, correct_index, explanation }"])),
+    e("UiMsg.QuizResult", "Quiz", "Marks the answer; shows \"Continue →\", which also closes the Quiz modal", Wired(&["UiMsg::QuizResult { quiz_id, correct, correct_index, explanation }"])),
     e("UiMsg.QuizResult.quiz_id", "Quiz", "Ignored unless it matches the shown quiz", Wired(&["q.quiz.id == quiz_id"])),
     e("UiMsg.QuizResult.correct", "Quiz", "\"Correct.\" / \"Not quite — the green one holds.\"", Wired(&["result_line(*correct)", "if correct { \"Correct.\" }", "child(r.line)"])),
     e("UiMsg.QuizResult.correct_index", "Quiz", "Correct option turns green", Wired(&["Some((_, right, _)) if orig == *right"])),

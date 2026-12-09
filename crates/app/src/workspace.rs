@@ -12,8 +12,10 @@ use crate::aid::DrawerTab;
 use crate::view::{AidBodyView, AidCardView, Button, DrawerCard, FocusView, OptionState, OptionView, ResultView, Tone, UiState, PROBE_WAIT};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Instant;
 use crate::app_menu::CloseModal;
 use crate::effects::{self, rgba_of};
@@ -93,6 +95,10 @@ fn on_band(b: Stateful<Div>) -> Stateful<Div> {
 }
 
 pub struct WorkspaceView {
+    /// The pane's middle and the Focus reply: sized never to scroll; `overflow_probe` logs when they do.
+    middle_scroll: gpui::ScrollHandle,
+    reply_scroll: gpui::ScrollHandle,
+    overflowing: [Rc<Cell<bool>>; 2],
     client: Client,
     terminal: WeakEntity<TerminalView>,
     /// The Probe session's root and env (the learner's shell's, so the same zsh hooks report it).
@@ -130,6 +136,8 @@ pub enum Modal {
     About,
     /// The glossary, on this page of earned terms.
     Glossary(usize),
+    /// The checkpoint quiz (drill, warmup or review).
+    Quiz,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,10 +181,6 @@ fn card_shell() -> Div {
     div().flex().flex_col().gap_2().p_3().border_1().border_color(rgb(RULE)).rounded_md()
 }
 
-fn card(title: &str) -> Div {
-    card_shell().child(card_title(title))
-}
-
 /// A label + wrapping text row. Flex children default to min-width:auto, which stops
 /// text from wrapping; min_w_0 lets the text column shrink and wrap.
 fn row(lead: impl IntoElement, text: impl IntoElement) -> Div {
@@ -189,6 +193,25 @@ fn pill(text: impl Into<SharedString>, color: u32) -> Div {
 
 fn mono_block(text: &str) -> Div {
     div().flex().flex_col().p_2().bg(rgb(CODE)).rounded_md().font_family(MONO).text_xs().children(text.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() })))
+}
+
+/// A zero-size child of a scroll region that logs `pane_overflow` when the region starts or
+/// stops needing to scroll. Phase 3 sized the pane so it never should; the replay gallery fails
+/// on any `"overflow":true` (scripts/replay-gallery.py). Runs at prepaint, after the parent's
+/// layout set `max_offset` for this frame.
+fn overflow_probe(region: &'static str, handle: gpui::ScrollHandle, was: Rc<Cell<bool>>) -> impl IntoElement {
+    gpui::canvas(
+        move |_, _, _| {
+            let by = f32::from(handle.max_offset().height);
+            let now = by > 1.0;
+            if now != was.replace(now) {
+                symbiote_core::util::log(if now { "warn" } else { "info" }, "pane_overflow", serde_json::json!({"region": region, "overflow": now, "by_px": by.round()}));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Edge colour by kind: `calls` bright, `imports` dim, anything else fainter. Not state, so grey.
@@ -222,12 +245,12 @@ pub fn task_buttons(flags: &Flags, has_slice: bool) -> Vec<(&'static str, Client
     v
 }
 
-/// Task pointer to the quiz card under it once the slice is green.
+/// The task card's quiz line once the slice is green (beside the button that opens the quiz).
 /// `quiz`: `None` = no quiz, `Some(answered)`.
 pub fn quiz_pointer(probe_status: &str, quiz: Option<bool>) -> Option<&'static str> {
     match (probe_status, quiz) {
-        ("green", Some(false)) => Some("Quiz ready ↓"),
-        ("green", Some(true)) => Some("Quiz answered · Continue ↓"),
+        ("green", Some(false)) => Some("Quiz ready"),
+        ("green", Some(true)) => Some("Quiz answered"),
         _ => None,
     }
 }
@@ -304,6 +327,9 @@ impl WorkspaceView {
             map: crate::map_card::MapCard::restored(),
             map_keys: cx.focus_handle(),
             map_return: None,
+            middle_scroll: gpui::ScrollHandle::new(),
+            reply_scroll: gpui::ScrollHandle::new(),
+            overflowing: Default::default(),
         }
     }
 
@@ -560,6 +586,7 @@ impl WorkspaceView {
             Modal::Settings(section) => ("Settings", self.settings_body(section, cx).into_any_element()),
             Modal::Tracks => ("Choose a track", self.picker_card(cx).unwrap_or_else(|| div().text_color(rgb(DIM)).child("A track is already running. Its task is in the pane.").into_any_element())),
             Modal::Glossary(page) => ("Glossary", self.glossary_body(page, cx).into_any_element()),
+            Modal::Quiz => (self.s.view_quiz().map_or("Quiz", |q| q.title), self.quiz_body(cx).into_any_element()),
             Modal::About => (
                 "Symbiote",
                 div().flex().flex_col().gap_2().child(div().child(concat!("Version ", env!("CARGO_PKG_VERSION")))).child(div().text_color(rgb(DIM)).child("A terminal-first coding tutor: one real project per track, each slice a failing probe you turn green.")).into_any_element(),
@@ -706,7 +733,7 @@ impl WorkspaceView {
             // Paged: a fixed height, so Back/Next stay under the pointer from page to page.
             let reply = div().id("focus-reply").max_h(px(220.0));
             let reply = if count > 1 { reply.h(px(220.0)) } else { reply };
-            shell = shell.child(reply.overflow_y_scroll().pl_2().border_l_2().border_color(rgb(ASSISTANT)).child(body));
+            shell = shell.child(reply.overflow_y_scroll().track_scroll(&self.reply_scroll).child(overflow_probe("focus_reply", self.reply_scroll.clone(), self.overflowing[1].clone())).pl_2().border_l_2().border_color(rgb(ASSISTANT)).child(body));
             if count > 1 {
                 let turn = |id: &'static str, label: &'static str, to: Option<usize>, cx: &mut Context<Self>| {
                     let b = button(id, label, if to.is_some() { TEXT } else { DIM });
@@ -882,8 +909,8 @@ impl WorkspaceView {
         if let Some(n) = t.notice {
             c = c.child(div().text_color(rgb(AMBER)).child(n));
         }
-        if let Some(p) = t.quiz_pointer {
-            c = c.child(div().font_weight(FontWeight::BOLD).child(p));
+        if let Some(q) = self.quiz_entry(t.quiz_pointer, cx) {
+            c = c.child(q);
         }
         let quiet: Vec<String> = t.part.into_iter().chain(t.reviews).collect();
         if !quiet.is_empty() {
@@ -892,9 +919,20 @@ impl WorkspaceView {
         Some(c.into_any_element())
     }
 
-    fn quiz_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The quiz's place in the pane: one line in the task card (the green-state pointer, or the
+    /// quiz kind) with a button that opens the Quiz modal, where the quiz has room.
+    fn quiz_entry(&self, pointer: Option<&'static str>, cx: &mut Context<Self>) -> Option<Div> {
         let q = self.s.view_quiz()?;
-        let mut c = card(q.title);
+        let label = if q.result.is_some() { "Review and continue…" } else { "Take the quiz…" };
+        let open = button("quiz-open", label, TEXT).on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Quiz, window, cx)));
+        Some(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child(pointer.unwrap_or(q.title))).child(open))
+    }
+
+    /// The Quiz modal's body: prompt, question, options; then the result and Continue, which
+    /// also closes the modal.
+    fn quiz_body(&self, cx: &mut Context<Self>) -> Div {
+        let Some(q) = self.s.view_quiz() else { return div().text_color(rgb(DIM)).child("No quiz right now.") };
+        let mut c = div().flex().flex_col().gap_3();
         if let Some(concept) = q.concept {
             c = c.child(div().text_color(rgb(DIM)).child(concept));
         }
@@ -922,9 +960,12 @@ impl WorkspaceView {
             c = c.child(result_lines(r));
         }
         if let Some(b) = q.advance {
-            c = c.child(div().flex().child(button(b.id, b.label, TEXT).on_click(cx.listener(move |this, _, _, _| this.send(b.msg.clone())))));
+            c = c.child(div().flex().child(button(b.id, b.label, TEXT).on_click(cx.listener(move |this, _, window, cx| {
+                this.send(b.msg.clone());
+                this.close_modal(window, cx);
+            }))));
         }
-        Some(c.into_any_element())
+        c
     }
 
     /// One aid card. Drill answers stay local (`Aids::answer`); nothing is sent to the daemon.
@@ -1202,7 +1243,8 @@ impl Render for WorkspaceView {
             window.request_animation_frame();
         }
         root = root.children(self.band(cx));
-        // The middle scrolls; the band on top and Focus at the bottom stay put.
+        // The band on top and Focus at the bottom stay put. The middle can scroll, but a normal
+        // slice fits (checked by `overflow_probe`).
         let middle = div()
             .id("workspace-middle")
             .flex()
@@ -1212,9 +1254,10 @@ impl Render for WorkspaceView {
             .gap_4()
             .p_3()
             .overflow_y_scroll()
+            .track_scroll(&self.middle_scroll)
+            .child(overflow_probe("middle", self.middle_scroll.clone(), self.overflowing[0].clone()))
             .children(self.picker_cta(cx))
-            .children(self.task_section(cx))
-            .children(self.quiz_card(cx));
+            .children(self.task_section(cx));
         root.child(middle).child(self.glossary_strip(cx)).child(self.focus_region(window, cx))
     }
 }
@@ -1243,8 +1286,8 @@ mod tests {
 
     #[test]
     fn quiz_pointer_only_at_green_with_a_quiz() {
-        assert_eq!(quiz_pointer("green", Some(false)), Some("Quiz ready ↓"));
-        assert_eq!(quiz_pointer("green", Some(true)), Some("Quiz answered · Continue ↓"));
+        assert_eq!(quiz_pointer("green", Some(false)), Some("Quiz ready"));
+        assert_eq!(quiz_pointer("green", Some(true)), Some("Quiz answered"));
         assert_eq!(quiz_pointer("green", None), None);
         assert_eq!(quiz_pointer("red", Some(false)), None);
     }

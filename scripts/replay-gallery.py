@@ -6,6 +6,8 @@ window never shows anything past its first frame (tried 2026-12-02: stale and bl
 
     python3 -I scripts/replay-gallery.py [--smoke] <symbiote-app binary> <out dir> [journey ...]
 
+Either mode fails if the pane's middle or a Focus reply page had to scroll at any step.
+
 --smoke: no screenshots. Replays every step and fails if the app dies (a render panic only shows
 when a state is painted; tests and scripts/smoke.sh never paint a task). ~15 s, still takes focus.
 App logs go to <out dir>/logs either way.
@@ -123,6 +125,11 @@ def main():
     app, out = args[0], Path(args[1])
     journeys = args[2:] or ["go_tier0", "go_tier1", "go_tier1_offline"]
     shots = [s for j in journeys for s in replay(app, out, j, smoke)]
+    # Phase 3 (docs/UX-ROADMAP-MODES.md): the pane's middle and a Focus reply page never scroll
+    # in a recorded journey. The app logs pane_overflow when one starts to (workspace.rs).
+    overflows = [line for f in sorted((out / "logs").rglob("*.jsonl")) for line in f.read_text().splitlines() if '"pane_overflow"' in line and '"overflow":true' in line]
+    if overflows:
+        sys.exit("pane scrolls in a recorded journey:\n" + "\n".join(overflows))
     if smoke:
         print(f"SMOKE OK: {len(journeys)} journeys replayed, app alive after every step")
         return

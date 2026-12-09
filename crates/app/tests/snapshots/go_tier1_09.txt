@@ -81,7 +81,7 @@ Screen {
             lsp_errors: [],
             notice: None,
             quiz_pointer: Some(
-                "Quiz answered · Continue ↓",
+                "Quiz answered",
             ),
             reviews: None,
         },
