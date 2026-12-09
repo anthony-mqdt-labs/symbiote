@@ -1,0 +1,45 @@
+PickerView {
+    message: None,
+    tracks: [
+        TrackRow {
+            title: "go track",
+            goal: "go capstone",
+            recommended: true,
+            folder: "go",
+            start: Some(
+                StartTrack {
+                    track: "go",
+                },
+            ),
+            progress: Some(
+                "Slice 3 of 10",
+            ),
+            current: true,
+        },
+        TrackRow {
+            title: "rust track",
+            goal: "rust capstone",
+            recommended: false,
+            folder: "rust",
+            start: Some(
+                StartTrack {
+                    track: "rust",
+                },
+            ),
+            progress: None,
+            current: false,
+        },
+        TrackRow {
+            title: "kv track",
+            goal: "kv capstone",
+            recommended: false,
+            folder: "kv-store",
+            start: None,
+            progress: Some(
+                "Done · 4 slices",
+            ),
+            current: false,
+        },
+    ],
+    custom_hint: None,
+}

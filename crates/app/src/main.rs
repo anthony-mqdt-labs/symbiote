@@ -28,9 +28,19 @@ use symbiote_core::util::{init_log, log};
 use terminal::TerminalView;
 use workspace::WorkspaceView;
 
-struct Root {
+/// One track's terminal and pane, alive for the whole run: switching tracks only changes which
+/// session is shown, so a shell is never typed into, moved or closed by a switch.
+struct Session {
     terminal: Entity<TerminalView>,
     workspace: Entity<WorkspaceView>,
+}
+
+struct Root {
+    /// The folder holding one folder per track (home.rs); `None` = switching is off.
+    home: Option<PathBuf>,
+    /// The folder of the session on screen.
+    active: PathBuf,
+    sessions: HashMap<PathBuf, Session>,
 }
 
 /// Height of the drawn titlebar strip (the system one is transparent; the traffic lights sit on it).
@@ -43,7 +53,17 @@ fn guide_path() -> PathBuf {
 }
 
 impl Root {
-    fn new(root: PathBuf, shell_dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(home: Option<PathBuf>, root: PathBuf, shell_dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let session = Self::session(home.clone(), root.clone(), shell_dir, window, cx);
+        Self { home, active: root.clone(), sessions: HashMap::from([(root, session)]) }
+    }
+
+    fn shown(&self) -> &Session {
+        &self.sessions[&self.active]
+    }
+
+    /// A terminal, a daemon connection and a pane for the project in `root`.
+    fn session(home: Option<PathBuf>, root: PathBuf, shell_dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Session {
         let bin = client::daemon_bin();
         let user_zdotdir = std::env::var("ZDOTDIR").ok().filter(|z| !z.contains(".symbiote")).unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
         let env: HashMap<String, String> = [
@@ -68,10 +88,49 @@ impl Root {
         let weak = terminal.downgrade();
         // The Probe session (a second shell, same env and hooks, cwd = root) is spawned by the
         // workspace on the first Run probe, and dropped with it when the window closes.
-        let workspace = cx.new(|cx| WorkspaceView::new(client, rx, weak, (root, env), cx));
+        let workspace = cx.new(|cx| WorkspaceView::new(client, rx, weak, (root, env), home, cx));
         // The drawer is painted here, from the workspace's state: re-render when it changes.
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
-        Self { terminal, workspace }
+        cx.subscribe_in(&workspace, window, |this, _, ev: &workspace::SwitchTrack, window, cx| this.switch(ev, window, cx)).detach();
+        Session { terminal, workspace }
+    }
+
+    /// Show the track in `<home>/<folder>`: its session if it has one, else a new one (a fresh
+    /// shell there and its own daemon). Creates the folder if missing; never writes into it.
+    fn switch(&mut self, ev: &workspace::SwitchTrack, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(home) = self.home.clone() else { return };
+        let started = std::time::Instant::now();
+        let dir = home.join(symbiote_core::home::folder_name(&ev.folder));
+        let opened = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| {
+            let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+            if self.sessions.contains_key(&dir) {
+                return Ok((dir, false));
+            }
+            let shell_dir = prepare(&dir)?;
+            let s = Self::session(Some(home.clone()), dir.clone(), shell_dir, window, cx);
+            self.sessions.insert(dir.clone(), s);
+            Ok((dir, true))
+        });
+        let (dir, fresh) = match opened {
+            Ok(v) => v,
+            Err(e) => return log("error", "track_switch_failed", json!({"error_type": "io", "message": e, "to": ev.folder})),
+        };
+        if let Some(m) = ev.start.clone() {
+            // A track already running there ignores StartTrack; a new folder starts it.
+            self.sessions[&dir].workspace.update(cx, |w, _| w.send_to_daemon(m));
+        }
+        let from = std::mem::replace(&mut self.active, dir.clone());
+        if let Err(e) = symbiote_core::home::set_active(&home, dir.file_name().and_then(|n| n.to_str())) {
+            log("warn", "home_marker_write_failed", json!({"error_type": "io", "message": e.to_string()}));
+        }
+        let s = self.shown();
+        s.terminal.update(cx, |t, _| t.shown_in(window));
+        for (k, other) in &self.sessions {
+            other.terminal.update(cx, |t, _| t.set_shown(*k == dir));
+        }
+        window.set_window_title(&terminal::title_for_root(&dir));
+        log("info", "track_switched", json!({"from": from, "to": dir, "new_session": fresh, "sessions": self.sessions.len(), "ms": started.elapsed().as_millis() as u64}));
+        cx.notify();
     }
 
     /// The strip under the transparent system titlebar: drag moves the window, a double click
@@ -105,10 +164,12 @@ impl Render for Root {
     /// leaves (flex_1 + min_h_0); its canvas re-measures every frame and resizes the PTY, so
     /// opening or closing the drawer changes the shell's rows. Right: the fixed-width pane.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let drawer = self.workspace.update(cx, |w, cx| w.drawer(cx));
-        let modal = self.workspace.update(cx, |w, cx| w.modal(window, cx));
-        let map = self.workspace.update(cx, |w, cx| w.map_card(window, cx));
-        let (w1, w2, w3, w4) = (self.workspace.clone(), self.workspace.clone(), self.workspace.clone(), self.workspace.clone());
+        let Session { terminal, workspace } = self.shown();
+        let (terminal, workspace) = (terminal.clone(), workspace.clone());
+        let drawer = workspace.update(cx, |w, cx| w.drawer(cx));
+        let modal = workspace.update(cx, |w, cx| w.modal(window, cx));
+        let map = workspace.update(cx, |w, cx| w.map_card(window, cx));
+        let (w1, w2, w3, w4) = (workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone());
         use workspace::{Modal, Section};
         // No background of its own: the window is transparent; each region paints its translucent fill.
         div()
@@ -132,8 +193,8 @@ impl Render for Root {
                     .flex_1()
                     .min_h_0()
                     // The map card floats over the terminal, placed relative to this column.
-                    .child(div().relative().flex().flex_col().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(self.terminal.clone())).child(drawer).children(map))
-                    .child(div().w(px(workspace::PANE_W)).flex_shrink_0().h_full().border_l_1().border_color(rgb(0x2a2c31)).child(self.workspace.clone())),
+                    .child(div().relative().flex().flex_col().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(terminal)).child(drawer).children(map))
+                    .child(div().w(px(workspace::PANE_W)).flex_shrink_0().h_full().border_l_1().border_color(rgb(0x2a2c31)).child(workspace)),
             )
             .children(modal)
     }
@@ -153,12 +214,15 @@ fn main() {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         std::env::var_os("SYMBIOTE_ROOT").is_none().then(|| finder_fallback(&cwd, home.as_deref())).flatten()
     });
-    let root = resolve_root(arg);
-    if let Err(e) = std::fs::create_dir_all(&root) {
-        eprintln!("symbiote-app: cannot create {}: {e}", root.display());
+    let launch = resolve_root(arg);
+    if let Err(e) = std::fs::create_dir_all(&launch) {
+        eprintln!("symbiote-app: cannot create {}: {e}", launch.display());
         std::process::exit(1);
     }
-    let root = std::fs::canonicalize(&root).unwrap_or(root);
+    let launch = std::fs::canonicalize(&launch).unwrap_or(launch);
+    // One folder per track under the home; a single-track folder from before moves once.
+    let layout = symbiote_core::home::open(&launch, |dir| std::os::unix::net::UnixStream::connect(sock_path(dir)).is_ok());
+    let (home, root) = (layout.home, layout.root);
     let shell_dir = match prepare(&root) {
         Ok(dir) => dir,
         Err(e) => {
@@ -167,7 +231,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    log("info", "process_start", json!({"exe": std::env::args().next(), "ppid": unsafe { libc_getppid() }, "cwd": std::env::current_dir().ok(), "root": root}));
+    log("info", "process_start", json!({"exe": std::env::args().next(), "ppid": unsafe { libc_getppid() }, "cwd": std::env::current_dir().ok(), "root": root, "home": home}));
     let title = terminal::title_for_root(&root);
 
     Application::new().run(move |cx: &mut App| {
@@ -187,7 +251,7 @@ fn main() {
         let opened = cx.open_window(opts, move |window, cx| {
             cx.new(|cx| {
                 cx.observe_window_bounds(window, move |_, window, _| watched.set(Some(window.window_bounds().get_bounds()))).detach();
-                Root::new(root.clone(), shell_dir.clone(), window, cx)
+                Root::new(home.clone(), root.clone(), shell_dir.clone(), window, cx)
             })
         });
         if let Err(e) = opened {

@@ -7,6 +7,7 @@
 //! - each `Wired` needle must appear in app non-test source, so a redesign that drops a feature fails;
 //! - `docs/UX-STATES.md` is rendered from the catalogue and must match (`UPDATE=1` rewrites it).
 
+use symbiote_core::home::Progress;
 use symbiote_core::model::*;
 
 /// `names!(struct T { a, b })`, `names!(enum T { A, B })`, `names!(variant T::V { a, b })`.
@@ -40,7 +41,7 @@ macro_rules! names {
 }
 
 fn type_names() -> Vec<&'static str> {
-    let groups: [&[&str]; 24] = [
+    let groups: [&[&str]; 25] = [
         names!(enum UiMsg { Mode, SetFocus, SetTasks, UpsertGlossary, PushQuiz, QuizResult, ConnectionStatus, TrackPicker, ConfigChanged, ControlResult, PushAid }),
         names!(variant UiMsg::Mode { llm_mode, offline, label, reason }),
         names!(variant UiMsg::SetFocus { text, busy }),
@@ -65,6 +66,7 @@ fn type_names() -> Vec<&'static str> {
         names!(enum ClientMsg { Hello, CmdEnd, Input, QuizAnswer, RunProbe, StartTrack, Advance, LspDiag, Control, ShowMap, Practice }),
         names!(variant ClientMsg::Practice { topic }),
         names!(struct Flags { generative_aids, architecture_map, education }),
+        names!(struct Progress { track, title, goal, at, of, done }),
     ];
     groups.concat()
 }
@@ -115,15 +117,21 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("Slash./drill", "Focus", "`/drill [topic]`: practice drill aid; listed under the input on /", Wired(&["/drill"])),
     e("Slash./diagram", "Focus", "`/diagram [topic]`: concept diagram aid (education flag only); listed under the input on /", Wired(&["/diagram"])),
     // ── Track picker ──
-    e("UiMsg.TrackPicker", "Track picker", "Sidebar: \"No track yet\" + \"Choose a track…\"; the picker itself is a modal (also View ▸ Choose Track…)", Wired(&["UiMsg::TrackPicker { tracks, allow_custom, message }", "fn picker_card"])),
-    e("UiMsg.TrackPicker.tracks", "Track picker", "One clickable row per track in the Choose a track modal; a click starts it and closes the modal", Wired(&["tracks.iter().map(|t| TrackRow", "for (i, t) in v.tracks.iter().enumerate()"])),
-    e("UiMsg.TrackPicker.allow_custom", "Track picker", "\"Or describe what you want to build…\" line", Wired(&["allow_custom.then_some(", "if let Some(h) = v.custom_hint"])),
+    e("UiMsg.TrackPicker", "Track picker", "Sidebar: \"No track yet\" + \"Choose a track…\"; the picker itself is a modal, also open with a track running: View ▸ Choose Track… / Switch Track…, or the header's quiet \"<track> ▾\" link", Wired(&["UiMsg::TrackPicker { tracks, allow_custom, message }", "fn picker_card", "MenuItem::action(\"Switch Track…\", ChooseTrack)", "fn track_link"])),
+    e("UiMsg.TrackPicker.tracks", "Track picker", "One row per track in the Choose a track modal, with or without a track running; the current one has a \"Current\" pill and a bright border and is not clickable. A click on another switches the window to that track's own folder and session (its shell, pane and daemon; the one left keeps running, hidden) and closes the modal. Rows are inert, with an amber reason above, while switching is off", Wired(&["track_rows(tracks, &[], None)", "for (i, t) in v.tracks.iter().enumerate()", "pill(\"Current\", GREEN)", "this.pick_track(folder.clone(), msg.clone(), window, cx)", "cx.emit(SwitchTrack { folder, start })", "fn switch(&mut self, ev: &workspace::SwitchTrack", "SWITCH_OFF"])),
+    e("UiMsg.TrackPicker.allow_custom", "Track picker", "\"Or describe what you want to build…\" line, only in a window with no track; the brief typed there starts the course in its own folder", Wired(&["allow_custom.then_some(", "if let Some(h) = v.custom_hint", "start: Some(ClientMsg::Input { text })"])),
     e("UiMsg.TrackPicker.message", "Track picker", "Amber message above the list", Wired(&["message: message.clone()", "if let Some(m) = &v.message"])),
-    e("TrackInfo.id", "Track picker", "Click a row: starts that track", Wired(&["ClientMsg::StartTrack { track: t.id.clone() }", "let msg = t.start.clone()"])),
+    e("TrackInfo.id", "Track picker", "Click a row: opens that track's folder (`<home>/<id>/`) and starts it there if new, else resumes it", Wired(&["ClientMsg::StartTrack { track: t.id.clone() }", "let (folder, msg) = (t.folder.clone(), t.start.clone())"])),
     e("TrackInfo.title", "Track picker", "Row title (bold)", Wired(&["t.title.clone()"])),
     e("TrackInfo.capstone_goal", "Track picker", "Row subtitle", Wired(&["t.capstone_goal.clone()"])),
     e("TrackInfo.recommended", "Track picker", "\"Recommended\" pill + brighter border", Wired(&["t.recommended.then("])),
-    e("ClientMsg.StartTrack", "Track picker", "Sent by a track-row click", Wired(&["ClientMsg::StartTrack {"])),
+    e("ClientMsg.StartTrack", "Track picker", "Sent by a track-row click to that track's own daemon after the switch (a running track ignores it)", Wired(&["ClientMsg::StartTrack {", "w.send_to_daemon(m)"])),
+    e("Progress.track", "Track picker", "Names the current row while switching is off", Wired(&["vec![(p.track.clone(), p)]"])),
+    e("Progress.title", "Track picker", "Row title of a started custom track; its short name (before \" · \") is the header's \"<track> ▾\" link", Wired(&["title: p.title.clone()", "p.title.split(\" · \")"])),
+    e("Progress.goal", "Track picker", "Row subtitle of a started custom track", Wired(&["goal: p.goal.clone()"])),
+    e("Progress.at", "Track picker", "\"Slice n of m\" on a started track's row (dim, right)", Wired(&["format!(\"Slice {} of {}\", p.at, p.of)"])),
+    e("Progress.of", "Track picker", "The m in \"Slice n of m\" / \"Done · m slices\"", Wired(&["format!(\"Done · {} slices\", p.of)"])),
+    e("Progress.done", "Track picker", "\"Done · m slices\" instead of the slice count", Wired(&["if p.done {"])),
     // ── Status band ──
     e("TasksView.probe_status", "Status band", "The band's fill and word: Failing (red), Passing (green), Running / Verifying (amber), Not run yet (grey); drives the quiz pointer", Wired(&["match t.probe_status.as_str()", "band_colors(band.tone)", "quiz_pointer(&t.probe_status"])),
     e("TasksView.probe_cmd", "Status band", "Probe command on the band (monospace), with \"Copy\" beside it; Run probe types it into the Probe session", Wired(&["has_slice.then(|| t.probe_cmd.clone())", "if let Some(probe) = band.probe_cmd", "t.run_in_background(&cmd"])),

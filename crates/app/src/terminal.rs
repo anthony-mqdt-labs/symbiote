@@ -149,6 +149,8 @@ pub struct TerminalView {
     /// The learner's own shell: takes focus at start and lets programs set the window title. The
     /// Probe session is not primary: it never takes focus or the title by itself.
     primary: bool,
+    /// On screen (main.rs shows one track's session at a time): only then may programs set the title.
+    shown: Rc<Cell<bool>>,
 }
 
 struct Started {
@@ -209,16 +211,16 @@ impl TerminalView {
         log("info", "font_selected", json!({"family": font_family.to_string(), "primary": primary}));
         let base_title = title_for_root(&root);
         let handle = window.window_handle();
-        let view = Self { term, pty, metrics: Rc::new(Cell::new(Metrics::default())), focus, exited: banner, selecting: false, mouse_btn: None, last_mouse_cell: None, marked: None, scroll_acc: 0.0, root, env, font_family, base_title: base_title.clone(), handle, primary };
-        Self::pump(rx, cx, base_title, handle, primary);
+        let view = Self { term, pty, metrics: Rc::new(Cell::new(Metrics::default())), focus, exited: banner, selecting: false, mouse_btn: None, last_mouse_cell: None, marked: None, scroll_acc: 0.0, root, env, font_family, base_title: base_title.clone(), handle, primary, shown: Rc::new(Cell::new(true)) };
+        Self::pump(rx, cx, base_title, handle, primary, view.shown.clone());
         view
     }
 
-    fn pump(mut rx: UnboundedReceiver<TermEvent>, cx: &mut Context<Self>, base_title: String, handle: AnyWindowHandle, primary: bool) {
+    fn pump(mut rx: UnboundedReceiver<TermEvent>, cx: &mut Context<Self>, base_title: String, handle: AnyWindowHandle, primary: bool, shown: Rc<Cell<bool>>) {
         cx.spawn(async move |this, cx| {
             while let Some(ev) = rx.next().await {
                 match &ev {
-                    _ if !primary => {}
+                    _ if !primary || !shown.get() => {}
                     TermEvent::Title(title) => {
                         let title = title_for_program(title);
                         let _ = cx.update_window(handle, |_, window, _| window.set_window_title(&title));
@@ -234,6 +236,15 @@ impl TerminalView {
             }
         })
         .detach();
+    }
+
+    pub fn set_shown(&mut self, shown: bool) {
+        self.shown.set(shown);
+    }
+
+    /// This session came on screen: the keyboard goes to its shell.
+    pub fn shown_in(&mut self, window: &mut Window) {
+        self.focus.focus(window);
     }
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
@@ -332,7 +343,7 @@ impl TerminalView {
         self.term = term;
         self.pty = pty;
         let handle = self.handle;
-        Self::pump(rx, cx, self.base_title.clone(), handle, self.primary);
+        Self::pump(rx, cx, self.base_title.clone(), handle, self.primary, self.shown.clone());
         cx.notify();
     }
 

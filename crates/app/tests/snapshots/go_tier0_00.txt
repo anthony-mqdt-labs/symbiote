@@ -13,25 +13,40 @@ Screen {
                     title: "Go · Durable Job Queue",
                     goal: "A job queue with bounded backpressure, race-free shutdown, retries, and hardened input.",
                     recommended: true,
-                    start: StartTrack {
-                        track: "go",
-                    },
+                    folder: "go",
+                    start: Some(
+                        StartTrack {
+                            track: "go",
+                        },
+                    ),
+                    progress: None,
+                    current: false,
                 },
                 TrackRow {
                     title: "Rust · kvlog (log-structured KV store)",
                     goal: "A crash-safe, append-only key-value log: panic-free framing, borrowed reads, recovery from torn writes.",
                     recommended: false,
-                    start: StartTrack {
-                        track: "rust",
-                    },
+                    folder: "rust",
+                    start: Some(
+                        StartTrack {
+                            track: "rust",
+                        },
+                    ),
+                    progress: None,
+                    current: false,
                 },
                 TrackRow {
                     title: "TypeScript · Typed Event Ledger",
                     goal: "An event-sourced money ledger where the type system rejects invalid states and untrusted input is parsed, not trusted.",
                     recommended: false,
-                    start: StartTrack {
-                        track: "ts",
-                    },
+                    folder: "ts",
+                    start: Some(
+                        StartTrack {
+                            track: "ts",
+                        },
+                    ),
+                    progress: None,
+                    current: false,
                 },
             ],
             custom_hint: None,

@@ -114,7 +114,22 @@ pub struct WorkspaceView {
     pub(crate) map_keys: FocusHandle,
     /// Where focus was before a click on the map card took it; it goes back when the card hides.
     pub(crate) map_return: Option<FocusHandle>,
+    /// The folder holding one folder per track (home.rs); `None` = switching is off here.
+    home: Option<PathBuf>,
+    /// Choose Track's started folders and bundled tracks, read from disk when it opens.
+    shelf: (Vec<TrackInfo>, Vec<(String, symbiote_core::home::Progress)>),
+    /// The running track's short name for the header link; `None` until a track runs here.
+    track_label: Option<String>,
 }
+
+/// Asks main.rs to show the track in `folder` (under the home), opening its session first if
+/// needed, then to send `start` to that track's daemon. Never handled by this pane itself.
+pub struct SwitchTrack {
+    pub folder: String,
+    pub start: Option<ClientMsg>,
+}
+
+impl gpui::EventEmitter<SwitchTrack> for WorkspaceView {}
 
 /// A goal-framed view over the working layout: the app fades and frosts under a centred card.
 /// The learner opens every modal themselves (gear, ⌘, , Choose a track); nothing opens one on them.
@@ -290,7 +305,7 @@ fn result_lines(r: ResultView) -> Div {
 }
 
 impl WorkspaceView {
-    pub fn new(client: Client, mut rx: UnboundedReceiver<UiMsg>, terminal: WeakEntity<TerminalView>, probe_env: (PathBuf, HashMap<String, String>), cx: &mut Context<Self>) -> Self {
+    pub fn new(client: Client, mut rx: UnboundedReceiver<UiMsg>, terminal: WeakEntity<TerminalView>, probe_env: (PathBuf, HashMap<String, String>), home: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
             while let Some(m) = rx.next().await {
                 if this.update(cx, |this, cx| this.apply(m, cx)).is_err() {
@@ -319,7 +334,43 @@ impl WorkspaceView {
             middle_scroll: gpui::ScrollHandle::new(),
             reply_scroll: gpui::ScrollHandle::new(),
             overflowing: Default::default(),
+            home,
+            shelf: Default::default(),
+            track_label: None,
         }
+    }
+
+    /// This window's track folder name under the home, if it shows one.
+    fn current_folder(&self) -> Option<String> {
+        let root = &self.probe_env.0;
+        match &self.home {
+            Some(h) if h != root => root.file_name().map(|n| n.to_string_lossy().to_string()),
+            Some(_) => None,
+            // Switching off: the single-track root itself, named by its track.
+            None => self.shelf.1.first().map(|(f, _)| f.clone()),
+        }
+    }
+
+    /// Re-read the tracks and every started folder's progress (small files; on open only).
+    fn refresh_shelf(&mut self) {
+        let root = self.probe_env.0.clone();
+        let started = match &self.home {
+            Some(h) => symbiote_core::home::started(h),
+            None => symbiote_core::home::progress(&root).map(|p| vec![(p.track.clone(), p)]).unwrap_or_default(),
+        };
+        self.track_label = symbiote_core::home::progress(&root).map(|p| p.title.split(" · ").next().unwrap_or(&p.title).to_string());
+        self.shelf = (symbiote_core::track::list_tracks(), started);
+    }
+
+    /// A track row was picked: the current one just closes the window; another one is shown by
+    /// main.rs (SwitchTrack). Rows are not clickable while switching is off.
+    fn pick_track(&mut self, folder: String, start: Option<ClientMsg>, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_modal(window, cx);
+        if self.current_folder().as_deref() == Some(folder.as_str()) {
+            return;
+        }
+        symbiote_core::util::log("info", "track_switch_requested", serde_json::json!({"from": self.current_folder(), "to": folder}));
+        cx.emit(SwitchTrack { folder, start });
     }
 
     fn apply(&mut self, m: UiMsg, cx: &mut Context<Self>) {
@@ -330,11 +381,20 @@ impl WorkspaceView {
                 p.update(cx, |t, cx| t.set_config_font(font.as_deref(), cx));
             }
         }
+        let first_task = matches!(m, UiMsg::SetTasks(_)) && self.track_label.is_none();
         self.s.apply(m);
+        if first_task {
+            self.refresh_shelf();
+        }
         cx.notify();
     }
 
     fn send(&self, m: ClientMsg) {
+        self.client.send(m);
+    }
+
+    /// main.rs, after a switch: e.g. StartTrack for the track just opened.
+    pub fn send_to_daemon(&self, m: ClientMsg) {
         self.client.send(m);
     }
 
@@ -346,7 +406,14 @@ impl WorkspaceView {
         match k.key.as_str() {
             "enter" => {
                 let text = std::mem::take(&mut self.input);
-                if !text.trim().is_empty() {
+                if text.trim().is_empty() {
+                    // nothing to send
+                } else if self.s.picker.is_some() && self.home.is_some() && !text.starts_with('/') {
+                    // No track here: the text is a course brief; that course gets its own folder.
+                    let folder = symbiote_core::home::folder_name(&text);
+                    symbiote_core::util::log("info", "track_switch_requested", serde_json::json!({"from": null, "to": folder, "custom": true}));
+                    cx.emit(SwitchTrack { folder, start: Some(ClientMsg::Input { text }) });
+                } else {
                     self.s.submitted(&text);
                     self.send(ClientMsg::Input { text });
                 }
@@ -440,7 +507,7 @@ impl WorkspaceView {
             .justify_between()
             .px_3()
             .py_2()
-            .child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote"))
+            .child(div().flex().items_center().gap_2().child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)))
             .child(div().flex().items_center().gap_2().child(pill(v.pill, hex(v.pill_tone))).child(gear))
     }
 
@@ -543,6 +610,9 @@ impl WorkspaceView {
             }
         }
         self.settings_error = None;
+        if m == Modal::Tracks {
+            self.refresh_shelf();
+        }
         window.focus(&self.modal_focus);
         symbiote_core::util::log("info", "modal_opened", serde_json::json!({"modal": format!("{m:?}")}));
         cx.notify();
@@ -573,7 +643,7 @@ impl WorkspaceView {
         }
         let (title, body) = match m {
             Modal::Settings(section) => ("Settings", self.settings_body(section, cx).into_any_element()),
-            Modal::Tracks => ("Choose a track", self.picker_card(cx).unwrap_or_else(|| div().text_color(rgb(DIM)).child("A track is already running. Its task is in the pane.").into_any_element())),
+            Modal::Tracks => ("Choose a track", self.picker_card(cx)),
             Modal::Glossary(page) => ("Glossary", self.glossary_body(page, cx).into_any_element()),
             Modal::Quiz => (self.s.view_quiz().map_or("Quiz", |q| q.title), self.quiz_body(cx).into_any_element()),
             Modal::About => (
@@ -766,38 +836,55 @@ impl WorkspaceView {
         )
     }
 
-    fn picker_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let v = self.s.view_picker()?;
+    /// The header's quiet way to Choose Track: the running track's short name, dim until hovered.
+    fn track_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let label = self.track_label.clone().filter(|_| self.s.tasks.is_some())?;
+        let link = div().id("switch-track").text_color(rgb(DIM)).cursor_pointer().hover(|s| s.text_color(rgb(TEXT))).child(format!("{label} ▾"));
+        Some(link.on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Tracks, window, cx))))
+    }
+
+    fn picker_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.current_folder();
+        let switching = self.home.is_some();
+        let v = self.s.view_tracks(&self.shelf.0, &self.shelf.1, current.as_deref(), switching);
         let mut c = div().flex().flex_col().gap_2().child(div().text_color(rgb(DIM)).child("One project, real toolchain, verified red→green slices."));
         if let Some(m) = &v.message {
             c = c.child(div().text_color(rgb(AMBER)).child(m.clone()));
         }
         for (i, t) in v.tracks.iter().enumerate() {
-            let msg = t.start.clone();
-            c = c.child(
-                div()
-                    .id(("track", i))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(if t.recommended { DIM } else { RULE }))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(RULE)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.send(msg.clone());
-                        this.close_modal(window, cx);
-                    }))
-                    .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child(t.title.clone())).children(t.recommended.then(|| pill("Recommended", TEXT))))
-                    .child(div().text_color(rgb(DIM)).child(t.goal.clone())),
-            );
+            let (folder, msg) = (t.folder.clone(), t.start.clone());
+            let row = div()
+                .id(("track", i))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(if t.current { TEXT } else if t.recommended { DIM } else { RULE }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().font_weight(FontWeight::BOLD).child(t.title.clone()))
+                        .children(t.current.then(|| pill("Current", GREEN)))
+                        .children(t.recommended.then(|| pill("Recommended", TEXT)))
+                        .child(div().flex_1())
+                        .children(t.progress.clone().map(|p| div().text_color(rgb(DIM)).child(p))),
+                )
+                .child(div().text_color(rgb(DIM)).child(t.goal.clone()));
+            // The current row, or any row while switching is off, only shows where things stand.
+            c = c.child(if t.current || !switching {
+                row
+            } else {
+                row.cursor_pointer().hover(|s| s.bg(rgb(RULE))).on_click(cx.listener(move |this, _, window, cx| this.pick_track(folder.clone(), msg.clone(), window, cx)))
+            });
         }
         if let Some(h) = v.custom_hint {
             c = c.child(div().text_color(rgb(DIM)).child(h));
         }
-        Some(c.into_any_element())
+        c.into_any_element()
     }
 
     /// No track yet: the sidebar points at the picker; the picker itself is a modal.
