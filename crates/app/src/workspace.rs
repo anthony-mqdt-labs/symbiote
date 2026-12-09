@@ -99,6 +99,8 @@ pub struct WorkspaceView {
     middle_scroll: gpui::ScrollHandle,
     reply_scroll: gpui::ScrollHandle,
     overflowing: [Rc<Cell<bool>>; 2],
+    /// Redraw ticks while a band or banner sizzles (see `render`); `None` when nothing does.
+    sizzle: Option<gpui::Task<()>>,
     client: Client,
     terminal: WeakEntity<TerminalView>,
     /// The Probe session's root and env (the learner's shell's, so the same zsh hooks report it).
@@ -151,6 +153,8 @@ pub enum Section {
 const SECTIONS: [(Section, &str); 4] = [(Section::General, "General"), (Section::Assistant, "Assistant"), (Section::Features, "Features"), (Section::Terminal, "Terminal")];
 /// The modal card: fixed, so every section is laid out to fit without scrolling.
 const MODAL_W: f32 = 760.0;
+/// Redraw interval while an alarm's neon sizzles.
+const SIZZLE_TICK: std::time::Duration = std::time::Duration::from_millis(80);
 const MODAL_H: f32 = 500.0;
 /// Modal fade-in, seconds.
 const MODAL_FADE: f32 = 0.18;
@@ -330,6 +334,7 @@ impl WorkspaceView {
             middle_scroll: gpui::ScrollHandle::new(),
             reply_scroll: gpui::ScrollHandle::new(),
             overflowing: Default::default(),
+            sizzle: None,
         }
     }
 
@@ -1237,10 +1242,18 @@ impl Render for WorkspaceView {
             root = root.child(banner);
         }
         alarm |= self.s.view_task(Instant::now()).is_some_and(|t| band_neon(t.band.tone).is_some_and(|(_, sizzle)| sizzle));
-        if alarm {
-            // ponytail: redraws the window every frame while an alarm sizzles; move the neon into
-            // its own cached view if Activity Monitor shows the cost.
-            window.request_animation_frame();
+        // The sizzle is computed from the clock in the shader, so ~12 redraws a second are
+        // enough. Every frame cost 20-30% CPU in a release build (measured 2026-12-09); this
+        // is ~5x less. Dropping the task stops the ticks when the alarm ends.
+        if alarm != self.sizzle.is_some() {
+            self.sizzle = alarm.then(|| {
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(SIZZLE_TICK).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                })
+            });
         }
         root = root.children(self.band(cx));
         // The band on top and Focus at the bottom stay put. The middle can scroll, but a normal

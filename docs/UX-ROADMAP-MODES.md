@@ -26,8 +26,10 @@ them), no confirm prompts, and the terminal's shell keeps running while a mode i
 - Phase 3 check: the app logs `pane_overflow` when the pane's middle or a reply page has to scroll;
   `scripts/replay-gallery.py` (smoke or full) fails on it. All three recorded journeys pass at the
   default 1440×900.
-- Not checked by eye yet: ⌘-scroll zoom, each menu shortcut, the neon flicker over time, and the
-  power cost of redrawing while a band is failing.
+- Neon: seen flickering across frames. Redraws are throttled to ~12/s while a band sizzles:
+  6% CPU in a release build, down from 20–30% at every frame (2026-12-09).
+- Not checked by eye yet: ⌘-scroll zoom on the map, and each menu shortcut pressed as a key
+  (background control can't send ⌘ keys; the View menu's map items were checked via the menu).
 
 ## What was there before (2026-12-08, start)
 
