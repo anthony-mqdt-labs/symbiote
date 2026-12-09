@@ -27,11 +27,15 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
     (bugs: symbiote-shell-stale-bundle-binary-001).
 - Gate on `main` after the merge: 239 tests, clippy clean outside vendor/, replay smoke OK
   (3 journeys).
-- Hands-off check of the merged build (2026-12-09): see "Checked by eye" below.
 
-## Checked by eye (2026-12-09)
+## Not checked by eye yet
 
-_Filled in after the hands-off run._
+Not run yet: the computer-use access prompt timed out (the operator was away). Still to check
+on the merged build, with the operator's "hands off":
+- The plain status band (red, green) and the amber daemon-down notice.
+- ⌘0, ⌘= and ⌘− on the map card, pressed as keys.
+- ⌘-scroll zoom on the map.
+- The map card's place and size kept after a drag, a quit and a relaunch.
 
 ## Next, in order
 
