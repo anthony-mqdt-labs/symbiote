@@ -6,15 +6,18 @@
 //!
 //! `Cam` and `neighbours` are pure, so the maths is tested without a window.
 
+use crate::app_menu::{MapFit, MapUnfocus, MapZoomIn, MapZoomOut};
 use crate::diagram::{self, Layout};
 use crate::effects;
 use crate::workspace::{WorkspaceView, DRAWER_BAR_H, PANE_W};
 use gpui::{
-    canvas, div, point, prelude::*, px, rgb, size, AnyElement, Context, CursorStyle, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
+    canvas, div, point, prelude::*, px, rgb, size, AnyElement, Bounds, Context, CursorStyle, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point,
     ScrollWheelEvent, Size, Window,
 };
 use std::cell::Cell;
+use serde_json::json;
 use std::rc::Rc;
+use symbiote_core::util::log;
 
 const PANEL: u32 = 0x1c1d21;
 const RULE: u32 = 0x2a2c31;
@@ -123,9 +126,37 @@ pub struct MapCard {
     viewport: Rc<Cell<Point<Pixels>>>,
 }
 
+/// Where the card's place and size are kept between launches.
+const SAVED: &str = "map-card.json";
+
+/// A saved place and size, if readable and at least the card's minimum. The column clamps it on
+/// first show, so a smaller window still gets a card that fits.
+fn parse_saved(text: &str) -> Option<(Point<Pixels>, Size<Pixels>)> {
+    let b = crate::app_menu::parse_bounds(text)?;
+    (f32::from(b.size.width) >= MIN_W && f32::from(b.size.height) >= MIN_H).then_some((b.origin, b.size))
+}
+
 impl Default for MapCard {
     fn default() -> Self {
         MapCard { origin: None, size: size(px(760.0), px(520.0)), cam: None, focus: None, drag: None, seen: None, viewport: Rc::new(Cell::new(Point::default())) }
+    }
+}
+
+impl MapCard {
+    /// The card where it was left last time, if that was saved.
+    pub fn restored() -> Self {
+        let saved = crate::app_menu::support_path(SAVED).and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| parse_saved(&t));
+        let mut m = MapCard::default();
+        if let Some((o, sz)) = saved {
+            (m.origin, m.size) = (Some(o), sz);
+        }
+        m
+    }
+
+    fn save(&self) {
+        let (Some(o), Some(path)) = (self.origin, crate::app_menu::support_path(SAVED)) else { return };
+        let res = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, crate::app_menu::frame_json(Bounds::new(o, self.size))));
+        log(if res.is_ok() { "info" } else { "warn" }, "map_card_frame_saved", json!({"ok": res.is_ok(), "w": f32::from(self.size.width), "h": f32::from(self.size.height)}));
     }
 }
 
@@ -188,6 +219,13 @@ impl MapCard {
         }
         self.focus = Some(n.id.clone());
         let zoom = self.cam.map_or(FOCUS_ZOOM, |c| c.zoom.max(FOCUS_ZOOM));
+        self.cam = Some(Cam::center_on((n.x + n.w / 2.0, n.y + n.h / 2.0), zoom, self.view_size(side)));
+    }
+
+    /// Centre the view on the focused file, keeping the zoom.
+    fn center(&mut self, l: &Layout, side: bool) {
+        let Some(n) = self.focus.as_ref().and_then(|f| l.nodes.iter().find(|n| &n.id == f)) else { return };
+        let zoom = self.cam.map_or(FOCUS_ZOOM, |c| c.zoom);
         self.cam = Some(Cam::center_on((n.x + n.w / 2.0, n.y + n.h / 2.0), zoom, self.view_size(side)));
     }
 
@@ -269,6 +307,7 @@ pub fn render(
     let focus = diagram.as_ref().and_then(|l| m.focus.as_ref().and_then(|f| l.nodes.iter().position(|n| &n.id == f)));
     let viewport_at = m.viewport.clone();
     let diagram = diagram.map(Rc::new);
+    let diagram_for_keys = diagram.clone();
 
     // Window-wide move/up while dragging: the pointer may leave the card mid-drag (fast moves,
     // the resize corner) and the drag must follow it.
@@ -290,9 +329,12 @@ pub fn render(
             window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Bubble {
                     let _ = b.update(cx, |w, cx| {
-                        if w.map.drag.take().is_some() {
-                            cx.notify();
+                        match w.map.drag.take() {
+                            Some(Drag::Move { .. } | Drag::Resize { .. }) => w.map.save(),
+                            Some(Drag::Pan { .. }) => {}
+                            None => return,
                         }
+                        cx.notify();
                     });
                 }
             });
@@ -346,10 +388,7 @@ pub fn render(
             })))
             .when(focus.is_some(), |h| {
                 h.child(tool("map-center", "Center").on_click(cx.listener(move |w, _, _, cx| {
-                    let Some(i) = w.map.focus.as_ref().and_then(|f| l2.nodes.iter().position(|n| &n.id == f)) else { return };
-                    let n = &l2.nodes[i];
-                    let zoom = w.map.cam.map_or(FOCUS_ZOOM, |c| c.zoom);
-                    w.map.cam = Some(Cam::center_on((n.x + n.w / 2.0, n.y + n.h / 2.0), zoom, w.map.view_size(has_side)));
+                    w.map.center(&l2, has_side);
                     cx.notify();
                 })))
             });
@@ -375,7 +414,7 @@ pub fn render(
         .border_color(rgb(RULE))
         .text_xs()
         .text_color(rgb(DIM))
-        .child("Scroll to pan · ⌘-scroll to zoom · click a file to focus · double-click to fit");
+        .child("Scroll to pan · ⌘-scroll or ⌘+/⌘− to zoom · ⌘0 fits · click a file to focus, Esc clears");
     let grip = div()
         .id("map-resize")
         .absolute()
@@ -392,8 +431,37 @@ pub fn render(
         )
         .child(div().absolute().right(px(3.0)).bottom(px(3.0)).size(px(7.0)).border_r_1().border_b_1().border_color(rgb(DIM)));
 
+    let keys = ws.map_keys.clone();
+    let fit_l = diagram_for_keys;
     div()
         .id("map-card")
+        .track_focus(&ws.map_keys)
+        .key_context("MapCard")
+        .capture_any_mouse_down(cx.listener(move |w, _, window, cx| {
+            if !keys.is_focused(window) {
+                w.map_return = window.focused(cx);
+                window.focus(&keys);
+            }
+        }))
+        .on_action(cx.listener(move |w, _: &MapFit, _, cx| {
+            if let Some(l) = &fit_l {
+                w.map.fit(l, has_side);
+                cx.notify();
+            }
+        }))
+        .on_action(cx.listener(move |w, _: &MapZoomIn, _, cx| {
+            w.map.zoom(STEP, has_side);
+            cx.notify();
+        }))
+        .on_action(cx.listener(move |w, _: &MapZoomOut, _, cx| {
+            w.map.zoom(1.0 / STEP, has_side);
+            cx.notify();
+        }))
+        .on_action(cx.listener(move |w, _: &MapUnfocus, _, cx| {
+            if w.map.focus.take().is_some() {
+                cx.notify();
+            }
+        }))
         .absolute()
         .left(origin.x)
         .top(origin.y)
@@ -587,6 +655,14 @@ mod tests {
         assert!(nodes[idx("a")] && nodes[idx("b")] && nodes[idx("c")], "b and both neighbours lit");
         assert!(!nodes[idx("d")], "d is two hops away: dimmed");
         assert_eq!(edges.iter().filter(|&&e| e).count(), 2, "a→b and b→c lit, c→d dimmed");
+    }
+
+    #[test]
+    fn a_saved_frame_is_restored_only_if_sane() {
+        let b = Bounds::new(point(px(40.0), px(30.0)), size(px(500.0), px(300.0)));
+        assert_eq!(parse_saved(&crate::app_menu::frame_json(b)), Some((b.origin, b.size)));
+        assert_eq!(parse_saved(r#"{"x":0,"y":0,"w":100,"h":300}"#), None, "narrower than the minimum");
+        assert_eq!(parse_saved("garbage"), None);
     }
 
     #[test]

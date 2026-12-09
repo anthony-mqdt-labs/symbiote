@@ -1,7 +1,7 @@
 # UX roadmap: modes, macOS conventions, no scrolling
 
-Status: **starting roadmap** (2026-12-08), branch `ux-modes-and-macos`. It is meant to change as
-we learn. The contract still holds: every wired item in `docs/UX-STATES.md` survives or moves on
+Status: **Phases 1–3 built** (2026-12-08), branch `ux-modes-and-macos`; Phase 4 waits on
+references. It is meant to change as we learn. The contract still holds: every wired item in `docs/UX-STATES.md` survives or moves on
 purpose (`surface.rs` fails `cargo test` otherwise).
 
 ## The principle
@@ -15,7 +15,18 @@ fit, it is either split into pages or sections, or it belongs in another mode.
 These keep the earlier rules: the user enters every mode themselves (nothing switches the view on
 them), no confirm prompts, and the terminal's shell keeps running while a mode is open.
 
-## What is there today
+## Where it stands (2026-12-08)
+
+- Done: menu bar and shortcuts, remembered window frame, Settings and the track picker as modals
+  that frost the app, the map as a floating card (drag, resize, zoom, pan, focus, fit; place and
+  size remembered; ⌘0, ⌘= / ⌘-, Esc once clicked), long Focus replies paged (Back / Next).
+- Glass: translucent window with a WindowServer blur (the macOS 27 fix is in the GPUI fork),
+  hard-edged glass on modals and banners, neon glow on failing bands.
+- Left in Phase 3: the expanded glossary, the checkpoint quiz.
+- Not checked by eye yet: ⌘-scroll zoom, each menu shortcut, the neon flicker over time, and the
+  power cost of redrawing while a band is failing.
+
+## What was there before (2026-12-08, start)
 
 - **No menu bar, actions or key bindings.** `main.rs` opens one window and no `set_menus`,
   `actions!` or `KeyBinding`. The terminal passes ⌘-keys it doesn't use "to app shortcuts", but
@@ -66,11 +77,12 @@ once), since key handling needs the real window.
 
 Candidates, one at a time, each its own decision:
 
-- **Track picker → a mode.** Choosing a track is a start-of-journey goal, not task work. Full main
+- **Done: track picker → a mode.** Choosing a track is a start-of-journey goal, not task work. Full main
   view, one row per track with room for the capstone goal.
-- **Map → a mode** ("Open map" from the drawer): the diagram gets the whole main area instead of
-  a 340 px scrolling drawer body.
-- **Long Focus replies** page or move to the drawer's Help tab instead of a 220 px scroll box.
+- **Done, as a floating card instead:** the map floats over the terminal, sized and placed by
+  the user, rather than taking the whole main area.
+- **Done: long Focus replies** split into pages that fit (`reply_pages`), Back / Next and
+  "n of m"; a new reply starts at page 1, streaming keeps the page you are on.
 - **Glossary expanded** → a drawer tab or a small mode, instead of a 260 px scroll box.
 - **Checkpoint quiz** at green: stays in the sidebar if it fits; a mode if not.
 
@@ -82,14 +94,13 @@ check for that (heavy test, run on "hands off").
 Per the 2026-12-08 review of `ui-modernize-glass`: agree references (real apps or screens) first,
 then a mockup, then code. The mode frame from Phases 2–3 is the layout those visuals sit on.
 
-## Decisions for the operator
+## Decisions (operator, 2026-12-08)
 
-1. **Settings coverage:** the whole window (sidebar hidden too), or the main area only with the
-   sidebar still visible? Recommended: the whole window. Settings is a different frame of mind,
-   and the sidebar's status would compete with it.
-2. **Editable flags:** Settings shows flags read-only today ("edit the file"). Make them toggles
-   that write the config in-process, like "Use" already does? Recommended: yes, it removes a trip
-   to the editor for a three-switch section.
-3. **Window frame storage:** per project (`.symbiote/`) or per app (one frame everywhere)?
-   Recommended: per app.
-4. Which Phase 3 candidates to take first. Recommended: track picker, then Map.
+1. **Settings coverage:** a centred hovering modal that frosts the whole app underneath.
+2. **Editable flags:** toggles that save to the config directly.
+3. **Window frame storage:** per app (`~/Library/Application Support/Symbiote/`).
+4. **Phase 3 order:** track picker becomes its own view; the map is a floating card you drag,
+   with zoom, pan, focus and center (and more where it helps); everything else is judged after
+   it has been seen.
+5. **Glass:** our own shaders in the vendored GPUI, not the `ui-modernize-glass` branch. Hard
+   edges for now (no bevel or rim).

@@ -115,6 +115,10 @@ pub struct WorkspaceView {
     detecting: bool,
     /// The floating map card's place, size and view (map_card.rs).
     pub(crate) map: crate::map_card::MapCard,
+    /// Keyboard focus for the map card's shortcuts; taken when the card is clicked.
+    pub(crate) map_keys: FocusHandle,
+    /// Where focus was before a click on the map card took it; it goes back when the card hides.
+    pub(crate) map_return: Option<FocusHandle>,
 }
 
 /// A goal-framed view over the working layout: the app fades and frosts under a centred card.
@@ -295,7 +299,9 @@ impl WorkspaceView {
             settings_error: None,
             presets: None,
             detecting: false,
-            map: Default::default(),
+            map: crate::map_card::MapCard::restored(),
+            map_keys: cx.focus_handle(),
+            map_return: None,
         }
     }
 
@@ -1058,10 +1064,17 @@ impl WorkspaceView {
     /// The Map tab, open: a floating card over the terminal (map_card.rs). A drawable diagram is
     /// zoomable; anything else (text fallback, a lone notes card, the empty line) shows as is.
     pub fn map_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if !(self.s.drawer.expanded && self.s.drawer.active == DrawerTab::Map) {
+        let shown = self.s.drawer.expanded && self.s.drawer.active == DrawerTab::Map;
+        let b = if shown { self.s.view_drawer(Instant::now()).body } else { None };
+        let Some(b) = b else {
+            // The card is gone; don't leave the keyboard on it.
+            if let Some(f) = self.map_return.take() {
+                if self.map_keys.is_focused(window) {
+                    window.focus(&f);
+                }
+            }
             return None;
-        }
-        let b = self.s.view_drawer(Instant::now()).body?;
+        };
         let controls = self.tab_controls(DrawerTab::Map, b.page, b.action, cx);
         let side = b.side.map(|s| self.drawer_card(s, cx));
         let (mut title, mut layout, mut fallback) = ("Map".to_string(), None, None);

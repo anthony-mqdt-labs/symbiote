@@ -29,6 +29,10 @@ actions!(
         CloseWindow,
         CloseModal,
         OpenGuide,
+        MapFit,
+        MapZoomIn,
+        MapZoomOut,
+        MapUnfocus,
     ]
 );
 
@@ -46,6 +50,11 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("cmd-v", Paste, Some("Terminal")),
         KeyBinding::new("cmd-k", ClearTerminal, Some("Terminal")),
         KeyBinding::new("escape", CloseModal, Some("Modal")),
+        // Only while the map card has keyboard focus (after a click on it).
+        KeyBinding::new("cmd-0", MapFit, Some("MapCard")),
+        KeyBinding::new("cmd-=", MapZoomIn, Some("MapCard")),
+        KeyBinding::new("cmd--", MapZoomOut, Some("MapCard")),
+        KeyBinding::new("escape", MapUnfocus, Some("MapCard")),
     ]);
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -98,9 +107,14 @@ pub fn min_size() -> gpui::Size<Pixels> {
 }
 
 /// One frame for the whole app (not per project): `~/Library/Application Support/Symbiote/window.json`.
-fn frame_path() -> Option<PathBuf> {
+/// A file in the app's support folder (per app, not per project).
+pub fn support_path(name: &str) -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/Symbiote/window.json"))
+    Some(PathBuf::from(home).join("Library/Application Support/Symbiote").join(name))
+}
+
+fn frame_path() -> Option<PathBuf> {
+    support_path("window.json")
 }
 
 /// The saved frame, if it is readable and at least the minimum size.
@@ -110,13 +124,16 @@ pub fn load_frame() -> Option<Bounds<Pixels>> {
 }
 
 pub fn parse_frame(text: &str) -> Option<Bounds<Pixels>> {
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
-    let (x, y, w, h) = (f("x")?, f("y")?, f("w")?, f("h")?);
+    let b = parse_bounds(text)?;
     let min = min_size();
-    if !(x.is_finite() && y.is_finite()) || w < f32::from(min.width) || h < f32::from(min.height) {
-        return None;
-    }
+    (b.size.width >= min.width && b.size.height >= min.height).then_some(b)
+}
+
+/// `{"x","y","w","h"}` as written by `frame_json`, all finite; no size check.
+pub fn parse_bounds(text: &str) -> Option<Bounds<Pixels>> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| x as f32).filter(|x| x.is_finite());
+    let (x, y, w, h) = (f("x")?, f("y")?, f("w")?, f("h")?);
     Some(Bounds::new(point(px(x), px(y)), size(px(w), px(h))))
 }
 

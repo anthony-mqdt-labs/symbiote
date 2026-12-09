@@ -162,7 +162,7 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("Aid.body", "Drawer", "Card body by kind", Wired(&["match &p.aid.body"])),
     e("AidBody.Steps", "Drawer", "Numbered steps", Wired(&["AidBody::Steps(steps) =>"])),
     e("AidBody.Drill", "Drawer", "Practice drill: \"practice\" pill, local answer only", Wired(&["AidBody::Drill(q) =>", "PRACTICE_NOTE"])),
-    e("AidBody.Diagram", "Drawer", "Floating map card over the terminal (Map tab): drag to move, corner to resize, scroll pans, ⌘-scroll and −/+ zoom, click a file to focus it (neighbours lit, rest dimmed), Fit/double-click shows it all, Center returns to the focus; map notes beside it; text fallback when too big", Wired(&["AidBody::Diagram(g) =>", "crate::map_card::render(", "fn toggle_focus", "fn zoom_at", "Drag::Resize", "Drag::Pan"])),
+    e("AidBody.Diagram", "Drawer", "Floating map card over the terminal (Map tab): drag to move, corner to resize, scroll pans, ⌘-scroll and −/+ zoom, click a file to focus it (neighbours lit, rest dimmed), Fit/double-click shows it all, Center returns to the focus; once clicked, ⌘0 fits, ⌘= / ⌘- zoom, Esc clears focus; place and size kept between launches; map notes beside it; text fallback when too big", Wired(&["AidBody::Diagram(g) =>", "crate::map_card::render(", "fn toggle_focus", "fn zoom_at", "Drag::Resize", "Drag::Pan", "key_context(\"MapCard\")", "fn restored()"])),
     e("Quiz.question", "Drawer", "Drill question (bold)", Wired(&["q.question.clone()"])),
     e("Quiz.options", "Drawer", "Shuffled clickable options", Wired(&["q.options[orig].clone()"])),
     e("Quiz.answer_index", "Drawer", "Green option after answering", Wired(&["orig == q.answer_index"])),
