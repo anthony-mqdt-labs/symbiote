@@ -177,7 +177,6 @@ Screen {
             "input validation",
         ],
         toggle: "Glossary · 1 earned",
-        detail: None,
     },
     focus: Offline {
         label: "No assistant connected — drills and probes still work. Connect one in Settings ⚙",

@@ -153,7 +153,6 @@ Screen {
             "load shedding",
         ],
         toggle: "Glossary · 1 earned",
-        detail: None,
     },
     focus: Online {
         markdown: "Check `Number.isInteger(cents)` first.",

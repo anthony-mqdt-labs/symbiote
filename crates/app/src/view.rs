@@ -47,8 +47,6 @@ pub struct UiState {
     pub tasks: Option<TasksView>,
     pub picker: Option<(Vec<TrackInfo>, bool, Option<String>)>,
     pub glossary: GlossaryView,
-    /// The chip strip is expanded into the full glossary.
-    pub glossary_open: bool,
     pub quiz: Option<QuizState>,
     pub connected: bool,
     pub conn_error: Option<String>,
@@ -115,7 +113,6 @@ impl Default for UiState {
             tasks: None,
             picker: None,
             glossary: GlossaryView::default(),
-            glossary_open: false,
             quiz: None,
             connected: false,
             conn_error: None,
@@ -358,8 +355,8 @@ pub enum AidBodyView {
 #[derive(Debug)]
 pub struct GlossaryCardView {
     pub chips: Vec<String>,
+    /// "Glossary" or "Glossary · n earned": opens the Glossary modal.
     pub toggle: String,
-    pub detail: Option<GlossaryDetail>,
 }
 
 #[derive(Debug)]
@@ -369,8 +366,14 @@ pub struct GlossaryDetail {
     pub swaps: Vec<(String, String)>,
     pub earned_empty: Option<&'static str>,
     pub story: Option<String>,
+    /// One page of earned terms, newest first.
     pub terms: Vec<TermView>,
+    /// (index, count) of the terms pages; count is 1 when they all fit.
+    pub page: (usize, usize),
 }
+
+/// Earned terms on one page of the Glossary modal's right column.
+pub const TERMS_PER_PAGE: usize = 6;
 
 #[derive(Debug)]
 pub struct TermView {
@@ -743,24 +746,28 @@ impl UiState {
 
     pub fn view_glossary(&self) -> GlossaryCardView {
         let g = &self.glossary;
-        let toggle = match (self.glossary_open, g.terms.len()) {
-            (true, _) => "Hide glossary".to_string(),
-            (false, 0) => "Glossary".to_string(),
-            (false, n) => format!("Glossary · {n} earned"),
+        let toggle = match g.terms.len() {
+            0 => "Glossary".to_string(),
+            n => format!("Glossary · {n} earned"),
         };
-        // "This slice": vocabulary shown from slice start. "Earned": terms + story, added at green.
-        GlossaryCardView {
-            chips: g.trigger_words.clone(),
-            toggle,
-            detail: self.glossary_open.then(|| GlossaryDetail {
-                slice_empty: (g.trigger_words.is_empty() && g.say_this_not_that.is_empty()).then_some("Words to use appear here when a slice starts."),
-                swaps: g.say_this_not_that.iter().map(|s| (format!("“{}”", s.avoid), format!("“{}”", s.say))).collect(),
-                earned_empty: (g.terms.is_empty() && g.story.is_none()).then_some("Terms are earned: they appear here when a slice goes green."),
-                story: g.story.clone(),
-                terms: g.terms.iter()
-                    .map(|e| TermView { term: format!("{}: ", e.term), definition: e.definition.clone(), avoid: (!e.avoid.is_empty()).then(|| format!("avoid: {}", e.avoid.join(", "))) })
-                    .collect(),
-            }),
+        GlossaryCardView { chips: g.trigger_words.clone(), toggle }
+    }
+
+    /// The Glossary modal. "This slice": vocabulary shown from slice start. "Earned": terms and the
+    /// story, added at green; newest term first, `TERMS_PER_PAGE` to a page (`page` is clamped).
+    pub fn view_glossary_detail(&self, page: usize) -> GlossaryDetail {
+        let g = &self.glossary;
+        let count = g.terms.len().div_ceil(TERMS_PER_PAGE).max(1);
+        let page = page.min(count - 1);
+        GlossaryDetail {
+            slice_empty: (g.trigger_words.is_empty() && g.say_this_not_that.is_empty()).then_some("Words to use appear here when a slice starts."),
+            swaps: g.say_this_not_that.iter().map(|s| (format!("“{}”", s.avoid), format!("“{}”", s.say))).collect(),
+            earned_empty: (g.terms.is_empty() && g.story.is_none()).then_some("Terms are earned: they appear here when a slice goes green."),
+            story: g.story.clone(),
+            terms: g.terms.iter().rev().skip(page * TERMS_PER_PAGE).take(TERMS_PER_PAGE)
+                .map(|e| TermView { term: format!("{}: ", e.term), definition: e.definition.clone(), avoid: (!e.avoid.is_empty()).then(|| format!("avoid: {}", e.avoid.join(", "))) })
+                .collect(),
+            page: (page, count),
         }
     }
 }
@@ -846,6 +853,18 @@ pub fn reply_pages(md: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn earned_terms_page_newest_first() {
+        let mut s = super::UiState::default();
+        s.glossary.terms = (0..8).map(|i| symbiote_core::model::GlossaryEntry { term: format!("t{i}"), definition: String::new(), avoid: vec![] }).collect();
+        let p0 = s.view_glossary_detail(0);
+        assert_eq!((p0.page, p0.terms.len(), p0.terms[0].term.as_str()), ((0, 2), super::TERMS_PER_PAGE, "t7: "));
+        let p1 = s.view_glossary_detail(9);
+        assert_eq!((p1.page, p1.terms.len(), p1.terms[1].term.as_str()), ((1, 2), 2, "t0: "), "past the end clamps to the last page");
+        s.glossary.terms.clear();
+        assert_eq!(s.view_glossary_detail(0).page, (0, 1));
+    }
+
     #[test]
     fn short_replies_are_one_page_and_long_ones_split_between_blocks() {
         assert_eq!(super::reply_pages(""), vec![String::new()]);
@@ -1207,8 +1226,7 @@ mod tests {
         };
         let mut gl = state(vec![UiMsg::UpsertGlossary(g)]);
         case("glossary_strip", dbg(gl.view_glossary()));
-        gl.glossary_open = true;
-        case("glossary_full", dbg(gl.view_glossary()));
+        case("glossary_full", dbg(gl.view_glossary_detail(0)));
         out
     }
 

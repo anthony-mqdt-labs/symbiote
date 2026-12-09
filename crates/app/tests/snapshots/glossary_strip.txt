@@ -4,5 +4,4 @@ GlossaryCardView {
         "backoff",
     ],
     toggle: "Glossary · 2 earned",
-    detail: None,
 }

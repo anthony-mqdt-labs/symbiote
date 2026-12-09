@@ -45,7 +45,6 @@ Screen {
     glossary: GlossaryCardView {
         chips: [],
         toggle: "Glossary",
-        detail: None,
     },
     focus: Offline {
         label: "connecting…",

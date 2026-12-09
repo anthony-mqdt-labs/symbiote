@@ -77,7 +77,6 @@ Screen {
     glossary: GlossaryCardView {
         chips: [],
         toggle: "Glossary",
-        detail: None,
     },
     focus: Online {
         markdown: "",

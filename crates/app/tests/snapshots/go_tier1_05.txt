@@ -201,7 +201,6 @@ Screen {
             "input validation",
         ],
         toggle: "Glossary",
-        detail: None,
     },
     focus: Online {
         markdown: "Check `Number.isInteger(cents)` first.",

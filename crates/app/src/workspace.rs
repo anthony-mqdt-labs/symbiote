@@ -128,6 +128,8 @@ pub enum Modal {
     Settings(Section),
     Tracks,
     About,
+    /// The glossary, on this page of earned terms.
+    Glossary(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -557,6 +559,7 @@ impl WorkspaceView {
         let (title, body) = match m {
             Modal::Settings(section) => ("Settings", self.settings_body(section, cx).into_any_element()),
             Modal::Tracks => ("Choose a track", self.picker_card(cx).unwrap_or_else(|| div().text_color(rgb(DIM)).child("A track is already running. Its task is in the pane.").into_any_element())),
+            Modal::Glossary(page) => ("Glossary", self.glossary_body(page, cx).into_any_element()),
             Modal::About => (
                 "Symbiote",
                 div().flex().flex_col().gap_2().child(div().child(concat!("Version ", env!("CARGO_PKG_VERSION")))).child(div().text_color(rgb(DIM)).child("A terminal-first coding tutor: one real project per track, each slice a failing probe you turn green.")).into_any_element(),
@@ -1095,42 +1098,9 @@ impl WorkspaceView {
         Some(crate::map_card::render(self, title, layout, controls, side, fallback, window, cx))
     }
 
-    /// "Say" chips above the input; a click on the strip expands the full glossary above it.
+    /// "Say" chips above the input; a click on the strip opens the Glossary modal.
     fn glossary_strip(&self, cx: &mut Context<Self>) -> Div {
         let g = self.s.view_glossary();
-        let mut out = div().flex().flex_col().gap_2().px_3().py_2().border_t_1().border_color(rgb(RULE));
-        if let Some(d) = g.detail {
-            let section = |t: &str| div().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(t.to_string());
-            let mut c = div().id("glossary-detail").flex().flex_col().gap_2().max_h(px(260.0)).overflow_y_scroll().child(section("This slice"));
-            if let Some(empty) = d.slice_empty {
-                c = c.child(div().text_color(rgb(DIM)).child(empty));
-            }
-            for (avoid, say) in d.swaps {
-                c = c.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(row(div().text_color(rgb(RED)).child("Not:"), div().text_color(rgb(DIM)).child(avoid)))
-                        .child(row(div().text_color(rgb(GREEN)).child("Say:"), say)),
-                );
-            }
-            c = c.child(section("Earned"));
-            if let Some(empty) = d.earned_empty {
-                c = c.child(div().text_color(rgb(DIM)).child(empty));
-            }
-            if let Some(story) = d.story {
-                c = c.child(div().flex().flex_col().gap_1().child(div().text_color(rgb(DIM)).child("Latest story")).child(div().italic().child(story)));
-            }
-            for e in d.terms {
-                let mut row = div().flex().flex_col().child(div().child(div().font_weight(FontWeight::BOLD).child(e.term)).child(div().text_color(rgb(TEXT)).child(e.definition)));
-                if let Some(avoid) = e.avoid {
-                    row = row.child(div().text_color(rgb(DIM)).child(avoid));
-                }
-                c = c.child(row);
-            }
-            out = out.child(c);
-        }
         let mut strip = div()
             .id("glossary-strip")
             .flex()
@@ -1138,14 +1108,70 @@ impl WorkspaceView {
             .items_center()
             .gap_1()
             .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.s.glossary_open = !this.s.glossary_open;
-                cx.notify();
-            }));
+            .on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Glossary(0), window, cx)));
         if !g.chips.is_empty() {
             strip = strip.child(div().text_color(rgb(DIM)).mr_1().child("Say")).children(g.chips.iter().map(|w| div().px_2().rounded_md().bg(rgb(RULE)).child(w.clone())));
         }
-        out.child(strip.child(div().flex_1()).child(div().text_color(rgb(DIM)).child(g.toggle)))
+        div().px_3().py_2().border_t_1().border_color(rgb(RULE)).child(strip.child(div().flex_1()).child(div().text_color(rgb(DIM)).child(g.toggle)))
+    }
+
+    /// The Glossary modal: "This slice" (swaps, latest story) on the left, earned terms on the
+    /// right, a page at a time.
+    fn glossary_body(&self, page: usize, cx: &mut Context<Self>) -> Div {
+        let d = self.s.view_glossary_detail(page);
+        let section = |t: &str| div().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(t.to_string());
+        let mut slice = div().w(px(300.0)).flex_shrink_0().flex().flex_col().gap_2().child(section("This slice"));
+        if let Some(empty) = d.slice_empty {
+            slice = slice.child(div().text_color(rgb(DIM)).child(empty));
+        }
+        for (avoid, say) in d.swaps {
+            slice = slice.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(row(div().text_color(rgb(RED)).child("Not:"), div().text_color(rgb(DIM)).child(avoid)))
+                    .child(row(div().text_color(rgb(GREEN)).child("Say:"), say)),
+            );
+        }
+        if let Some(story) = d.story {
+            slice = slice.child(div().flex().flex_col().gap_1().pt_2().child(section("Latest story")).child(div().italic().child(story)));
+        }
+        let mut earned = div().flex_1().min_w_0().flex().flex_col().gap_2().child(section("Earned"));
+        if let Some(empty) = d.earned_empty {
+            earned = earned.child(div().text_color(rgb(DIM)).child(empty));
+        }
+        for e in d.terms {
+            let mut row = div().flex().flex_col().child(div().child(div().font_weight(FontWeight::BOLD).child(e.term)).child(div().text_color(rgb(TEXT)).child(e.definition)));
+            if let Some(avoid) = e.avoid {
+                row = row.child(div().text_color(rgb(DIM)).child(avoid));
+            }
+            earned = earned.child(row);
+        }
+        let (at, count) = d.page;
+        if count > 1 {
+            let turn = |id: &'static str, label: &'static str, to: Option<usize>, cx: &mut Context<Self>| {
+                let b = button(id, label, if to.is_some() { TEXT } else { DIM });
+                match to {
+                    Some(to) => b.on_click(cx.listener(move |this, _, _, cx| {
+                        this.modal = this.modal.map(|(_, opened)| (Modal::Glossary(to), opened));
+                        cx.notify();
+                    })),
+                    None => b,
+                }
+            };
+            earned = earned.child(div().flex_1()).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .child(turn("glossary-prev", "‹ Newer", at.checked_sub(1), cx))
+                    .child(div().text_color(rgb(DIM)).child(format!("{} of {}", at + 1, count)))
+                    .child(turn("glossary-next", "Older ›", (at + 1 < count).then_some(at + 1), cx)),
+            );
+        }
+        div().flex().flex_1().min_h_0().gap_6().child(slice).child(earned)
     }
 }
 
