@@ -28,14 +28,21 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 - Gate on `main` after the merge: 239 tests, clippy clean outside vendor/, replay smoke OK
   (3 journeys).
 
-## Not checked by eye yet
+## Checked by eye (2026-12-09, merged build on `main`)
 
-Not run yet: the computer-use access prompt timed out (the operator was away). Still to check
-on the merged build, with the operator's "hands off":
-- The plain status band (red, green) and the amber daemon-down notice.
-- ⌘0, ⌘= and ⌘− on the map card, pressed as keys.
-- ⌘-scroll zoom on the map.
-- The map card's place and size kept after a drag, a quit and a relaunch.
+All four passed:
+- Plain banners: Failing is a solid red band, Passing a solid green one; the daemon-down
+  notice is a flat amber box with a thin border. No glow or flicker.
+- Map keys, pressed as keys: ⌘− 150→120%, ⌘= twice →188%, ⌘0 fits back to 150%.
+- ⌘-scroll zooms around the pointer (150→242% and back). The computer-use tool's own ⌘-scroll
+  doesn't set the ⌘ flag on the event, so it pans instead. Send a CGEvent scroll with
+  `.maskCommand` set to check it.
+- The map card's place: a drag saves it (`map_card_frame_saved`), and a quit and relaunch
+  reopens it there.
+
+Side note: socket files for test roots with long paths pile up in `$TMPDIR/symbiote-<uid>/`
+(about 550 by 2026-12-09) because nothing removes them when a run ends. It's clutter, nothing
+worse; the operator cleared them.
 
 ## Next, in order
 
