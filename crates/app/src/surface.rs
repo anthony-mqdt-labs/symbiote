@@ -98,9 +98,9 @@ const CONTROL_ONLY: &str = "reply to `ClientMsg::Control`; the app never sends C
 #[rustfmt::skip]
 pub(crate) const CATALOGUE: &[Entry] = &[
     // ── Header ──
-    e("UiMsg.Mode", "Header", "Header pill: \"Offline\" (dim) or \"Assistant: <label>\" (assistant colour)", Wired(&["UiMsg::Mode {"])),
+    e("UiMsg.Mode", "Header", "Tier pill under the Focus input: \"Assistant: <label>\" (assistant colour); offline, the daemon's label takes the input's place instead", Wired(&["UiMsg::Mode {", ".child(tier)"])),
     e("UiMsg.Mode.offline", "Header", "Pill text and colour; offline also replaces the Focus input with the daemon's label", Wired(&["self.offline = offline", "if self.offline {"])),
-    e("UiMsg.Mode.label", "Header", "Pill text \"Assistant: <label>\" online; offline it fills the Focus region", Wired(&["format!(\"Assistant: {}\", self.mode_label)", "self.mode_label.clone()"])),
+    e("UiMsg.Mode.label", "Header", "Pill text \"Assistant: <label>\" under the Focus input online; offline it fills the Focus region", Wired(&["format!(\"Assistant: {}\", self.mode_label)", "self.mode_label.clone()"])),
     e("UiMsg.Mode.llm_mode", "Header", "Raw tier id", Internal("the app shows `label`, which names the same tier")),
     e("UiMsg.ConnectionStatus", "Header", "Amber notice under the header while the daemon is down", Wired(&["UiMsg::ConnectionStatus { connected, error }"])),
     e("UiMsg.ConnectionStatus.connected", "Header", "Line hidden once connected", Wired(&["if !self.connected {"])),

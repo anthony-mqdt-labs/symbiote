@@ -604,7 +604,6 @@ impl WorkspaceView {
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let v = self.s.view_header();
         let settings_on = matches!(self.modal, Some((Modal::Settings(_), _)));
         let gear = button("settings-toggle", "⚙", if settings_on { TEXT } else { DIM }).on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Settings(Section::General), window, cx)));
         div()
@@ -614,7 +613,7 @@ impl WorkspaceView {
             .px_3()
             .py_2()
             .child(div().flex().items_center().gap_2().child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)))
-            .child(div().flex().items_center().gap_2().child(pill(v.pill, hex(v.pill_tone))).child(gear))
+            .child(gear)
     }
 
     /// Settings, one section at a time. Values change via the file, or the operator's own
@@ -934,7 +933,11 @@ impl WorkspaceView {
             shell = shell.child(div().flex().flex_col().gap_1().children(input.commands.iter().map(|(c, what)| row(div().font_family(MONO).text_color(rgb(TEXT)).child(*c), div().text_color(rgb(DIM)).child(*what)))));
         }
         let focused = input.focused;
-        shell.child(
+        // The assistant tier sits under the input it answers (offline, the box above says so).
+        let v = self.s.view_header();
+        let tier = div().flex().child(pill(v.pill, hex(v.pill_tone)));
+        shell
+            .child(
             div()
                 .id("focus-input")
                 .track_focus(&self.input_focus)
@@ -947,7 +950,8 @@ impl WorkspaceView {
                 .border_color(rgb(if focused { DIM } else { RULE }))
                 .cursor_text()
                 .child(div().text_color(rgb(hex(input.tone))).child(input.text)),
-        )
+            )
+            .child(tier)
     }
 
     /// The header's quiet way to Choose Track: the running track's short name, dim until hovered.
