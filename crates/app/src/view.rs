@@ -42,11 +42,11 @@ pub struct UiState {
     pub mode_reason: Option<String>,
     pub focus_text: String,
     pub focus_busy: bool,
+    /// Which page of a long reply is shown; back to 0 when a new reply starts.
+    pub focus_page: usize,
     pub tasks: Option<TasksView>,
     pub picker: Option<(Vec<TrackInfo>, bool, Option<String>)>,
     pub glossary: GlossaryView,
-    /// The chip strip is expanded into the full glossary.
-    pub glossary_open: bool,
     pub quiz: Option<QuizState>,
     pub connected: bool,
     pub conn_error: Option<String>,
@@ -109,10 +109,10 @@ impl Default for UiState {
             mode_reason: None,
             focus_text: String::new(),
             focus_busy: false,
+            focus_page: 0,
             tasks: None,
             picker: None,
             glossary: GlossaryView::default(),
-            glossary_open: false,
             quiz: None,
             connected: false,
             conn_error: None,
@@ -145,7 +145,8 @@ pub struct HeaderView {
 pub enum FocusView {
     /// The daemon's offline `Mode.label` says what still works and where to connect. No input.
     Offline { label: String },
-    Online { markdown: String, busy: bool, input: InputView },
+    /// `markdown` is the shown page of the reply; `page` is (index, count), count 1 if it fits.
+    Online { markdown: String, page: (usize, usize), busy: bool, input: InputView },
 }
 
 /// The Focus input line at the bottom; Enter sends `ClientMsg::Input`.
@@ -354,8 +355,8 @@ pub enum AidBodyView {
 #[derive(Debug)]
 pub struct GlossaryCardView {
     pub chips: Vec<String>,
+    /// "Glossary" or "Glossary · n earned": opens the Glossary modal.
     pub toggle: String,
-    pub detail: Option<GlossaryDetail>,
 }
 
 #[derive(Debug)]
@@ -365,8 +366,14 @@ pub struct GlossaryDetail {
     pub swaps: Vec<(String, String)>,
     pub earned_empty: Option<&'static str>,
     pub story: Option<String>,
+    /// One page of earned terms, newest first.
     pub terms: Vec<TermView>,
+    /// (index, count) of the terms pages; count is 1 when they all fit.
+    pub page: (usize, usize),
 }
+
+/// Earned terms on one page of the Glossary modal's right column.
+pub const TERMS_PER_PAGE: usize = 6;
 
 #[derive(Debug)]
 pub struct TermView {
@@ -440,6 +447,10 @@ impl UiState {
                 self.mode_reason = reason;
             }
             UiMsg::SetFocus { text, busy } => {
+                // Streaming resends the whole reply so far; anything else is a new reply.
+                if !text.starts_with(&self.focus_text) {
+                    self.focus_page = 0;
+                }
                 self.focus_text = text;
                 self.focus_busy = busy;
             }
@@ -543,7 +554,10 @@ impl UiState {
         let (text, tone) = if input.is_empty() && !focused { (placeholder.to_string(), Tone::Dim) } else { (format!("{}{}", input, if focused { "▏" } else { "" }), Tone::Text) };
         let word = input.split_whitespace().next().unwrap_or("");
         let commands = if input.starts_with('/') { SLASH_COMMANDS.iter().copied().filter(|(c, _)| c.starts_with(word)).collect() } else { vec![] };
-        FocusView::Online { markdown: self.focus_text.clone(), busy: self.focus_busy, input: InputView { text, tone, focused, commands } }
+        let mut pages = reply_pages(&self.focus_text);
+        let page = self.focus_page.min(pages.len() - 1);
+        let markdown = std::mem::take(&mut pages[page]);
+        FocusView::Online { markdown, page: (page, pages.len()), busy: self.focus_busy, input: InputView { text, tone, focused, commands } }
     }
 
     /// The amber line under the header while the daemon is down.
@@ -732,30 +746,159 @@ impl UiState {
 
     pub fn view_glossary(&self) -> GlossaryCardView {
         let g = &self.glossary;
-        let toggle = match (self.glossary_open, g.terms.len()) {
-            (true, _) => "Hide glossary".to_string(),
-            (false, 0) => "Glossary".to_string(),
-            (false, n) => format!("Glossary · {n} earned"),
+        let toggle = match g.terms.len() {
+            0 => "Glossary".to_string(),
+            n => format!("Glossary · {n} earned"),
         };
-        // "This slice": vocabulary shown from slice start. "Earned": terms + story, added at green.
-        GlossaryCardView {
-            chips: g.trigger_words.clone(),
-            toggle,
-            detail: self.glossary_open.then(|| GlossaryDetail {
-                slice_empty: (g.trigger_words.is_empty() && g.say_this_not_that.is_empty()).then_some("Words to use appear here when a slice starts."),
-                swaps: g.say_this_not_that.iter().map(|s| (format!("“{}”", s.avoid), format!("“{}”", s.say))).collect(),
-                earned_empty: (g.terms.is_empty() && g.story.is_none()).then_some("Terms are earned: they appear here when a slice goes green."),
-                story: g.story.clone(),
-                terms: g.terms.iter()
-                    .map(|e| TermView { term: format!("{}: ", e.term), definition: e.definition.clone(), avoid: (!e.avoid.is_empty()).then(|| format!("avoid: {}", e.avoid.join(", "))) })
-                    .collect(),
-            }),
+        GlossaryCardView { chips: g.trigger_words.clone(), toggle }
+    }
+
+    /// The Glossary modal. "This slice": vocabulary shown from slice start. "Earned": terms and the
+    /// story, added at green; newest term first, `TERMS_PER_PAGE` to a page (`page` is clamped).
+    pub fn view_glossary_detail(&self, page: usize) -> GlossaryDetail {
+        let g = &self.glossary;
+        let count = g.terms.len().div_ceil(TERMS_PER_PAGE).max(1);
+        let page = page.min(count - 1);
+        GlossaryDetail {
+            slice_empty: (g.trigger_words.is_empty() && g.say_this_not_that.is_empty()).then_some("Words to use appear here when a slice starts."),
+            swaps: g.say_this_not_that.iter().map(|s| (format!("“{}”", s.avoid), format!("“{}”", s.say))).collect(),
+            earned_empty: (g.terms.is_empty() && g.story.is_none()).then_some("Terms are earned: they appear here when a slice goes green."),
+            story: g.story.clone(),
+            terms: g.terms.iter().rev().skip(page * TERMS_PER_PAGE).take(TERMS_PER_PAGE)
+                .map(|e| TermView { term: format!("{}: ", e.term), definition: e.definition.clone(), avoid: (!e.avoid.is_empty()).then(|| format!("avoid: {}", e.avoid.join(", "))) })
+                .collect(),
+            page: (page, count),
         }
     }
 }
 
+/// Rows one sidebar page holds, and characters per row, at the 12 px pane font in the 520 px pane.
+const PAGE_ROWS: usize = 11;
+const ROW_CHARS: usize = 64;
+
+/// Splits a Markdown reply into pages that fit the Focus region without scrolling. Breaks fall
+/// between blocks (blank lines outside code fences); a block taller than a page is cut between
+/// its lines, and a cut code block is closed and reopened so each page still renders as code.
+/// Always at least one page.
+// ponytail: row count is an estimate from character width; the region still scrolls if a page overflows.
+pub fn reply_pages(md: &str) -> Vec<String> {
+    fn rows(line: &str) -> usize {
+        line.chars().count().div_ceil(ROW_CHARS).max(1)
+    }
+    // Blocks as lists of source lines.
+    let mut blocks: Vec<Vec<&str>> = vec![];
+    let (mut cur, mut fenced) = (vec![], false);
+    for l in md.lines() {
+        if l.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        if l.trim().is_empty() && !fenced {
+            if !cur.is_empty() {
+                blocks.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(l);
+        }
+    }
+    if !cur.is_empty() {
+        blocks.push(cur);
+    }
+    let mut pages: Vec<String> = vec![];
+    let (mut page, mut used) = (String::new(), 0);
+    let mut flush = |page: &mut String, used: &mut usize| {
+        if !page.is_empty() {
+            pages.push(std::mem::take(page));
+        }
+        *used = 0;
+    };
+    for b in blocks {
+        let code = b[0].trim_start().starts_with("```");
+        let h: usize = b.iter().map(|l| rows(l)).sum::<usize>() + 1; // +1: the gap between blocks
+        if used + h > PAGE_ROWS {
+            flush(&mut page, &mut used);
+        }
+        if h <= PAGE_ROWS {
+            page.push_str(&b.join("\n"));
+            page.push_str("\n\n");
+            used += h;
+            continue;
+        }
+        // Taller than a page: cut between lines.
+        let fence = if code { b[0] } else { "" };
+        let body = if code { &b[1..b.len() - usize::from(b.len() > 1 && b[b.len() - 1].trim_start().starts_with("```"))] } else { &b[..] };
+        let mut chunk: Vec<&str> = vec![];
+        let mut ch = usize::from(code) * 2;
+        for l in body {
+            if ch + rows(l) > PAGE_ROWS && !chunk.is_empty() {
+                page = if code { format!("{fence}\n{}\n```\n\n", chunk.join("\n")) } else { format!("{}\n\n", chunk.join("\n")) };
+                flush(&mut page, &mut used);
+                chunk.clear();
+                ch = usize::from(code) * 2;
+            }
+            chunk.push(l);
+            ch += rows(l);
+        }
+        page = if code { format!("{fence}\n{}\n```\n\n", chunk.join("\n")) } else { format!("{}\n\n", chunk.join("\n")) };
+        used = ch + 1;
+    }
+    flush(&mut page, &mut used);
+    for p in &mut pages {
+        p.truncate(p.trim_end().len());
+    }
+    if pages.is_empty() {
+        pages.push(String::new());
+    }
+    pages
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn earned_terms_page_newest_first() {
+        let mut s = super::UiState::default();
+        s.glossary.terms = (0..8).map(|i| symbiote_core::model::GlossaryEntry { term: format!("t{i}"), definition: String::new(), avoid: vec![] }).collect();
+        let p0 = s.view_glossary_detail(0);
+        assert_eq!((p0.page, p0.terms.len(), p0.terms[0].term.as_str()), ((0, 2), super::TERMS_PER_PAGE, "t7: "));
+        let p1 = s.view_glossary_detail(9);
+        assert_eq!((p1.page, p1.terms.len(), p1.terms[1].term.as_str()), ((1, 2), 2, "t0: "), "past the end clamps to the last page");
+        s.glossary.terms.clear();
+        assert_eq!(s.view_glossary_detail(0).page, (0, 1));
+    }
+
+    #[test]
+    fn short_replies_are_one_page_and_long_ones_split_between_blocks() {
+        assert_eq!(super::reply_pages(""), vec![String::new()]);
+        assert_eq!(super::reply_pages("Hello **there**.\n\nSecond."), vec!["Hello **there**.\n\nSecond.".to_string()]);
+        let paras: Vec<String> = (0..8).map(|i| format!("Paragraph {i}.")).collect();
+        let pages = super::reply_pages(&paras.join("\n\n"));
+        assert_eq!(pages.len(), 2, "{pages:?}");
+        assert!(pages[0].starts_with("Paragraph 0.") && pages[1].starts_with("Paragraph 5."), "{pages:?}");
+        assert_eq!(pages.concat().matches("Paragraph").count(), 8, "nothing is lost");
+    }
+
+    #[test]
+    fn a_tall_code_block_is_cut_and_each_piece_stays_code() {
+        let code: Vec<String> = (0..30).map(|i| format!("let x{i} = {i};")).collect();
+        let pages = super::reply_pages(&format!("```rust\n{}\n```", code.join("\n")));
+        assert!(pages.len() >= 3, "{pages:?}");
+        for p in &pages {
+            assert!(p.starts_with("```rust\n") && p.ends_with("\n```"), "{p}");
+        }
+        assert_eq!(pages.concat().matches("let x").count(), 30);
+    }
+
+    #[test]
+    fn streaming_keeps_the_page_and_a_new_reply_resets_it() {
+        let mut s = super::UiState::default();
+        let focus = |t: &str| symbiote_core::model::UiMsg::SetFocus { text: t.into(), busy: true };
+        s.apply(focus("Part one."));
+        s.focus_page = 1;
+        s.apply(focus("Part one. And more."));
+        assert_eq!(s.focus_page, 1);
+        s.apply(focus("Another answer."));
+        assert_eq!(s.focus_page, 0);
+    }
+
     use super::*;
     use crate::aid::PRACTICE_WAIT;
     use std::path::{Path, PathBuf};
@@ -1081,10 +1224,9 @@ mod tests {
             say_this_not_that: vec![Swap { avoid: "try again".into(), say: "retry with backoff".into() }],
             story: Some("Jobs failed once and were lost; now they retry.".into()),
         };
-        let mut gl = state(vec![UiMsg::UpsertGlossary(g)]);
+        let gl = state(vec![UiMsg::UpsertGlossary(g)]);
         case("glossary_strip", dbg(gl.view_glossary()));
-        gl.glossary_open = true;
-        case("glossary_full", dbg(gl.view_glossary()));
+        case("glossary_full", dbg(gl.view_glossary_detail(0)));
         out
     }
 

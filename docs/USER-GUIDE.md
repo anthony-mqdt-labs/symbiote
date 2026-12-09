@@ -47,7 +47,7 @@ compilation, and role-shifting. It activates once an endpoint is configured and 
 
 ## Connect an LLM
 
-Open Settings (the gear in the workspace header). The **LLMs** list shows every endpoint in your
+Open Settings (⌘, or the gear in the workspace header), then **Assistant**. The **LLMs** list shows every endpoint in your
 config: id, url, pinned model (or "auto"), and the key's env var name with set/unset (never the
 key). The selected one is marked ● with its live status — "in use · Tier 1 · <model>", or
 "selected · Tier 0 — <reason>" when it can't be reached. With nothing selected, "legacy env /
@@ -62,7 +62,7 @@ selects it, and switches to Tier 1 within a few seconds. A model you pinned with
 kept.
 
 Any OpenAI-compatible endpoint also works by hand. Edit `~/.config/symbiote/config.toml` (create it
-if absent), or use the Settings card's **Create config file** button:
+if absent), or use **Create config file** in Settings ▸ General:
 
 ```toml
 version = 1
@@ -111,8 +111,12 @@ itself, because you may be typing in the terminal. Your own actions do open it: 
 **Practice**, **Show hint**, `/diagram` and `/drill` open the drawer on their tab. **Run probe** is
 the exception: it never opens the drawer or moves your keyboard focus.
 
-- **Map:** the architecture map at the drawer's full width, with the assistant's map notes beside
-  it.
+- **Map:** the architecture map floats over the terminal as a card, with the assistant's map
+  notes beside it. Drag its header to move it and its corner to resize it; it reopens where you
+  left it, even after a restart. Scroll to pan, ⌘-scroll or **−**/**+** to zoom, **Fit** (or a
+  double-click) to see it all. Click a file to focus it: its neighbours stay lit and the rest dims;
+  **Center** goes back to it. After a click on the card, ⌘0 fits, ⌘= and ⌘- zoom (also in the View
+  menu), and Esc clears the focus. **×** closes it.
 - **Help:** the hint, assistant cards, and the shape of the fix.
 - **Practice:** practice questions and the practice offer.
 - **Probe:** a second shell, used only by **Run probe**. It starts the first time you click Run
@@ -129,9 +133,13 @@ the exception: it never opens the drawer or moves your keyboard focus.
   drawer's Probe shell and the band turns red or green when it finishes. While a run is in progress
   the button reads **Running…** and a second click is ignored.
 - **Task:** what the slice asks for, the **Next:** step, **Show hint** (until the hint is showing
-  or the probe is green), and your progress (✓ done, ● now, ○ to do).
-- **Say:** the words for this slice. Click to open the full glossary and your stories.
-- **Ask:** questions to the assistant (Tier 1). Type `/` to see the commands.
+  or the probe is green), and your progress (✓ done, ● now, ○ to do). When a quiz is waiting, a
+  **Take the quiz…** button opens it in its own window over the app; after you answer, **Continue →**
+  closes it and moves on.
+- **Say:** the words for this slice. Click to open the glossary: this slice's words and your latest
+  story on the left, the terms you've earned on the right (newest first, a page at a time).
+- **Ask:** questions to the assistant (Tier 1). Type `/` to see the commands. A long answer comes
+  in pages: **‹ Back** and **Next ›** under it.
 
 ## Architecture map, practice and experimental features
 

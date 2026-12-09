@@ -2056,8 +2056,7 @@ mod tests {
 
     #[test]
     fn churn_stall_carries_a_stable_hash() {
-        let mut st = State::default();
-        st.probe_cmd = Some("bun test src/money.test.ts".into());
+        let mut st = State { probe_cmd: Some("bun test src/money.test.ts".into()), ..Default::default() };
         let hash = stall_err_hash(&st, "churn_sec");
         assert_eq!(hash.len(), 8);
         assert_eq!(hash, stall_err_hash(&st, "churn_sec"), "same stall → same key");

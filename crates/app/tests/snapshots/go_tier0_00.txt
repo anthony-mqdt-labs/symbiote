@@ -75,7 +75,6 @@ Screen {
     glossary: GlossaryCardView {
         chips: [],
         toggle: "Glossary",
-        detail: None,
     },
     focus: Offline {
         label: "No assistant connected — drills and probes still work. Connect one in Settings ⚙",

@@ -130,10 +130,13 @@ Screen {
             "input validation",
         ],
         toggle: "Glossary",
-        detail: None,
     },
     focus: Online {
         markdown: "LLM request failed (http 503). Ask again.",
+        page: (
+            0,
+            1,
+        ),
         busy: false,
         input: InputView {
             text: "Ask, or type / for commands",

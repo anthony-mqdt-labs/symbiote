@@ -293,9 +293,7 @@ mod tests {
 
     /// Every flag off (the default now has the map on).
     fn all_off() -> Config {
-        let mut c = Config::default();
-        c.flags = symbiote_core::model::Flags { generative_aids: false, architecture_map: false, education: false };
-        c
+        Config { flags: symbiote_core::model::Flags { generative_aids: false, architecture_map: false, education: false }, ..Default::default() }
     }
 
     fn ids(a: &Aids) -> Vec<&str> {

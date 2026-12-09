@@ -1,9 +1,13 @@
-//! Symbiote desktop app: terminal with its drawer (left) + Collaborative Workspace pane (right, fixed width).
+//! Symbiote desktop app: terminal with its drawer (left) + Collaborative Workspace pane (right, fixed width),
+//! under a transparent titlebar, in a translucent (desktop-blurred) window; modals float over all of it.
 //! Usage: symbiote-app [PROJECT_DIR]   (default: $SYMBIOTE_ROOT, then cwd; a Finder launch → ~/Symbiote)
 
 mod aid;
+mod app_menu;
+mod effects;
 mod client;
 mod diagram;
+mod map_card;
 mod markdown;
 mod settings;
 #[cfg(test)]
@@ -12,7 +16,10 @@ mod terminal;
 mod view;
 mod workspace;
 
-use gpui::{div, prelude::*, px, rgb, size, App, Application, Bounds, Context, Entity, TitlebarOptions, Window, WindowBounds, WindowOptions};
+use app_menu::*;
+use gpui::{div, point, prelude::*, px, rgb, size, App, Application, Bounds, Context, Entity, MouseButton, MouseDownEvent, Pixels, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions};
+use std::cell::Cell;
+use std::rc::Rc;
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,6 +31,15 @@ use workspace::WorkspaceView;
 struct Root {
     terminal: Entity<TerminalView>,
     workspace: Entity<WorkspaceView>,
+}
+
+/// Height of the drawn titlebar strip (the system one is transparent; the traffic lights sit on it).
+const TITLEBAR_H: f32 = 32.0;
+
+/// Help ▸ Symbiote Guide: the bundled copy, else the repo's (dev builds).
+fn guide_path() -> PathBuf {
+    let bundled = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.join("Resources/USER-GUIDE.md")));
+    bundled.filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/USER-GUIDE.md")))
 }
 
 impl Root {
@@ -57,6 +73,31 @@ impl Root {
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         Self { terminal, workspace }
     }
+
+    /// The strip under the transparent system titlebar: drag moves the window, a double click
+    /// zooms or minimizes (the user's System Settings choice), like any Mac titlebar.
+    fn titlebar(&self, window: &Window) -> impl IntoElement {
+        div()
+            .id("titlebar")
+            .flex_shrink_0()
+            .h(px(TITLEBAR_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(effects::rgba_of(terminal::BG, effects::TERMINAL_ALPHA))
+            .border_b_1()
+            .border_color(rgb(0x2a2c31))
+            .text_size(px(12.0))
+            .text_color(rgb(0x9a9890))
+            .on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, window, _| {
+                if e.click_count == 2 {
+                    window.titlebar_double_click();
+                } else {
+                    window.start_window_move();
+                }
+            })
+            .child(window.window_title())
+    }
 }
 
 impl Render for Root {
@@ -64,13 +105,37 @@ impl Render for Root {
     /// leaves (flex_1 + min_h_0); its canvas re-measures every frame and resizes the PTY, so
     /// opening or closing the drawer changes the shell's rows. Right: the fixed-width pane.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let drawer = self.workspace.update(cx, |w, cx| w.drawer(window, cx));
+        let drawer = self.workspace.update(cx, |w, cx| w.drawer(cx));
+        let modal = self.workspace.update(cx, |w, cx| w.modal(window, cx));
+        let map = self.workspace.update(cx, |w, cx| w.map_card(window, cx));
+        let (w1, w2, w3, w4) = (self.workspace.clone(), self.workspace.clone(), self.workspace.clone(), self.workspace.clone());
+        use workspace::{Modal, Section};
+        // No background of its own: the window is transparent; each region paints its translucent fill.
         div()
+            .relative()
             .flex()
+            .flex_col()
             .size_full()
-            .bg(rgb(terminal::BG))
-            .child(div().flex().flex_col().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(self.terminal.clone())).child(drawer))
-            .child(div().w(px(workspace::PANE_W)).flex_shrink_0().h_full().border_l_1().border_color(rgb(0x2a2c31)).child(self.workspace.clone()))
+            .on_action(move |_: &OpenSettings, window, cx| w1.update(cx, |w, cx| w.open_modal(Modal::Settings(Section::General), window, cx)))
+            .on_action(move |_: &ChooseTrack, window, cx| w2.update(cx, |w, cx| w.open_modal(Modal::Tracks, window, cx)))
+            .on_action(move |_: &About, window, cx| w3.update(cx, |w, cx| w.open_modal(Modal::About, window, cx)))
+            .on_action(move |_: &ToggleDrawer, _, cx| w4.update(cx, |w, cx| w.toggle_drawer(cx)))
+            .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
+            .on_action(|_: &Zoom, window, _| window.zoom_window())
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(|_: &OpenGuide, _, _| settings::open_in_editor(&guide_path()))
+            .child(self.titlebar(window))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    // The map card floats over the terminal, placed relative to this column.
+                    .child(div().relative().flex().flex_col().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(self.terminal.clone())).child(drawer).children(map))
+                    .child(div().w(px(workspace::PANE_W)).flex_shrink_0().h_full().border_l_1().border_color(rgb(0x2a2c31)).child(self.workspace.clone())),
+            )
+            .children(modal)
     }
 }
 
@@ -106,12 +171,35 @@ fn main() {
     let title = terminal::title_for_root(&root);
 
     Application::new().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
-        let opts = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }), ..Default::default() };
-        if let Err(e) = cx.open_window(opts, |window, cx| cx.new(|cx| Root::new(root.clone(), shell_dir.clone(), window, cx))) {
+        app_menu::install(cx);
+        let bounds = load_frame().unwrap_or_else(|| Bounds::centered(None, size(px(1440.0), px(900.0)), cx));
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions { title: Some(title.into()), appears_transparent: true, traffic_light_position: Some(point(px(12.0), px(10.0))) }),
+            window_background: WindowBackgroundAppearance::Blurred,
+            window_min_size: Some(app_menu::min_size()),
+            ..Default::default()
+        };
+        // The frame to remember, kept current while the window moves and resizes; saved on quit
+        // (closing the window quits too).
+        let frame: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
+        let watched = frame.clone();
+        let opened = cx.open_window(opts, move |window, cx| {
+            cx.new(|cx| {
+                cx.observe_window_bounds(window, move |_, window, _| watched.set(Some(window.window_bounds().get_bounds()))).detach();
+                Root::new(root.clone(), shell_dir.clone(), window, cx)
+            })
+        });
+        if let Err(e) = opened {
             log("critical", "window_open_failed", json!({"message": e.to_string()}));
             cx.quit();
         }
+        let _ = cx.on_app_quit(move |_| {
+            if let Some(b) = frame.get() {
+                save_frame(b);
+            }
+            async {}
+        });
         cx.on_window_closed(move |cx| {
             log("info", "process_exit", json!({"exit_code": 0, "wall_ms": started.elapsed().as_millis() as u64, "peak_rss_bytes": symbiote_core::util::peak_rss_bytes()}));
             cx.quit();
@@ -119,6 +207,11 @@ fn main() {
         .detach();
         cx.activate(true);
     });
+}
+
+extern "C" {
+    #[link_name = "getppid"]
+    fn libc_getppid() -> i32;
 }
 
 #[cfg(test)]
@@ -131,9 +224,4 @@ mod tests {
         assert!(err.contains("cannot create .symbiote/"), "{err}");
         std::fs::remove_file(&f).unwrap();
     }
-}
-
-extern "C" {
-    #[link_name = "getppid"]
-    fn libc_getppid() -> i32;
 }

@@ -303,6 +303,28 @@ impl TerminalView {
         }
     }
 
+    fn copy(&mut self, _: &crate::app_menu::Copy, _w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(s) = self.term.lock().selection_to_string() {
+            cx.write_to_clipboard(ClipboardItem::new_string(s));
+        }
+    }
+
+    fn paste(&mut self, _: &crate::app_menu::Paste, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.exited.is_some() {
+            return;
+        }
+        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+            let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
+            self.write(paste_bytes(&text, bracketed));
+        }
+    }
+
+    fn clear(&mut self, _: &crate::app_menu::ClearTerminal, _w: &mut Window, _cx: &mut Context<Self>) {
+        if self.exited.is_none() {
+            self.write(&b"\x0c"[..]);
+        }
+    }
+
     fn restart(&mut self, cx: &mut Context<Self>) {
         let g = self.metrics.get().size.unwrap_or(GridSize { cols: 100, rows: 40 });
         let Started { term, pty, rx } = start(&self.root, &self.env, g);
@@ -323,22 +345,8 @@ impl TerminalView {
             return cx.stop_propagation();
         }
         if k.modifiers.platform {
-            match k.key.as_str() {
-                "v" => {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
-                        self.write(paste_bytes(&text, bracketed));
-                    }
-                }
-                "c" => {
-                    if let Some(s) = self.term.lock().selection_to_string() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(s));
-                    }
-                }
-                "k" => self.write(&b"\x0c"[..]),
-                _ => return, // let app-level shortcuts (cmd-q, cmd-w) through
-            }
-            return cx.stop_propagation();
+            // ⌘C/⌘V/⌘K arrive as actions (app_menu.rs, "Terminal" context); the rest are the app's.
+            return;
         }
         // Plain text goes to the macOS input context so IMEs can compose; it comes back through
         // replace_text_in_range. Held keys are written here so repeat (`jjjj` in nvim) beats the
@@ -520,6 +528,10 @@ impl Render for TerminalView {
         let focus = self.focus.clone();
         div()
             .track_focus(&self.focus)
+            .key_context("Terminal")
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::clear))
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -530,7 +542,8 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_button_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .size_full()
-            .bg(gpui::rgb(BG))
+            // Translucent: the window is `Blurred`, so the desktop's blur shows through.
+            .bg(crate::effects::rgba_of(BG, crate::effects::TERMINAL_ALPHA))
             .p(px(TERM_PAD))
             .child(
                 canvas(

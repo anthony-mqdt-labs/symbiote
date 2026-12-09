@@ -1,5 +1,9 @@
 Online {
     markdown: "An **answer** with `code`",
+    page: (
+        0,
+        1,
+    ),
     busy: true,
     input: InputView {
         text: "how do I▏",

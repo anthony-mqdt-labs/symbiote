@@ -77,10 +77,13 @@ Screen {
     glossary: GlossaryCardView {
         chips: [],
         toggle: "Glossary",
-        detail: None,
     },
     focus: Online {
         markdown: "",
+        page: (
+            0,
+            1,
+        ),
         busy: false,
         input: InputView {
             text: "Ask, or type / for commands",

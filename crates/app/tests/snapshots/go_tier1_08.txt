@@ -83,7 +83,7 @@ Screen {
             lsp_errors: [],
             notice: None,
             quiz_pointer: Some(
-                "Quiz ready ↓",
+                "Quiz ready",
             ),
             reviews: None,
         },
@@ -257,10 +257,13 @@ Screen {
             "input validation",
         ],
         toggle: "Glossary · 1 earned",
-        detail: None,
     },
     focus: Online {
         markdown: "Check `Number.isInteger(cents)` first.",
+        page: (
+            0,
+            1,
+        ),
         busy: false,
         input: InputView {
             text: "Ask, or type / for commands",

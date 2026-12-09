@@ -319,6 +319,42 @@ pub fn use_endpoint(path: &Path, ep: &crate::model::Endpoint) -> Result<(), Stri
     write_if_unchanged(&real, &out, before)
 }
 
+/// Sets `[flags] name = on` in the operator's file: a Settings toggle, i.e. the operator's own
+/// click. Same guarantees as `use_endpoint` (validated before the atomic write, symlinks kept,
+/// nothing written if the file changed underneath). Only the three known flags are accepted.
+pub fn set_flag(path: &Path, name: &str, on: bool) -> Result<(), String> {
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let real = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).map_err(|e| at(&e))?,
+        _ => path.to_path_buf(),
+    };
+    let before = stamp(&real);
+    let text = read_text(&real)?.unwrap_or_else(|| TEMPLATE.to_string());
+    let out = flag_edit(&text, name, on).map_err(|e| at(&e))?;
+    parse(path, &out)?;
+    write_if_unchanged(&real, &out, before)
+}
+
+/// The text edit behind `set_flag`, no IO; comments and a trailing `# note` on the line are kept.
+pub fn flag_edit(text: &str, name: &str, on: bool) -> Result<String, String> {
+    if !["generative_aids", "architecture_map", "education"].contains(&name) {
+        return Err(format!("unknown flag {name}"));
+    }
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|_| "not valid TOML; fix it by hand first".to_string())?;
+    let flags = doc.as_table_mut().entry("flags").or_insert_with(toml_edit::table).as_table_like_mut().ok_or("flags is not a table")?;
+    match flags.get_mut(name).and_then(toml_edit::Item::as_value_mut) {
+        Some(old) => {
+            let decor = old.decor().clone();
+            *old = on.into();
+            *old.decor_mut() = decor;
+        }
+        None => {
+            flags.insert(name, toml_edit::value(on));
+        }
+    }
+    Ok(doc.to_string())
+}
+
 /// The text edit behind `use_endpoint`, no IO. An entry with the same id gets its url updated,
 /// and its model when `ep.model` is `Some` (`None` leaves a pinned model as is; its `key_env` is
 /// left alone too), else a new entry is appended; then `llm.selected = id`. Comments and

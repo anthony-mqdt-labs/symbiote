@@ -7,15 +7,19 @@
 
 use crate::aid::PRACTICE_WAIT;
 use crate::client::Client;
-use crate::diagram::{self, Layout};
 use crate::terminal::TerminalView;
+use crate::aid::DrawerTab;
 use crate::view::{AidBodyView, AidCardView, Button, DrawerCard, FocusView, OptionState, OptionView, ResultView, Tone, UiState, PROBE_WAIT};
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::StreamExt;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Instant;
-use gpui::{canvas, div, point, prelude::*, px, rgb, rgba, PathBuilder, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, WeakEntity, Window};
+use crate::app_menu::CloseModal;
+use crate::effects::{self, rgba_of};
+use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, SharedString, Stateful, WeakEntity, Window};
 use symbiote_core::model::*;
 
 // Neutral graphite; colour only for state (docs/UX-BRIEF.md "Visual system").
@@ -44,8 +48,6 @@ pub const PANE_W: f32 = 520.0;
 pub const DRAWER_BAR_H: f32 = 32.0;
 /// Drawer body height when expanded; the tab bar above it is always shown.
 pub const DRAWER_BODY_H: f32 = 340.0;
-/// Map notes column beside the diagram.
-const NOTES_W: f32 = 260.0;
 
 fn hex(t: Tone) -> u32 {
     match t {
@@ -68,6 +70,12 @@ fn band_colors(t: Tone) -> (u32, u32) {
     }
 }
 
+/// Switch for a Settings toggle: flat track, square-ish knob (small radii, per the visual style).
+fn switch(on: bool) -> Div {
+    let track = div().flex().items_center().w(px(30.0)).h(px(16.0)).p(px(2.0)).rounded(px(3.0)).bg(rgb(if on { GREEN } else { RULE }));
+    track.when(on, |t| t.justify_end()).child(div().w(px(12.0)).h(px(12.0)).rounded(px(2.0)).bg(rgb(TEXT)))
+}
+
 /// Restyle an action for the status band: a translucent dark chip that works on any band colour.
 /// Background only: `button()` already set the hover style, and GPUI panics if a div gets a second
 /// one ("hover style already set").
@@ -76,6 +84,10 @@ fn on_band(b: Stateful<Div>) -> Stateful<Div> {
 }
 
 pub struct WorkspaceView {
+    /// The pane's middle and the Focus reply: sized never to scroll; `overflow_probe` logs when they do.
+    middle_scroll: gpui::ScrollHandle,
+    reply_scroll: gpui::ScrollHandle,
+    overflowing: [Rc<Cell<bool>>; 2],
     client: Client,
     terminal: WeakEntity<TerminalView>,
     /// The Probe session's root and env (the learner's shell's, so the same zsh hooks report it).
@@ -86,14 +98,51 @@ pub struct WorkspaceView {
     s: UiState,
     input: String,
     input_focus: FocusHandle,
-    /// Settings card visibility (gear button). Hidden by default.
-    settings_open: bool,
-    /// Last "Create config file" / "Use" failure, shown on the card.
+    /// The open modal and when it opened (for the fade-in); `None` = the working view.
+    modal: Option<(Modal, Instant)>,
+    modal_focus: FocusHandle,
+    /// Where focus was before the modal took it; it goes back there on close.
+    modal_return: Option<FocusHandle>,
+    /// Last "Create config file" / "Use" / toggle failure, shown in Settings.
     settings_error: Option<String>,
     /// Last "Detect" result; `None` until the operator clicks Detect.
     presets: Option<Vec<crate::settings::Row>>,
     detecting: bool,
+    /// The floating map card's place, size and view (map_card.rs).
+    pub(crate) map: crate::map_card::MapCard,
+    /// Keyboard focus for the map card's shortcuts; taken when the card is clicked.
+    pub(crate) map_keys: FocusHandle,
+    /// Where focus was before a click on the map card took it; it goes back when the card hides.
+    pub(crate) map_return: Option<FocusHandle>,
 }
+
+/// A goal-framed view over the working layout: the app fades and frosts under a centred card.
+/// The learner opens every modal themselves (gear, ⌘, , Choose a track); nothing opens one on them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Modal {
+    Settings(Section),
+    Tracks,
+    About,
+    /// The glossary, on this page of earned terms.
+    Glossary(usize),
+    /// The checkpoint quiz (drill, warmup or review).
+    Quiz,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Section {
+    General,
+    Assistant,
+    Features,
+    Terminal,
+}
+
+const SECTIONS: [(Section, &str); 4] = [(Section::General, "General"), (Section::Assistant, "Assistant"), (Section::Features, "Features"), (Section::Terminal, "Terminal")];
+/// The modal card: fixed, so every section is laid out to fit without scrolling.
+const MODAL_W: f32 = 760.0;
+const MODAL_H: f32 = 500.0;
+/// Modal fade-in, seconds.
+const MODAL_FADE: f32 = 0.18;
 
 /// Fisher–Yates with a time-seeded xorshift. Not security-relevant; just unbiased placement.
 pub fn shuffled(n: usize, seed: u64) -> Vec<usize> {
@@ -121,10 +170,6 @@ fn card_shell() -> Div {
     div().flex().flex_col().gap_2().p_3().border_1().border_color(rgb(RULE)).rounded_md()
 }
 
-fn card(title: &str) -> Div {
-    card_shell().child(card_title(title))
-}
-
 /// A label + wrapping text row. Flex children default to min-width:auto, which stops
 /// text from wrapping; min_w_0 lets the text column shrink and wrap.
 fn row(lead: impl IntoElement, text: impl IntoElement) -> Div {
@@ -139,55 +184,32 @@ fn mono_block(text: &str) -> Div {
     div().flex().flex_col().p_2().bg(rgb(CODE)).rounded_md().font_family(MONO).text_xs().children(text.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() })))
 }
 
+/// A zero-size child of a scroll region that logs `pane_overflow` when the region starts or
+/// stops needing to scroll. Phase 3 sized the pane so it never should; the replay gallery fails
+/// on any `"overflow":true` (scripts/replay-gallery.py). Runs at prepaint, after the parent's
+/// layout set `max_offset` for this frame.
+fn overflow_probe(region: &'static str, handle: gpui::ScrollHandle, was: Rc<Cell<bool>>) -> impl IntoElement {
+    gpui::canvas(
+        move |_, _, _| {
+            let by = f32::from(handle.max_offset().height);
+            let now = by > 1.0;
+            if now != was.replace(now) {
+                symbiote_core::util::log(if now { "warn" } else { "info" }, "pane_overflow", serde_json::json!({"region": region, "overflow": now, "by_px": by.round()}));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+}
+
 /// Edge colour by kind: `calls` bright, `imports` dim, anything else fainter. Not state, so grey.
-fn edge_color(kind: &str) -> u32 {
+pub(crate) fn edge_color(kind: &str) -> u32 {
     match kind {
         "calls" => TEXT,
         "imports" => DIM,
         _ => 0x5c5e64,
     }
-}
-
-/// Static node-link view: edges painted as polylines with arrowheads on a canvas behind
-/// absolutely positioned label boxes. Card height follows the layout; the drawer body scrolls.
-fn diagram_view(l: &Layout) -> Div {
-    let edges = l.edges.clone();
-    let lines = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let o = bounds.origin;
-            let at = |x: f32, y: f32| point(o.x + px(x), o.y + px(y));
-            for e in &edges {
-                // Polyline through any bend points; the arrowhead follows the last segment.
-                let (x0, y0) = e.waypoints.last().copied().unwrap_or(e.from);
-                let (x1, y1) = e.to;
-                let len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt().max(0.001);
-                let (dx, dy) = ((x1 - x0) / len, (y1 - y0) / len);
-                let mut b = PathBuilder::stroke(px(1.25));
-                b.move_to(at(e.from.0, e.from.1));
-                for &(x, y) in &e.waypoints {
-                    b.line_to(at(x, y));
-                }
-                b.line_to(at(x1, y1));
-                for side in [-1.0, 1.0] {
-                    b.move_to(at(x1, y1));
-                    b.line_to(at(x1 - dx * 6.0 - dy * 3.5 * side, y1 - dy * 6.0 + dx * 3.5 * side));
-                }
-                if let Ok(path) = b.build() {
-                    window.paint_path(path, rgb(edge_color(&e.kind)));
-                }
-            }
-        },
-    )
-    .absolute()
-    .left_0()
-    .top_0()
-    .size_full();
-    let boxes = l.nodes.iter().map(|n| {
-        div().absolute().left(px(n.x)).top(px(n.y)).w(px(n.w)).h(px(n.h)).flex().flex_col().items_center().justify_center().border_1().border_color(rgb(RULE)).rounded_md().bg(rgb(PANEL)).font_family(MONO).text_xs().line_height(px(diagram::LINE_H)).children(n.lines.iter().map(|l| div().child(l.clone())))
-    });
-    let legend = div().flex().gap_3().text_xs().children(diagram::legend_kinds(l).into_iter().map(|k| div().text_color(rgb(edge_color(k))).child(format!("── {k}"))));
-    div().flex().flex_col().gap_2().p_2().bg(rgb(CODE)).rounded_md().child(div().relative().w(px(l.width)).h(px(l.height)).child(lines).children(boxes)).child(legend)
 }
 
 /// The one action style: every action is one of these, with a verb label.
@@ -212,12 +234,12 @@ pub fn task_buttons(flags: &Flags, has_slice: bool) -> Vec<(&'static str, Client
     v
 }
 
-/// Task pointer to the quiz card under it once the slice is green.
+/// The task card's quiz line once the slice is green (beside the button that opens the quiz).
 /// `quiz`: `None` = no quiz, `Some(answered)`.
 pub fn quiz_pointer(probe_status: &str, quiz: Option<bool>) -> Option<&'static str> {
     match (probe_status, quiz) {
-        ("green", Some(false)) => Some("Quiz ready ↓"),
-        ("green", Some(true)) => Some("Quiz answered · Continue ↓"),
+        ("green", Some(false)) => Some("Quiz ready"),
+        ("green", Some(true)) => Some("Quiz answered"),
         _ => None,
     }
 }
@@ -285,10 +307,18 @@ impl WorkspaceView {
             s: UiState::default(),
             input: String::new(),
             input_focus: cx.focus_handle(),
-            settings_open: crate::settings::open_by_default(),
+            modal: crate::settings::open_by_default().then(|| (Modal::Settings(Section::General), Instant::now())),
+            modal_focus: cx.focus_handle(),
+            modal_return: None,
             settings_error: None,
             presets: None,
             detecting: false,
+            map: crate::map_card::MapCard::restored(),
+            map_keys: cx.focus_handle(),
+            map_return: None,
+            middle_scroll: gpui::ScrollHandle::new(),
+            reply_scroll: gpui::ScrollHandle::new(),
+            overflowing: Default::default(),
         }
     }
 
@@ -402,10 +432,8 @@ impl WorkspaceView {
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let v = self.s.view_header();
-        let gear = button("settings-toggle", "⚙", if self.settings_open { TEXT } else { DIM }).on_click(cx.listener(|this, _, _, cx| {
-            this.settings_open = !this.settings_open;
-            cx.notify();
-        }));
+        let settings_on = matches!(self.modal, Some((Modal::Settings(_), _)));
+        let gear = button("settings-toggle", "⚙", if settings_on { TEXT } else { DIM }).on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Settings(Section::General), window, cx)));
         div()
             .flex()
             .items_center()
@@ -416,34 +444,184 @@ impl WorkspaceView {
             .child(div().flex().items_center().gap_2().child(pill(v.pill, hex(v.pill_tone))).child(gear))
     }
 
-    /// Live config view. Values change only via the file, or the operator's own "Use" click.
-    fn settings_card(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.settings_open {
-            return None;
-        }
+    /// Settings, one section at a time. Values change via the file, or the operator's own
+    /// clicks here: "Use" (an endpoint) and the feature toggles, both written to the file.
+    fn settings_section(&self, section: Section, cx: &mut Context<Self>) -> Div {
         let path = symbiote_core::config::path();
-        let exists = path.exists();
-        let mut c = card("Settings").child(row(div().text_color(rgb(DIM)).child("config file"), div().font_family(MONO).text_xs().child(path.display().to_string())));
-        for (label, value) in crate::settings::summary(&self.s.config) {
-            c = c.child(row(div().text_color(rgb(DIM)).child(label), value));
+        let summary = crate::settings::summary(&self.s.config);
+        let value = |label: &str| summary.iter().find(|(l, _)| l == label).map(|(_, v)| v.clone()).unwrap_or_default();
+        let mut c = div().flex().flex_col().gap_3();
+        match section {
+            Section::General => {
+                let exists = path.exists();
+                c = c.child(card_title("Config file")).child(div().font_family(MONO).text_xs().child(path.display().to_string()));
+                let action = if exists {
+                    button("config-open", "Open config file", TEXT).on_click(cx.listener(|_, _, _, _| crate::settings::open_in_editor(&symbiote_core::config::path())))
+                } else {
+                    button("config-create", "Create config file", TEXT).on_click(cx.listener(|this, _, _, cx| {
+                        let path = symbiote_core::config::path();
+                        this.settings_error = symbiote_core::config::write_template(&path).err().map(|e| format!("Could not create {}: {e}", path.display()));
+                        symbiote_core::util::log(if this.settings_error.is_some() { "warn" } else { "info" }, "config_template_written", serde_json::json!({"ok": this.settings_error.is_none()}));
+                        cx.notify();
+                    }))
+                };
+                c = c.child(div().flex().child(action)).child(row(div().text_color(rgb(DIM)).child("log level"), value("log level")));
+                c = c.child(div().text_xs().text_color(rgb(DIM)).child("Saves to the file apply within a few seconds."));
+            }
+            Section::Assistant => c = c.child(self.connect_llm(cx)),
+            Section::Features => {
+                for (label, on) in &summary {
+                    let Some(key) = crate::settings::flag_key(label) else { continue };
+                    let on = on == "on";
+                    c = c.child(
+                        div()
+                            .id(SharedString::from(format!("flag-{key}")))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .p_2()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(RULE)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let res = symbiote_core::config::set_flag(&symbiote_core::config::path(), key, !on);
+                                symbiote_core::util::log(if res.is_ok() { "info" } else { "warn" }, "config_flag_set", serde_json::json!({"flag": key, "on": !on, "ok": res.is_ok()}));
+                                this.settings_error = res.err().map(|e| format!("Could not change {key}: {e}"));
+                                cx.notify();
+                            }))
+                            .child(switch(on))
+                            .child(div().flex().flex_col().flex_1().min_w_0().child(div().font_weight(FontWeight::BOLD).child(label.clone())).child(div().text_xs().text_color(rgb(DIM)).child(crate::settings::flag_detail(key)))),
+                    );
+                }
+                c = c.child(div().text_xs().text_color(rgb(DIM)).child("Saved to the config file; the daemon picks the change up within a few seconds."));
+            }
+            Section::Terminal => {
+                c = c.child(row(div().text_color(rgb(DIM)).child("font"), value("terminal font")));
+                c = c.child(div().text_xs().text_color(rgb(DIM)).child("Set `ui.font` in the config file (General) to change it."));
+            }
         }
-        c = c.child(div().text_xs().text_color(rgb(DIM)).child("Features are read-only here: edit the file to change them; saves apply within a few seconds."));
-        let action = if exists {
-            button("config-open", "Open config file", TEXT).on_click(cx.listener(|_, _, _, _| crate::settings::open_in_editor(&symbiote_core::config::path())))
-        } else {
-            button("config-create", "Create config file", TEXT).on_click(cx.listener(|this, _, _, cx| {
-                let path = symbiote_core::config::path();
-                this.settings_error = symbiote_core::config::write_template(&path).err().map(|e| format!("Could not create {}: {e}", path.display()));
-                symbiote_core::util::log(if this.settings_error.is_some() { "warn" } else { "info" }, "config_template_written", serde_json::json!({"ok": this.settings_error.is_none()}));
-                cx.notify();
-            }))
-        };
-        c = c.child(div().flex().child(action));
-        c = c.child(self.connect_llm(cx));
         if let Some(e) = &self.settings_error {
             c = c.child(div().text_xs().text_color(rgb(RED)).child(e.clone()));
         }
-        Some(c)
+        c
+    }
+
+    /// Settings modal body: the section list on the left, the chosen section on the right.
+    fn settings_body(&self, section: Section, cx: &mut Context<Self>) -> Div {
+        let mut list = div().flex().flex_col().gap_1().w(px(150.0)).flex_shrink_0().pr_3().border_r_1().border_color(rgb(RULE));
+        for (sec, label) in SECTIONS {
+            let active = sec == section;
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("section-{label}")))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_color(rgb(if active { TEXT } else { DIM }))
+                    .font_weight(if active { FontWeight::BOLD } else { FontWeight::NORMAL })
+                    .when(active, |e| e.bg(rgb(RULE)))
+                    .when(!active, |e| e.hover(|s| s.bg(rgb(RULE))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.modal = this.modal.map(|(_, at)| (Modal::Settings(sec), at));
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+        div().flex().flex_1().min_h_0().gap_4().child(list).child(div().flex_1().min_w_0().child(self.settings_section(section, cx)))
+    }
+
+    /// Open `m` over the working view and give it the keyboard (Esc closes it). Switching from
+    /// one modal to another keeps the fade and the focus to return to.
+    pub fn open_modal(&mut self, m: Modal, window: &mut Window, cx: &mut Context<Self>) {
+        match &mut self.modal {
+            Some((open, _)) => *open = m,
+            None => {
+                self.modal_return = window.focused(cx);
+                self.modal = Some((m, Instant::now()));
+            }
+        }
+        self.settings_error = None;
+        window.focus(&self.modal_focus);
+        symbiote_core::util::log("info", "modal_opened", serde_json::json!({"modal": format!("{m:?}")}));
+        cx.notify();
+    }
+
+    pub fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.take().is_some() {
+            if let Some(f) = self.modal_return.take() {
+                window.focus(&f);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
+        let active = self.s.drawer.active;
+        self.s.drawer.toggle(active);
+        cx.notify();
+    }
+
+    /// The modal layer (main.rs puts it over everything): the whole window frosted and dimmed,
+    /// and a glass card in the middle. A click outside the card, Esc, or Done closes it.
+    pub fn modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let (m, opened) = self.modal?;
+        let (fade, running) = effects::ramp(opened, MODAL_FADE);
+        if running {
+            window.request_animation_frame();
+        }
+        let (title, body) = match m {
+            Modal::Settings(section) => ("Settings", self.settings_body(section, cx).into_any_element()),
+            Modal::Tracks => ("Choose a track", self.picker_card(cx).unwrap_or_else(|| div().text_color(rgb(DIM)).child("A track is already running. Its task is in the pane.").into_any_element())),
+            Modal::Glossary(page) => ("Glossary", self.glossary_body(page, cx).into_any_element()),
+            Modal::Quiz => (self.s.view_quiz().map_or("Quiz", |q| q.title), self.quiz_body(cx).into_any_element()),
+            Modal::About => (
+                "Symbiote",
+                div().flex().flex_col().gap_2().child(div().child(concat!("Version ", env!("CARGO_PKG_VERSION")))).child(div().text_color(rgb(DIM)).child("A terminal-first coding tutor: one real project per track, each slice a failing probe you turn green.")).into_any_element(),
+            ),
+        };
+        let done = button("modal-done", "Done", TEXT).on_click(cx.listener(|this, _, window, cx| this.close_modal(window, cx)));
+        let card = div()
+            .id("modal-card")
+            .relative()
+            .w(px(MODAL_W))
+            .h(px(MODAL_H))
+            .rounded(px(4.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(effects::glass(px(4.0), effects::modal_glass(PANEL, fade)))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .p_5()
+                    .opacity(fade)
+                    .text_color(rgb(TEXT))
+                    .text_size(px(SM))
+                    .child(div().flex().items_center().justify_between().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(title)).child(done))
+                    .child(body),
+            );
+        Some(
+            div()
+                .id("modal-layer")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .track_focus(&self.modal_focus)
+                .key_context("Modal")
+                .on_action(cx.listener(|this, _: &CloseModal, window, cx| this.close_modal(window, cx)))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.close_modal(window, cx)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(effects::glass(px(0.0), effects::scrim_glass(fade)))
+                .child(card),
+        )
     }
 
     /// "LLMs": every configured endpoint with the live status on the selected one, then Detect
@@ -529,17 +707,44 @@ impl WorkspaceView {
     /// starts with "/", then the input. Offline: the daemon's label instead.
     fn focus_region(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let shell = div().flex().flex_col().gap_2().px_3().py_2().border_t_1().border_color(rgb(RULE));
-        let (markdown, busy, input) = match self.s.view_focus(&self.input, self.input_focus.is_focused(window)) {
+        let (markdown, page, busy, input) = match self.s.view_focus(&self.input, self.input_focus.is_focused(window)) {
             FocusView::Offline { label } => return shell.child(div().p_2().rounded_md().border_1().border_color(rgb(RULE)).text_color(rgb(DIM)).child(label)),
-            FocusView::Online { markdown, busy, input } => (markdown, busy, input),
+            FocusView::Online { markdown, page, busy, input } => (markdown, page, busy, input),
         };
         let mut shell = shell;
         if !markdown.is_empty() || busy {
+            let (at, count) = page;
             let mut body = crate::markdown::render(&markdown, TEXT, DIM, mono_block, cx);
-            if busy {
+            if busy && at + 1 == count {
                 body = body.child(div().text_color(rgb(DIM)).child("…"));
             }
-            shell = shell.child(div().id("focus-reply").max_h(px(220.0)).overflow_y_scroll().pl_2().border_l_2().border_color(rgb(ASSISTANT)).child(body));
+            // Pages are sized to fit; the scroll only catches an underestimate.
+            // Paged: a fixed height, so Back/Next stay under the pointer from page to page.
+            let reply = div().id("focus-reply").max_h(px(220.0));
+            let reply = if count > 1 { reply.h(px(220.0)) } else { reply };
+            shell = shell.child(reply.overflow_y_scroll().track_scroll(&self.reply_scroll).child(overflow_probe("focus_reply", self.reply_scroll.clone(), self.overflowing[1].clone())).pl_2().border_l_2().border_color(rgb(ASSISTANT)).child(body));
+            if count > 1 {
+                let turn = |id: &'static str, label: &'static str, to: Option<usize>, cx: &mut Context<Self>| {
+                    let b = button(id, label, if to.is_some() { TEXT } else { DIM });
+                    match to {
+                        Some(to) => b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.s.focus_page = to;
+                            cx.notify();
+                        })),
+                        None => b,
+                    }
+                };
+                shell = shell.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .child(turn("focus-prev", "‹ Back", at.checked_sub(1), cx))
+                        .child(div().text_color(rgb(DIM)).child(format!("{} of {}", at + 1, count)))
+                        .child(turn("focus-next", "Next ›", (at + 1 < count).then_some(at + 1), cx)),
+                );
+            }
         }
         if !input.commands.is_empty() {
             shell = shell.child(div().flex().flex_col().gap_1().children(input.commands.iter().map(|(c, what)| row(div().font_family(MONO).text_color(rgb(TEXT)).child(*c), div().text_color(rgb(DIM)).child(*what)))));
@@ -563,7 +768,7 @@ impl WorkspaceView {
 
     fn picker_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let v = self.s.view_picker()?;
-        let mut c = card_shell().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child("Pick a track")).child(div().text_color(rgb(DIM)).child("One project, real toolchain, verified red→green slices."));
+        let mut c = div().flex().flex_col().gap_2().child(div().text_color(rgb(DIM)).child("One project, real toolchain, verified red→green slices."));
         if let Some(m) = &v.message {
             c = c.child(div().text_color(rgb(AMBER)).child(m.clone()));
         }
@@ -581,7 +786,10 @@ impl WorkspaceView {
                     .border_color(rgb(if t.recommended { DIM } else { RULE }))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(RULE)))
-                    .on_click(cx.listener(move |this, _, _, _| this.send(msg.clone())))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.send(msg.clone());
+                        this.close_modal(window, cx);
+                    }))
                     .child(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child(t.title.clone())).children(t.recommended.then(|| pill("Recommended", TEXT))))
                     .child(div().text_color(rgb(DIM)).child(t.goal.clone())),
             );
@@ -590,6 +798,17 @@ impl WorkspaceView {
             c = c.child(div().text_color(rgb(DIM)).child(h));
         }
         Some(c.into_any_element())
+    }
+
+    /// No track yet: the sidebar points at the picker; the picker itself is a modal.
+    fn picker_cta(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let v = self.s.view_picker()?;
+        let mut c = card_shell().child(div().text_size(px(MD)).font_weight(FontWeight::BOLD).child("No track yet"));
+        if let Some(m) = &v.message {
+            c = c.child(div().text_color(rgb(AMBER)).child(m.clone()));
+        }
+        let open = button("choose-track", "Choose a track…", TEXT).on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Tracks, window, cx)));
+        Some(c.child(div().flex().child(open)))
     }
 
     /// The status band: full pane width, edge to edge, its fill is the probe result. Status word
@@ -673,8 +892,8 @@ impl WorkspaceView {
         if let Some(n) = t.notice {
             c = c.child(div().text_color(rgb(AMBER)).child(n));
         }
-        if let Some(p) = t.quiz_pointer {
-            c = c.child(div().font_weight(FontWeight::BOLD).child(p));
+        if let Some(q) = self.quiz_entry(t.quiz_pointer, cx) {
+            c = c.child(q);
         }
         let quiet: Vec<String> = t.part.into_iter().chain(t.reviews).collect();
         if !quiet.is_empty() {
@@ -683,9 +902,20 @@ impl WorkspaceView {
         Some(c.into_any_element())
     }
 
-    fn quiz_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The quiz's place in the pane: one line in the task card (the green-state pointer, or the
+    /// quiz kind) with a button that opens the Quiz modal, where the quiz has room.
+    fn quiz_entry(&self, pointer: Option<&'static str>, cx: &mut Context<Self>) -> Option<Div> {
         let q = self.s.view_quiz()?;
-        let mut c = card(q.title);
+        let label = if q.result.is_some() { "Review and continue…" } else { "Take the quiz…" };
+        let open = button("quiz-open", label, TEXT).on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Quiz, window, cx)));
+        Some(div().flex().items_center().gap_2().child(div().font_weight(FontWeight::BOLD).child(pointer.unwrap_or(q.title))).child(open))
+    }
+
+    /// The Quiz modal's body: prompt, question, options; then the result and Continue, which
+    /// also closes the modal.
+    fn quiz_body(&self, cx: &mut Context<Self>) -> Div {
+        let Some(q) = self.s.view_quiz() else { return div().text_color(rgb(DIM)).child("No quiz right now.") };
+        let mut c = div().flex().flex_col().gap_3();
         if let Some(concept) = q.concept {
             c = c.child(div().text_color(rgb(DIM)).child(concept));
         }
@@ -713,13 +943,16 @@ impl WorkspaceView {
             c = c.child(result_lines(r));
         }
         if let Some(b) = q.advance {
-            c = c.child(div().flex().child(button(b.id, b.label, TEXT).on_click(cx.listener(move |this, _, _, _| this.send(b.msg.clone())))));
+            c = c.child(div().flex().child(button(b.id, b.label, TEXT).on_click(cx.listener(move |this, _, window, cx| {
+                this.send(b.msg.clone());
+                this.close_modal(window, cx);
+            }))));
         }
-        Some(c.into_any_element())
+        c
     }
 
     /// One aid card. Drill answers stay local (`Aids::answer`); nothing is sent to the daemon.
-    fn aid_card(&self, p: AidCardView, diagram_w: f32, cx: &mut Context<Self>) -> Div {
+    fn aid_card(&self, p: AidCardView, cx: &mut Context<Self>) -> Div {
         let id = p.id.clone();
         let mut right = div().flex().items_center().gap_2();
         if p.practice_pill {
@@ -741,11 +974,9 @@ impl WorkspaceView {
                     c = c.child(row(div().text_color(rgb(DIM)).child(format!("{}.", n + 1)), crate::markdown::styled(s, TEXT, cx)));
                 }
             }
-            AidBodyView::Diagram { lines, graph } => {
-                let l = diagram::layout(&graph, diagram_w);
-                // Over the node cap (or nothing to draw) the text lines stay the fallback.
-                c = c.child(if l.too_big || l.nodes.is_empty() { mono_block(&lines.join("\n")) } else { diagram_view(&l) });
-            }
+            // Drawable diagrams are drawn by the map card (map_card.rs); this is the text fallback
+            // for one over the node cap or with nothing to draw.
+            AidBodyView::Diagram { lines, .. } => c = c.child(mono_block(&lines.join("\n"))),
             AidBodyView::Drill { question, practice_note, assistant_note, options, result } => {
                 c = c.child(div().font_weight(FontWeight::BOLD).child(question));
                 if let Some(n) = practice_note {
@@ -775,20 +1006,20 @@ impl WorkspaceView {
         c
     }
 
-    fn drawer_card(&self, card: DrawerCard, diagram_w: f32, cx: &mut Context<Self>) -> Div {
+    fn drawer_card(&self, card: DrawerCard, cx: &mut Context<Self>) -> Div {
         let body = div().flex().flex_col().gap_2();
         match card {
             DrawerCard::Hint(h) => body.child(card_title("Hint")).child(h),
             DrawerCard::Lesson(l) => body.child(card_title("Shape of the fix")).child(mono_block(&l)),
-            DrawerCard::Aid(a) => body.child(self.aid_card(a, diagram_w, cx)),
+            DrawerCard::Aid(a) => body.child(self.aid_card(a, cx)),
         }
     }
 
     /// The drawer under the terminal (main.rs places it). Tab bar, always one row: tabs with count
     /// and unread dot; when expanded, ‹ n of m › paging and the tab's trigger button on the right.
-    /// Body (expanded only, fixed height, scrolls): one card at full width; on Map, the newest
-    /// notes beside the diagram. A tab click toggles; the open tab's click collapses.
-    pub fn drawer(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// Body (expanded only, fixed height, scrolls): one card at full width. Map has no body here:
+    /// it floats over the terminal (`map_card`). A tab click toggles; the open tab's click collapses.
+    pub fn drawer(&mut self, cx: &mut Context<Self>) -> Div {
         let d = self.s.view_drawer(Instant::now());
         let active = self.s.drawer.active;
         let mut tabs = div().flex().items_center().gap_4().px_3().h(px(DRAWER_BAR_H)).flex_shrink_0();
@@ -815,7 +1046,7 @@ impl WorkspaceView {
                 .child(label);
             tabs = tabs.child(el);
         }
-        let shell = div().flex().flex_col().flex_shrink_0().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_size(px(SM)).border_t_1().border_color(rgb(RULE));
+        let shell = div().flex().flex_col().flex_shrink_0().bg(rgba_of(PANEL, effects::PANE_ALPHA)).text_color(rgb(TEXT)).text_size(px(SM)).border_t_1().border_color(rgb(RULE));
         let Some(b) = d.body else {
             return shell.child(tabs);
         };
@@ -824,8 +1055,25 @@ impl WorkspaceView {
         if let (true, Some(p)) = (b.probe_terminal, &self.probe) {
             return shell.child(tabs).child(div().h(px(DRAWER_BODY_H)).child(p.clone()));
         }
-        tabs = tabs.child(div().flex_1());
-        if let Some(p) = b.page {
+        // Map floats over the terminal instead (map_card): the drawer keeps just its tab bar.
+        if active == DrawerTab::Map {
+            return shell.child(tabs);
+        }
+        tabs = tabs.child(div().flex_1()).child(self.tab_controls(active, b.page, b.action, cx));
+        let mut body = div().id("drawer-body").flex().gap_4().h(px(DRAWER_BODY_H)).p_3().overflow_y_scroll();
+        if let Some(c) = b.card {
+            body = body.child(self.drawer_card(c, cx).flex_1().min_w_0());
+        }
+        if let Some(e) = b.empty {
+            body = body.child(div().text_color(rgb(DIM)).child(e));
+        }
+        shell.child(tabs).child(body)
+    }
+
+    /// The open tab's ‹ n of m › paging and its trigger button (Show map, Practice).
+    fn tab_controls(&self, active: DrawerTab, page: Option<crate::view::PageView>, action: Option<Button>, cx: &mut Context<Self>) -> Div {
+        let mut out = div().flex().items_center().gap_2();
+        if let Some(p) = page {
             let arrow = |id: &'static str, glyph: &'static str, key: Option<String>, cx: &mut Context<Self>| match key {
                 Some(k) => button(id, glyph, TEXT).on_click(cx.listener(move |this, _, _, cx| {
                     this.s.drawer.show(active, &k);
@@ -835,66 +1083,48 @@ impl WorkspaceView {
             };
             let prev = arrow("drawer-prev", "‹", p.prev, cx);
             let next = arrow("drawer-next", "›", p.next, cx);
-            tabs = tabs.child(div().flex().items_center().gap_1().child(prev).child(div().text_color(rgb(DIM)).child(p.at)).child(next));
+            out = out.child(div().flex().items_center().gap_1().child(prev).child(div().text_color(rgb(DIM)).child(p.at)).child(next));
         }
-        if let Some(a) = b.action {
-            tabs = tabs.child(self.action(a, TEXT, cx));
+        if let Some(a) = action {
+            out = out.child(self.action(a, TEXT, cx));
         }
-        // Drawer width minus body padding (p_3) and the diagram card's own padding (p_2).
-        let mut diagram_w = f32::from(window.viewport_size().width) - PANE_W - 40.0;
-        if b.side.is_some() {
-            diagram_w -= NOTES_W + 16.0;
-        }
-        let diagram_w = diagram_w.max(160.0);
-        let mut body = div().id("drawer-body").flex().gap_4().h(px(DRAWER_BODY_H)).p_3().overflow_y_scroll();
-        if let Some(c) = b.card {
-            body = body.child(self.drawer_card(c, diagram_w, cx).flex_1().min_w_0());
-        }
-        if let Some(e) = b.empty {
-            body = body.child(div().text_color(rgb(DIM)).child(e));
-        }
-        if let Some(s) = b.side {
-            body = body.child(self.drawer_card(s, diagram_w, cx).w(px(NOTES_W)).flex_shrink_0());
-        }
-        shell.child(tabs).child(body)
+        out
     }
 
-    /// "Say" chips above the input; a click on the strip expands the full glossary above it.
+    /// The Map tab, open: a floating card over the terminal (map_card.rs). A drawable diagram is
+    /// zoomable; anything else (text fallback, a lone notes card, the empty line) shows as is.
+    pub fn map_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let shown = self.s.drawer.expanded && self.s.drawer.active == DrawerTab::Map;
+        let b = if shown { self.s.view_drawer(Instant::now()).body } else { None };
+        let Some(b) = b else {
+            // The card is gone; don't leave the keyboard on it.
+            if let Some(f) = self.map_return.take() {
+                if self.map_keys.is_focused(window) {
+                    window.focus(&f);
+                }
+            }
+            return None;
+        };
+        let controls = self.tab_controls(DrawerTab::Map, b.page, b.action, cx);
+        let side = b.side.map(|s| self.drawer_card(s, cx));
+        let (mut title, mut layout, mut fallback) = ("Map".to_string(), None, None);
+        match b.card {
+            Some(DrawerCard::Aid(AidCardView { title: t, body: AidBodyView::Diagram { graph, lines }, .. })) => {
+                title = t;
+                layout = crate::map_card::layout(&graph);
+                if layout.is_none() {
+                    fallback = Some(mono_block(&lines.join("\n")).into_any_element());
+                }
+            }
+            Some(c) => fallback = Some(self.drawer_card(c, cx).into_any_element()),
+            None => fallback = b.empty.map(|e| div().text_color(rgb(DIM)).child(e).into_any_element()),
+        }
+        Some(crate::map_card::render(self, title, layout, controls, side, fallback, window, cx))
+    }
+
+    /// "Say" chips above the input; a click on the strip opens the Glossary modal.
     fn glossary_strip(&self, cx: &mut Context<Self>) -> Div {
         let g = self.s.view_glossary();
-        let mut out = div().flex().flex_col().gap_2().px_3().py_2().border_t_1().border_color(rgb(RULE));
-        if let Some(d) = g.detail {
-            let section = |t: &str| div().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(t.to_string());
-            let mut c = div().id("glossary-detail").flex().flex_col().gap_2().max_h(px(260.0)).overflow_y_scroll().child(section("This slice"));
-            if let Some(empty) = d.slice_empty {
-                c = c.child(div().text_color(rgb(DIM)).child(empty));
-            }
-            for (avoid, say) in d.swaps {
-                c = c.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(row(div().text_color(rgb(RED)).child("Not:"), div().text_color(rgb(DIM)).child(avoid)))
-                        .child(row(div().text_color(rgb(GREEN)).child("Say:"), say)),
-                );
-            }
-            c = c.child(section("Earned"));
-            if let Some(empty) = d.earned_empty {
-                c = c.child(div().text_color(rgb(DIM)).child(empty));
-            }
-            if let Some(story) = d.story {
-                c = c.child(div().flex().flex_col().gap_1().child(div().text_color(rgb(DIM)).child("Latest story")).child(div().italic().child(story)));
-            }
-            for e in d.terms {
-                let mut row = div().flex().flex_col().child(div().child(div().font_weight(FontWeight::BOLD).child(e.term)).child(div().text_color(rgb(TEXT)).child(e.definition)));
-                if let Some(avoid) = e.avoid {
-                    row = row.child(div().text_color(rgb(DIM)).child(avoid));
-                }
-                c = c.child(row);
-            }
-            out = out.child(c);
-        }
         let mut strip = div()
             .id("glossary-strip")
             .flex()
@@ -902,25 +1132,84 @@ impl WorkspaceView {
             .items_center()
             .gap_1()
             .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.s.glossary_open = !this.s.glossary_open;
-                cx.notify();
-            }));
+            .on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Glossary(0), window, cx)));
         if !g.chips.is_empty() {
             strip = strip.child(div().text_color(rgb(DIM)).mr_1().child("Say")).children(g.chips.iter().map(|w| div().px_2().rounded_md().bg(rgb(RULE)).child(w.clone())));
         }
-        out.child(strip.child(div().flex_1()).child(div().text_color(rgb(DIM)).child(g.toggle)))
+        div().px_3().py_2().border_t_1().border_color(rgb(RULE)).child(strip.child(div().flex_1()).child(div().text_color(rgb(DIM)).child(g.toggle)))
+    }
+
+    /// The Glossary modal: "This slice" (swaps, latest story) on the left, earned terms on the
+    /// right, a page at a time.
+    fn glossary_body(&self, page: usize, cx: &mut Context<Self>) -> Div {
+        let d = self.s.view_glossary_detail(page);
+        let section = |t: &str| div().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(t.to_string());
+        let mut slice = div().w(px(300.0)).flex_shrink_0().flex().flex_col().gap_2().child(section("This slice"));
+        if let Some(empty) = d.slice_empty {
+            slice = slice.child(div().text_color(rgb(DIM)).child(empty));
+        }
+        for (avoid, say) in d.swaps {
+            slice = slice.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(row(div().text_color(rgb(RED)).child("Not:"), div().text_color(rgb(DIM)).child(avoid)))
+                    .child(row(div().text_color(rgb(GREEN)).child("Say:"), say)),
+            );
+        }
+        if let Some(story) = d.story {
+            slice = slice.child(div().flex().flex_col().gap_1().pt_2().child(section("Latest story")).child(div().italic().child(story)));
+        }
+        let mut earned = div().flex_1().min_w_0().flex().flex_col().gap_2().child(section("Earned"));
+        if let Some(empty) = d.earned_empty {
+            earned = earned.child(div().text_color(rgb(DIM)).child(empty));
+        }
+        for e in d.terms {
+            let mut row = div().flex().flex_col().child(div().child(div().font_weight(FontWeight::BOLD).child(e.term)).child(div().text_color(rgb(TEXT)).child(e.definition)));
+            if let Some(avoid) = e.avoid {
+                row = row.child(div().text_color(rgb(DIM)).child(avoid));
+            }
+            earned = earned.child(row);
+        }
+        let (at, count) = d.page;
+        if count > 1 {
+            let turn = |id: &'static str, label: &'static str, to: Option<usize>, cx: &mut Context<Self>| {
+                let b = button(id, label, if to.is_some() { TEXT } else { DIM });
+                match to {
+                    Some(to) => b.on_click(cx.listener(move |this, _, _, cx| {
+                        this.modal = this.modal.map(|(_, opened)| (Modal::Glossary(to), opened));
+                        cx.notify();
+                    })),
+                    None => b,
+                }
+            };
+            earned = earned.child(div().flex_1()).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .child(turn("glossary-prev", "‹ Newer", at.checked_sub(1), cx))
+                    .child(div().text_color(rgb(DIM)).child(format!("{} of {}", at + 1, count)))
+                    .child(turn("glossary-next", "Older ›", (at + 1 < count).then_some(at + 1), cx)),
+            );
+        }
+        div().flex().flex_1().min_h_0().gap_6().child(slice).child(earned)
     }
 }
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut root = div().id("workspace").flex().flex_col().size_full().bg(rgb(PANEL)).text_color(rgb(TEXT)).text_size(px(SM)).child(self.header(cx));
+        // The pane is translucent: the desktop's blur shows through it (main.rs `Blurred`).
+        let mut root = div().id("workspace").flex().flex_col().size_full().bg(rgba_of(PANEL, effects::PANE_ALPHA)).text_color(rgb(TEXT)).text_size(px(SM)).child(self.header(cx));
         if let Some(message) = self.s.view_connection() {
-            root = root.child(div().px_3().pb_2().text_color(rgb(AMBER)).child(message));
+            // Daemon down: a quiet amber notice under the header.
+            root = root.child(div().mx_3().mb_2().px_3().py_2().rounded(px(3.0)).border_1().border_color(rgba_of(AMBER, 0.45)).bg(rgba_of(AMBER, 0.10)).text_color(rgb(AMBER)).child(message));
         }
         root = root.children(self.band(cx));
-        // The middle scrolls; the band on top and Focus at the bottom stay put.
+        // The band on top and Focus at the bottom stay put. The middle can scroll, but a normal
+        // slice fits (checked by `overflow_probe`).
         let middle = div()
             .id("workspace-middle")
             .flex()
@@ -930,10 +1219,10 @@ impl Render for WorkspaceView {
             .gap_4()
             .p_3()
             .overflow_y_scroll()
-            .children(self.picker_card(cx))
-            .children(self.task_section(cx))
-            .children(self.quiz_card(cx))
-            .children(self.settings_card(cx));
+            .track_scroll(&self.middle_scroll)
+            .child(overflow_probe("middle", self.middle_scroll.clone(), self.overflowing[0].clone()))
+            .children(self.picker_cta(cx))
+            .children(self.task_section(cx));
         root.child(middle).child(self.glossary_strip(cx)).child(self.focus_region(window, cx))
     }
 }
@@ -962,8 +1251,8 @@ mod tests {
 
     #[test]
     fn quiz_pointer_only_at_green_with_a_quiz() {
-        assert_eq!(quiz_pointer("green", Some(false)), Some("Quiz ready ↓"));
-        assert_eq!(quiz_pointer("green", Some(true)), Some("Quiz answered · Continue ↓"));
+        assert_eq!(quiz_pointer("green", Some(false)), Some("Quiz ready"));
+        assert_eq!(quiz_pointer("green", Some(true)), Some("Quiz answered"));
         assert_eq!(quiz_pointer("green", None), None);
         assert_eq!(quiz_pointer("red", Some(false)), None);
     }

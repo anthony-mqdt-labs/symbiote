@@ -466,3 +466,26 @@ fn apply_edit_is_pure() {
     let out = config::apply_edit(OPERATOR_FILE, &ep("lmstudio", "http://127.0.0.1:1234/v1")).unwrap();
     assert!(out.contains("selected = \"lmstudio\""), "{out}");
 }
+
+#[test]
+fn flag_edit_flips_one_flag_and_keeps_comments() {
+    let text = "# mine\n[flags]\ngenerative_aids = true # keep me\neducation = true\n";
+    let out = config::flag_edit(text, "generative_aids", false).unwrap();
+    assert_eq!(out, "# mine\n[flags]\ngenerative_aids = false # keep me\neducation = true\n");
+    let added = config::flag_edit("", "architecture_map", false).unwrap();
+    assert!(added.contains("[flags]") && added.contains("architecture_map = false"), "{added}");
+    assert!(config::flag_edit(text, "log_level", true).is_err());
+}
+
+#[test]
+fn set_flag_writes_a_loadable_file() {
+    let dir = std::env::temp_dir().join(format!("sym-set-flag-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.toml");
+    let _ = std::fs::remove_file(&path);
+    config::set_flag(&path, "education", false).unwrap();
+    assert!(!config::load(&path).unwrap().flags.education);
+    config::set_flag(&path, "education", true).unwrap();
+    assert!(config::load(&path).unwrap().flags.education);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
