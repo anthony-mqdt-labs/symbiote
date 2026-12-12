@@ -1966,8 +1966,10 @@ fn write_jit_slice_files(dir: &Path, v: &Value) -> Result<Slice, String> {
     track::validate_slice(&slice)?;
     track::jit_commands_ok(&slice)?;
     let sdir = dir.join("slices").join(&slice.id);
-    write_files(&sdir.join("files"), &sv["files"])?;
-    write_files(&sdir.join("solution"), &sv["solution"])?;
+    // Models often put these beside `scaffold` instead of inside `slice` (4 of 5 replies, 2026-12-11).
+    let pick = |k: &str| if sv[k].is_object() { &sv[k] } else { &v[k] };
+    write_files(&sdir.join("files"), pick("files"))?;
+    write_files(&sdir.join("solution"), pick("solution"))?;
     fs::write(sdir.join("slice.toml"), track::to_toml(&slice)?).map_err(|e| e.to_string())?;
     Ok(slice)
 }
@@ -1996,6 +1998,17 @@ pub fn send_once(root: &Path, msg: &ClientMsg) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn jit_track_takes_files_beside_the_slice() {
+        // A real Tier 1 reply: `files` and `solution` sit beside `scaffold`, not inside `slice`.
+        let text = include_str!("../../../fixtures/jit/files_beside_slice.json");
+        let dir = std::env::temp_dir().join(format!("sym-jit-beside-{}", std::process::id()));
+        let track = super::write_jit_track(&dir, text).expect("the reply compiles to a track");
+        let slice = track.join("slices").read_dir().unwrap().next().unwrap().unwrap().path();
+        assert!(slice.join("files/count_test.go").is_file() && slice.join("solution/count.go").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn editor_temp_files_are_not_saves() {
         // Neovim probes writability with a file literally named 4913 (user test #1).

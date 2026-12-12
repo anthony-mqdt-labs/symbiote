@@ -1,0 +1,104 @@
+{
+  "track": "go-word-count",
+  "title": "Build a Tiny Word-Count CLI in Go",
+  "capstone": "word-count-cli",
+  "capstone_goal": "Build a standard-library Go CLI that takes one text-file path and prints the number of whitespace-separated words.",
+  "rings": [
+    {
+      "ring": 0,
+      "slug": "anchor",
+      "goal": "Define a word for this CLI and predict the count for a few short inputs."
+    },
+    {
+      "ring": 1,
+      "slug": "tracer-bullets",
+      "goal": "Make the counting function pass tests for mixed whitespace and empty input."
+    },
+    {
+      "ring": 2,
+      "slug": "read-defend",
+      "goal": "Read a file path from the command line, print the count, and explain how read errors reach the user."
+    },
+    {
+      "ring": 3,
+      "slug": "break-harden",
+      "goal": "Test the CLI with missing arguments, nonexistent files, and paths containing spaces."
+    },
+    {
+      "ring": 4,
+      "slug": "architect",
+      "goal": "Keep counting separate from file I/O and decide when reading the entire file is an acceptable trade-off."
+    }
+  ],
+  "scaffold": {
+    "go.mod": "module example.com/wordcount\n\ngo 1.20\n"
+  },
+  "slice": {
+    "id": "01-count-words",
+    "ring": 1,
+    "goal": "Implement countWords so it counts nonempty runs of text separated by Unicode whitespace.",
+    "target_files": [
+      "count.go"
+    ],
+    "probe_cmd": "go test ./...",
+    "static_checks": [
+      "go vet ./..."
+    ],
+    "hint": "Look up strings.Fields, then count the entries in the slice it returns.",
+    "lesson": "parts := strings.Fields(\"  one\\ttwo\\nthree  \")\n// parts contains \"one\", \"two\", and \"three\".\nn := len(parts) // 3",
+    "trigger_words": [
+      "count",
+      "whitespace",
+      "fields",
+      "empty input"
+    ],
+    "say_this_not_that": [
+      {
+        "avoid": "Split the text on spaces.",
+        "say": "Split the text on runs of Unicode whitespace, including tabs and newlines."
+      }
+    ],
+    "story_template": "Given text containing [kinds of whitespace], I expect [number] words. The test checks that whitespace separates words without adding empty ones.",
+    "concepts": [
+      "whitespace-tokenization",
+      "slice-length",
+      "table-driven-tests"
+    ],
+    "glossary": [
+      {
+        "term": "word",
+        "definition": "For this CLI, a nonempty run of characters that contains no Unicode whitespace; punctuation is not a separator.",
+        "avoid": [
+          "dictionary entry"
+        ]
+      },
+      {
+        "term": "field",
+        "definition": "One of the nonempty strings returned by strings.Fields.",
+        "avoid": [
+          "single-space chunk"
+        ]
+      }
+    ],
+    "tier0_drill": {
+      "prompt": "Mark the separators before counting the words.",
+      "quiz": {
+        "question": "How many words are in the Go string \"\\tone  two\\n\"?",
+        "options": [
+          "2",
+          "3",
+          "4"
+        ],
+        "answer_index": 0,
+        "explanation": "Only one and two are fields. The leading tab, repeated spaces, and trailing newline do not create empty fields."
+      }
+    }
+  },
+  "files": {
+    "count.go": "package main\n\nfunc countWords(text string) int {\n\t// TODO: Count the nonempty fields in text.\n\treturn 0\n}\n",
+    "count_test.go": "package main\n\nimport \"testing\"\n\nfunc TestCountWords(t *testing.T) {\n\tcases := []struct {\n\t\tname string\n\t\ttext string\n\t\twant int\n\t}{\n\t\t{\"mixed whitespace\", \"  one\\ttwo\\nthree  \", 3},\n\t\t{\"unicode whitespace\", \"one\\u00a0two\", 2},\n\t\t{\"punctuation stays attached\", \"one,two three!\", 2},\n\t\t{\"empty\", \"\", 0},\n\t\t{\"whitespace only\", \" \\t\\n\", 0},\n\t}\n\tfor _, tc := range cases {\n\t\tt.Run(tc.name, func(t *testing.T) {\n\t\t\tif got := countWords(tc.text); got != tc.want {\n\t\t\t\tt.Errorf(\"countWords(%q) = %d; want %d\", tc.text, got, tc.want)\n\t\t\t}\n\t\t})\n\t}\n}\n"
+  },
+  "solution": {
+    "count.go": "package main\n\nimport \"strings\"\n\nfunc countWords(text string) int {\n\treturn len(strings.Fields(text))\n}\n"
+  }
+}
