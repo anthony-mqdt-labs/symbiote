@@ -170,11 +170,6 @@ pub struct Daemon {
     unprimed: bool,
     /// Latest Neovim LSP error count per root-relative path (Layer 2).
     lsp: BTreeMap<String, u32>,
-    hint_on: bool,
-    /// The authored hint card (often the whole fix) is the last rung: second /hint or a stall.
-    /// Tier 0 (no assistant, no input bar): the app's Show hint (`/hint`) or a stall reveals it at
-    /// once. Until then the slice rule stays on.
-    hint_card: bool,
     /// Slice that already got its one assistant card (in memory: a restart may allow one more).
     assistant_card_slice: Option<String>,
     anchor: Option<String>,
@@ -410,8 +405,6 @@ impl Daemon {
             static_review_key: None,
             unprimed: false,
             lsp: BTreeMap::new(),
-            hint_on: false,
-            hint_card: false,
             assistant_card_slice: None,
             anchor: None,
             notice: None,
@@ -963,7 +956,7 @@ impl Daemon {
             steps,
             due_items: m.due_items,
             open_misconceptions: m.open_misconceptions,
-            hint: self.hint_card.then(|| s.hint.clone()),
+            hint: self.st.hint_card.then(|| s.hint.clone()),
             // Every red shows on the card: a probe run from the UI has no terminal to read it in.
             stderr_pointer: self.excerpt.as_deref().and_then(failure_block),
             // Scaffolding for reaching green; once complete, the drill gets the space.
@@ -1281,6 +1274,7 @@ impl Daemon {
         self.st.probe_status = "red".into();
         self.st.consecutive_same_err = 0;
         self.st.last_err_hash = None;
+        self.st.last_red_src = None;
         self.st.churn_sec = 0;
         self.st.slice_started_ts = Some(now_iso());
         self.st.slice_probe_runs = 0;
@@ -1288,8 +1282,8 @@ impl Daemon {
         self.st.static_status = slice.static_checks.iter().map(|c| CheckStatus { cmd: c.clone(), status: "pending".into(), output_head: String::new() }).collect();
         self.st.persona = "mentor".into(); // new concept → mentor until the first probe run
         self.set_quiz(None);
-        self.hint_on = false;
-        self.hint_card = false;
+        self.st.hint_on = false;
+        self.st.hint_card = false;
         self.excerpt = None;
         self.card = None;
         self.anchor = None;
@@ -1358,9 +1352,10 @@ impl Daemon {
             self.st.probe_status = "green".into();
             self.st.consecutive_same_err = 0;
             self.st.last_err_hash = None;
+            self.st.last_red_src = None;
             self.excerpt = None;
-            self.hint_on = false;
-            self.hint_card = false;
+            self.st.hint_on = false;
+            self.st.hint_card = false;
             self.st.last_green_probe_cmd = Some(r.cmd.clone());
             // Every green re-checks until the slice completes: a check that failed on an
             // unrelated file (e.g. an empty stray .go file) must be able to pass on a re-run.
@@ -1378,10 +1373,18 @@ impl Daemon {
             }
         } else {
             self.st.probe_status = "red".into();
-            self.st.consecutive_same_err = if self.st.last_err_hash == hash { self.st.consecutive_same_err + 1 } else { 1 };
+            // The same red counts again only after an edit to the target files (user test
+            // 2026-12-07: re-running to read the red opened the hint unasked).
+            let src = self.slice().map(|s| crate::util::files_hash(&self.root, &s.target_files));
+            let same = self.st.last_err_hash == hash;
+            let counted = !same || src != self.st.last_red_src;
+            if counted {
+                self.st.consecutive_same_err = if same { self.st.consecutive_same_err + 1 } else { 1 };
+            }
             self.st.last_err_hash = hash;
+            self.st.last_red_src = src;
             self.excerpt = Some(r.excerpt);
-            if self.st.consecutive_same_err >= STALL_SAME_ERR {
+            if counted && self.st.consecutive_same_err >= STALL_SAME_ERR {
                 self.stall("consecutive_same_err", self.st.consecutive_same_err);
             } else if self.st.ring > 0 {
                 self.st.persona = "pair".into();
@@ -1397,8 +1400,8 @@ impl Daemon {
         self.stream(json!({"event": "stall_detected", "reason": reason, "count": count, "err_hash": stall_err_hash(&self.st, reason)}));
         log("info", "stall_detected", json!({"reason": reason, "count": count}));
         self.st.persona = "mentor".into();
-        self.hint_on = true;
-        self.hint_card = true;
+        self.st.hint_on = true;
+        self.st.hint_card = true;
         self.save();
         self.push_tasks();
         if self.tier1() {
@@ -1586,8 +1589,8 @@ impl Daemon {
             // assistant to nudge it goes straight to the authored hint (no LLM call).
             if text.split_whitespace().next() == Some("/hint") {
                 self.stream(json!({"event": "focus_input", "chars": text.len(), "command": "/hint"}));
-                self.hint_on = true;
-                self.hint_card = true;
+                self.st.hint_on = true;
+                self.st.hint_card = true;
                 self.push_tasks();
                 self.save();
             }
@@ -1601,8 +1604,8 @@ impl Daemon {
                 self.ask(LlmKind::WaitWhat, format!("/wait-what — drop all jargon. Re-explain the current obstacle in plain English, using only these glossary terms: {}.", terms.join(", ")));
             }
             "/hint" => {
-                self.hint_card |= self.hint_on;
-                self.hint_on = true;
+                self.st.hint_card |= self.st.hint_on;
+                self.st.hint_on = true;
                 self.push_tasks();
                 self.ask(LlmKind::Hint, "/hint — give the smallest unblocking nudge, or a ≤3-line example. Do not solve the slice.".into());
             }
@@ -1680,7 +1683,7 @@ impl Daemon {
         json!({
             "persona": self.st.persona, "ring": self.st.ring, "track": self.st.track, "capstone": self.track.as_ref().map(|t| &t.def.capstone_goal),
             "baseline_zpd": self.st.baseline_zpd,
-            "slice": s.map(|s| slice_context(s, self.hint_on)),
+            "slice": s.map(|s| slice_context(s, self.st.hint_on)),
             "probe_cmd": self.st.probe_cmd, "probe_status": self.st.probe_status, "consecutive_same_err": self.st.consecutive_same_err, "churn_sec": self.st.churn_sec,
             "last_failure": self.excerpt, "static_checks": self.st.static_status, "target_files": files,
             "glossary_terms": self.store.load_glossary().into_iter().map(|g| g.term).collect::<Vec<_>>(),
@@ -1703,7 +1706,7 @@ impl Daemon {
         if open {
             rule.push_str(&format!("\n\n{SLICE_FOCUS_RULE}"));
         }
-        if open && !self.hint_card {
+        if open && !self.st.hint_card {
             rule.push_str(&format!("\n\n{NO_SOLUTION_RULE}"));
         }
         let system = format!("{}{addendum}{rule}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());

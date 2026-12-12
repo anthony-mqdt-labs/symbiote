@@ -213,7 +213,9 @@ Change them by editing this file; only the operator should do so.
   nudge, and a second `/hint` (or getting stuck) adds the slice's own hint, which is usually the
   fix itself. Without an assistant there is no input bar: **Show hint** (under the task) shows
   the slice's hint right away, and it also appears when you get stuck. Show hint works with an
-  assistant too, like typing `/hint`.
+  assistant too, like typing `/hint`. "Stuck" means the probe failed the same way twice with an
+  edit to the task's files in between: re-running it just to read the red doesn't count. Once you
+  have the hint, it stays until the probe goes green or you move on, even if you quit and reopen.
 
 Saving a file doesn't run the probe; you run it (Run probe, or the command in your terminal).
 - `/wait-what` — re-explain the current obstacle in plain English, using only your glossary terms.

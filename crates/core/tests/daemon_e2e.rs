@@ -45,6 +45,7 @@ fn tier0_terminal_event_to_ui_objects() {
     // Same failure twice → stall → mentor hint + stderr pointer pinned to the Task List.
     emit(&root, "bun test src/money.test.ts", 1);
     ui.until(TOOLCHAIN_WAIT_S, "first red run", |v| tasks(v) && v["steps"][0]["done"] == true && v["probe_status"] == "red");
+    edit(&root, "src/money.ts");
     emit(&root, "bun test src/money.test.ts", 1);
     let stalled = ui.until(30, "stall hint", |v| tasks(v) && !v["hint"].is_null());
     assert!(stalled["hint"].as_str().unwrap().contains("Number.isInteger"));
@@ -759,8 +760,10 @@ fn stall_offers_practice_once_per_slice() {
     let probe = "go test -run TestValidate ./queue/";
     emit(&root, probe, 1);
     ui.until(TOOLCHAIN_WAIT_S, "first red", |v| tasks(v) && v["steps"][0]["done"] == true && v["probe_status"] == "red");
+    edit(&root, "queue/validate.go");
     emit(&root, probe, 1);
     let mut offers = aids_for(&mut ui, "practice-offer", 15_000);
+    edit(&root, "queue/validate.go");
     emit(&root, probe, 1);
     offers.extend(aids_for(&mut ui, "practice-offer", 8_000));
     assert_eq!(offers.len(), 1, "exactly one offer: {offers:?}");
@@ -794,6 +797,7 @@ fn no_practice_offer_after_a_cold_return() {
     // learner re-running the probe; overlapping runs are dropped as in-flight duplicates).
     std::thread::sleep(Duration::from_secs(4));
     for _ in 0..3 {
+        edit(&root, "queue/validate.go");
         emit(&root, probe, 1);
         std::thread::sleep(Duration::from_secs(3));
     }
@@ -801,6 +805,53 @@ fn no_practice_offer_after_a_cold_return() {
     let logs = daemon_logs(&root);
     assert!(logs.contains(r#""event":"cold_return""#) && logs.contains(r#""event":"stall_detected""#), "the test must cold-return and stall");
     assert!(offers.is_empty(), "no offer after a cold return: {offers:?}");
+}
+
+/// A learner's attempt: change a target file without changing what it does.
+fn edit(root: &Path, rel: &str) {
+    let mut f = std::fs::OpenOptions::new().append(true).open(root.join(rel)).unwrap();
+    std::io::Write::write_all(&mut f, b"\n").unwrap();
+}
+
+/// Wait until the daemon has logged `n` probe results.
+fn wait_runs(root: &Path, n: usize) {
+    let t = Instant::now();
+    while daemon_logs(root).matches(r#""event":"probe_result""#).count() < n {
+        assert!(t.elapsed() < Duration::from_secs(TOOLCHAIN_WAIT_S), "only {} probe runs", daemon_logs(root).matches(r#""event":"probe_result""#).count());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// User test 2026-12-07: re-running the same red to read it is not an attempt, so it never opens
+/// the hint; a red after an edit is. An earned hint is still there after a restart.
+#[test]
+fn stall_needs_an_edit_and_an_earned_hint_survives_restart() {
+    if !toolchain("ts") {
+        return;
+    }
+    let root = workspace("stalledit");
+    let mut d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    ui.send(r#"{"type":"start_track","track":"ts"}"#);
+    ui.until(TOOLCHAIN_WAIT_S, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
+    let base = daemon_logs(&root).matches(r#""event":"probe_result""#).count();
+    for i in 1..=3 {
+        ui.send(r#"{"type":"run_probe"}"#);
+        wait_runs(&root, base + i);
+    }
+    assert!(!daemon_logs(&root).contains(r#""event":"stall_detected""#), "re-runs without an edit stalled");
+    edit(&root, "src/money.ts");
+    ui.send(r#"{"type":"run_probe"}"#);
+    let hinted = ui.until(TOOLCHAIN_WAIT_S, "stall after an edit", |v| tasks(v) && !v["hint"].is_null());
+    assert!(hinted["hint"].as_str().unwrap().contains("Number.isInteger"));
+
+    let _ = d.child.kill();
+    let _ = d.child.wait();
+    std::mem::forget(d); // keep the workspace; the second daemon's guard cleans it up
+    let _d2 = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui2 = Ui::connect(&root);
+    let back = ui2.until(TOOLCHAIN_WAIT_S, "tasks after restart", tasks);
+    assert!(!back["hint"].is_null(), "the earned hint survives a restart: {back}");
 }
 
 fn copy_tree(from: &Path, to: &Path) {

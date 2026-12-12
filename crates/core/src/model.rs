@@ -33,6 +33,16 @@ pub struct State {
     /// Last answered quiz, replayed to a freshly connected UI so an answer is never double-counted.
     #[serde(default)]
     pub last_quiz_result: Option<QuizResultState>,
+    /// Hash of the slice's target files at the last red run. A repeat of the same red counts
+    /// toward a stall only if they changed: re-running to read the red is not an attempt.
+    pub last_red_src: Option<String>,
+    /// The authored hint was earned (/hint or a stall), so the assistant may use it. Saved, so an
+    /// earned hint is still there after a restart; cleared on green and on a new slice.
+    pub hint_on: bool,
+    /// The authored hint card (often the whole fix) is the last rung: second /hint or a stall.
+    /// Tier 0 (no assistant, no input bar): the app's Show hint (`/hint`) or a stall reveals it at
+    /// once. Until then the slice rule stays on.
+    pub hint_card: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -69,6 +79,9 @@ impl Default for State {
             slice_complete: false,
             static_status: vec![],
             last_quiz_result: None,
+            last_red_src: None,
+            hint_on: false,
+            hint_card: false,
         }
     }
 }

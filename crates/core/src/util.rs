@@ -113,6 +113,18 @@ pub fn err_hash(s: &str) -> String {
     digest.iter().take(4).map(|b| format!("{b:02x}")).collect()
 }
 
+/// Identity of some files' contents under `root` (a missing file hashes as empty).
+pub fn files_hash(root: &Path, rels: &[String]) -> String {
+    let mut h = Sha256::new();
+    for rel in rels {
+        h.update(rel.as_bytes());
+        h.update([0]);
+        h.update(fs::read(root.join(rel)).unwrap_or_default());
+        h.update([0]);
+    }
+    h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
 /// Raw, un-normalized path identity. `err_hash` erases temp prefixes on purpose, so it
 /// must never be used to pick a per-project socket: every /var/folders root would collide.
 pub fn path_key(path: &Path) -> String {
