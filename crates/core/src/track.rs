@@ -116,6 +116,16 @@ pub fn load(dir: &Path) -> Result<Track, String> {
 /// Static checks an LLM-authored (JIT) slice may use: exactly the ones the bundled tracks use.
 const JIT_STATIC_CHECKS: [&str; 5] = ["go vet ./...", "test -z \"$(gofmt -l . | tee /dev/stderr)\"", "cargo clippy --quiet --all-targets -- -D warnings", "cargo fmt --check", "tsc -p ."];
 
+/// What `jit_commands_ok` accepts, said to the model up front: without it the model guesses
+/// (`go vet` for `go vet ./...`) and the brief fails after one retry (seen 2026-12-11).
+pub fn jit_command_rules() -> String {
+    let checks: Vec<String> = JIT_STATIC_CHECKS.iter().map(|c| serde_json::to_string(c).unwrap_or_default()).collect();
+    format!(
+        "probe_cmd is `go test`, `cargo test` or `bun test` followed only by plain arguments (no quotes, pipes or shell syntax). static_checks is empty or uses only these exact strings, copied verbatim: {}.",
+        checks.join(", ")
+    )
+}
+
 /// JIT slice commands come from model output and run via `sh -c`, so they must be a known
 /// test runner with plain arguments (no shell syntax). The test *code* still runs: the gate
 /// executes generated tests by design.
@@ -302,5 +312,10 @@ mod tests {
         let mut s = ok.clone();
         s.static_checks = vec!["go vet ./... || true".into()];
         assert!(jit_commands_ok(&s).is_err());
+        // The prompt quotes every allowed check exactly as the validator wants it.
+        let rules = jit_command_rules();
+        s.static_checks = JIT_STATIC_CHECKS.iter().map(|c| c.to_string()).collect();
+        assert!(jit_commands_ok(&s).is_ok());
+        assert!(JIT_STATIC_CHECKS.iter().all(|c| rules.contains(&serde_json::to_string(c).unwrap())), "{rules}");
     }
 }

@@ -1855,14 +1855,16 @@ const JIT_SLICE_SCHEMA: &str = r#""slice": {"id":"NN-slug","ring":1,"goal":"…"
 
 fn jit_track_prompt(brief: &str, error: Option<&str>) -> String {
     format!(
-        "JIT Course Compiler. The learner wants: {brief:?}.\nPick a capstone and toolchain already likely installed (go, cargo, bun). Reply with ONLY one JSON object:\n{{\"track\":\"kebab-id\",\"title\":\"…\",\"capstone\":\"kebab\",\"capstone_goal\":\"one line\",\"rings\":[{{\"ring\":0,\"slug\":\"anchor\",\"goal\":\"…\"}},{{\"ring\":1,\"slug\":\"tracer-bullets\",\"goal\":\"…\"}},{{\"ring\":2,\"slug\":\"read-defend\",\"goal\":\"…\"}},{{\"ring\":3,\"slug\":\"break-harden\",\"goal\":\"…\"}},{{\"ring\":4,\"slug\":\"architect\",\"goal\":\"…\"}}],\"scaffold\":{{\"relative/path\":\"content (e.g. go.mod)\"}},{JIT_SLICE_SCHEMA}}}\nRules: probe_cmd must FAIL on the stub via a failing test (not a compile error) and PASS with the solution. No network in tests.{}",
+        "JIT Course Compiler. The learner wants: {brief:?}.\nPick a capstone and toolchain already likely installed (go, cargo, bun). Reply with ONLY one JSON object:\n{{\"track\":\"kebab-id\",\"title\":\"…\",\"capstone\":\"kebab\",\"capstone_goal\":\"one line\",\"rings\":[{{\"ring\":0,\"slug\":\"anchor\",\"goal\":\"…\"}},{{\"ring\":1,\"slug\":\"tracer-bullets\",\"goal\":\"…\"}},{{\"ring\":2,\"slug\":\"read-defend\",\"goal\":\"…\"}},{{\"ring\":3,\"slug\":\"break-harden\",\"goal\":\"…\"}},{{\"ring\":4,\"slug\":\"architect\",\"goal\":\"…\"}}],\"scaffold\":{{\"relative/path\":\"content (e.g. go.mod)\"}},{JIT_SLICE_SCHEMA}}}\nRules: probe_cmd must FAIL on the stub via a failing test (not a compile error) and PASS with the solution. No network in tests. {}{}",
+        track::jit_command_rules(),
         error.map(|e| format!("\nYour previous attempt was rejected: {e}")).unwrap_or_default()
     )
 }
 
 fn jit_slice_prompt(goal: &str, passed: &str, ring: u32, error: Option<&str>) -> String {
     format!(
-        "JIT Course Compiler, next slice. Capstone: {goal}. Passed slices: {passed}. Current ring: {ring}. Design the next narrow vertical slice building on the existing workspace. Reply with ONLY {{{JIT_SLICE_SCHEMA}}}\nRules: new files only; probe_cmd fails on the stub via a failing test and passes with the solution.{}",
+        "JIT Course Compiler, next slice. Capstone: {goal}. Passed slices: {passed}. Current ring: {ring}. Design the next narrow vertical slice building on the existing workspace. Reply with ONLY {{{JIT_SLICE_SCHEMA}}}\nRules: new files only; probe_cmd fails on the stub via a failing test and passes with the solution. {}{}",
+        track::jit_command_rules(),
         error.map(|e| format!("\nPrevious attempt rejected: {e}")).unwrap_or_default()
     )
 }
