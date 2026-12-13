@@ -34,6 +34,8 @@ pub(crate) struct Scene {
     pub(crate) surfaces: Vec<PaintSurface>,
     pub(crate) glasses: Vec<Glass>,
     pub(crate) glyph_glows: Vec<GlyphGlow>,
+    /// The window's ambient scene, drawn under everything else (`Window::paint_ambient`).
+    pub(crate) ambient: Option<crate::AmbientParams>,
 }
 
 impl Scene {
@@ -50,6 +52,7 @@ impl Scene {
         self.surfaces.clear();
         self.glasses.clear();
         self.glyph_glows.clear();
+        self.ambient = None;
     }
 
     pub fn len(&self) -> usize {

@@ -1441,3 +1441,206 @@ fragment float4 glyph_glow_fragment(GlyphGlowFragmentInput input [[stage_in]],
   float3 light = (color.rgb * halo + hot * core * 0.45) * energy;
   return float4(light, saturate((halo * 0.6 + core * 0.4) * energy) * 0.5);
 }
+
+// ── The café window ─────────────────────────────────────────────────────────────────────────
+// A street at dusk behind the glass, out of focus: lights melt into bokeh discs, smoke drifts
+// in front of them, and now and then late sun slants down an alley. Ported from the reference
+// mockup docs/design/experiments/2026-12-13-cafe-window.html (GLSL). Conventions kept from it:
+// uv = (p - res/2) / res.y with y pointing UP (Metal's position is y-down, so it is flipped).
+
+struct AmbientUniform {
+  float time;
+  float sun;
+  float fail;
+  float pad;
+  float2 res;
+};
+
+struct AmbientVertexOutput {
+  float4 position [[position]];
+};
+
+// One triangle that covers the target.
+vertex AmbientVertexOutput ambient_vertex(uint vid [[vertex_id]]) {
+  float2 q = float2(float((vid << 1) & 2), float(vid & 2));
+  return AmbientVertexOutput{float4(q * 2.0 - 1.0, 0.0, 1.0)};
+}
+
+// GLSL's smoothstep and mod, which the mockup relies on: reversed edges fade the other way, and
+// mod of a negative number is positive.
+float cafe_ss(float e0, float e1, float x) {
+  float t = saturate((x - e0) / (e1 - e0));
+  return t * t * (3.0 - 2.0 * t);
+}
+float3 cafe_ss3(float3 e0, float3 e1, float3 x) {
+  float3 t = saturate((x - e0) / (e1 - e0));
+  return t * t * (3.0 - 2.0 * t);
+}
+float cafe_mod(float x, float y) { return x - y * floor(x / y); }
+
+float cafe_h21(float2 p) {
+  p = fract(p * float2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float2 cafe_h22(float2 p) {
+  float n = cafe_h21(p);
+  return float2(n, cafe_h21(p + n));
+}
+float cafe_noise(float2 p) {
+  float2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(cafe_h21(i), cafe_h21(i + float2(1, 0)), f.x), mix(cafe_h21(i + float2(0, 1)), cafe_h21(i + float2(1, 1)), f.x), f.y);
+}
+float cafe_fbm(float2 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 5; i++) {
+    v += a * cafe_noise(p);
+    p = p * 2.03 + 17.1;
+    a *= 0.5;
+  }
+  return v;
+}
+
+// One out-of-focus light as a fast lens renders it: nine rounded blades, a soft soap-bubble rim,
+// faint onion rings and dust, a red/blue fringe, cat's eye toward the frame edges, and a bigger
+// disc is dimmer (the same light spread wider). Its glare goes into `glow`, which lights smoke.
+float3 cafe_disc(float2 uv, float2 p, float r, float3 hue, float k, thread float3 &glow) {
+  float e = 0.0025 + r * 0.05;
+  float2 d = uv - p;
+  float dl = length(d);
+  if (dl > r * 3.5) {
+    return float3(0.0);
+  }
+  float a = atan2(d.y, d.x) + 0.3;
+  float poly = cos(0.349066) / cos(cafe_mod(a, 0.698132) - 0.349066);
+  float rr = r * mix(1.0, poly, 0.35);
+  float3 edge = rr * float3(1.03, 1.0, 0.97);
+  float3 m = cafe_ss3(edge, edge - e, float3(dl));
+  m *= cafe_ss(r * 1.08, r * 1.08 - e, length(d + p * r * 0.45));
+  float x = dl / rr;
+  float body = 0.7 + 0.4 * cafe_ss(0.62, 1.0, x) * cafe_ss(1.02, 0.9, x)
+             + 0.018 * sin(x * 55.0 + cafe_h21(p * 13.0) * 6.0)
+             + 0.05 * (cafe_noise(d / r * 5.0 + p * 31.0) - 0.5);
+  float energy = k * 0.45 * 0.0025 / (r * r + 0.0006);
+  glow += hue * k * exp(-dot(d, d) / (r * r * 7.0)) * 0.8;
+  return hue * m * body * energy;
+}
+
+float3 cafe_street(float2 uv, float t, float fail, thread float3 &glow) {
+  float3 acc = float3(0.0);
+  // Lights that stay put; each dims and returns on its own slow whim.
+  for (int i = 0; i < 16; i++) {
+    float fi = float(i);
+    float2 r = cafe_h22(float2(fi * 3.1, 7.7));
+    float2 p = float2(r.x * 2.4 - 1.2, mix(-0.45, 0.42, r.y));
+    float k = cafe_h21(float2(fi, 9.2));
+    float3 hue = k < 0.45 ? float3(1.0, 0.62, 0.3) : (k < 0.75 ? float3(0.62, 0.85, 0.9) : (k < 0.88 ? float3(1.0, 0.78, 0.45) : float3(0.95, 0.3, 0.36)));
+    float size = mix(0.03, 0.09, cafe_h21(float2(fi, 4.4)));
+    float live = 0.35 + 0.65 * cafe_ss(0.25, 0.7, cafe_noise(float2(t * mix(0.02, 0.07, cafe_h21(float2(fi, 2.6))), fi * 5.3)));
+    if (i == 0) {
+      // The red sign across the street: steady, or buzzing and cutting out while tests fail.
+      p = float2(0.62, 0.2);
+      hue = float3(0.95, 0.3, 0.36);
+      size = 0.05;
+      float buzz = (0.3 + 0.7 * step(0.35, cafe_h21(float2(floor(t * 13.0), 3.0)))) * mix(1.0, 0.15, step(0.86, cafe_h21(float2(floor(t * 1.7), 5.0))));
+      live = mix(0.9, buzz, fail);
+    }
+    acc += cafe_disc(uv, p, size, hue, live * mix(0.55, 1.0, cafe_h21(float2(fi, 6.1))), glow);
+  }
+  // Now and then a light moves through the street in 3D: screen position is position / depth, so
+  // it creeps while far and speeds up, swells and brightens as it nears.
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i);
+    float P = mix(50.0, 140.0, cafe_h21(float2(fi, 5.1)));
+    float tt = t + cafe_h21(float2(fi, 8.3)) * P;
+    float cyc = floor(tt / P);
+    float2 rr = cafe_h22(float2(fi * 7.0, cyc)), r2 = cafe_h22(float2(cyc + fi * 3.0, 11.0));
+    float u = fract(tt / P) / mix(0.25, 0.5, rr.x);
+    if (u > 1.0) {
+      continue;
+    }
+    float s = rr.y < 0.5 ? u : 1.0 - u;
+    float Z = mix(11.0, 1.15, s);
+    float side = (r2.x < 0.5 ? -1.0 : 1.0) * mix(0.3, 1.2, r2.y);
+    float3 w = float3(side + (cafe_h21(float2(cyc, fi + 4.0)) - 0.5) * 2.0 * (1.0 - s), mix(-0.55, 0.2, cafe_h21(float2(cyc, fi + 2.0))), Z);
+    float2 p = w.xy / w.z * 0.9;
+    float near = cafe_h21(float2(cyc * 1.3, fi));
+    float3 hue = near < 0.4 ? float3(1.0, 0.9, 0.74) : (near < 0.75 ? float3(1.0, 0.24, 0.2) : float3(1.0, 0.68, 0.38));
+    float fade = cafe_ss(0.0, 0.1, u) * cafe_ss(1.0, 0.9, u);
+    acc += cafe_disc(uv, p, clamp(0.02 + 0.13 / Z, 0.02, 0.13), hue, fade * (0.5 + 0.9 / Z), glow);
+  }
+  return acc;
+}
+
+// Late sun down an alley: a shaft that drifts slowly sideways, broken into parallel rays, strongest
+// where it enters. Shared with glass (the sunlit edge), so the two always line up.
+float cafe_beam(float2 uv, float t, float sun) {
+  if (sun <= 0.0) {
+    return 0.0;
+  }
+  float2 d = normalize(float2(0.75, -0.66));
+  float2 n = float2(-d.y, d.x);
+  float2 q = uv - float2(sin(t * 0.045) * 0.7, 0.0);
+  float across = dot(q, n), along = dot(q, d);
+  float shaft = exp(-across * across / 0.09);
+  float rays = 0.45 + 0.55 * cafe_ss(0.3, 0.75, cafe_noise(float2(across * 16.0 + t * 0.05, 1.7)))
+                          * cafe_ss(0.2, 0.8, cafe_noise(float2(across * 5.0 - t * 0.02, 4.2)));
+  float reach = cafe_ss(1.4, -0.6, along);
+  return shaft * rays * reach * (0.9 + 0.1 * sin(t * 0.3)) * sun;
+}
+
+// uv for a pixel at `p` (y-down) in a target of `res` pixels.
+float2 cafe_uv(float2 p, float2 res) {
+  float2 uv = (p - 0.5 * res) / res.y;
+  return float2(uv.x, -uv.y);
+}
+
+// The scene, before the film roll-off (sparkles are added at full resolution in the composite).
+fragment float4 ambient_fragment(AmbientVertexOutput input [[stage_in]], constant AmbientUniform &u [[buffer(0)]]) {
+  float2 uv = cafe_uv(input.position.xy, u.res);
+  float t = u.time;
+  float haze = (uv.y + 0.2) / 0.22;
+  float3 col = float3(0.018, 0.022, 0.034) + float3(0.05, 0.032, 0.02) * exp(-haze * haze);
+  float3 glow = float3(0.0);
+  col += cafe_street(uv, t, u.fail, glow);
+  // Smoke between us and the street, in one colour family: teal into deep blue.
+  float2 q = uv * 1.3;
+  float2 w = float2(cafe_fbm(q + float2(t * 0.04, 0.0)), cafe_fbm(q + float2(5.2, 1.3) - t * 0.03));
+  float f = cafe_fbm(q + 2.0 * w + t * 0.02);
+  float s = cafe_ss(0.28, 0.8, f);
+  float3 smoke = mix(float3(0.05, 0.2, 0.24), float3(0.04, 0.09, 0.16), cafe_ss(0.5, 0.85, w.y));
+  col = col * (1.0 - s * 0.55) + s * (smoke + glow * mix(float3(1.0), smoke * 4.0, 0.5) * 0.26);
+  col += float3(0.9, 0.55, 0.25) * 0.08 * cafe_ss(0.72, 0.95, f);
+  // Nearer wisps drift faster, for depth; the sun lights whatever smoke it crosses.
+  float s2 = cafe_ss(0.58, 0.92, cafe_fbm(uv * 0.75 + float2(t * 0.028, t * 0.011) + 9.0)) * 0.45;
+  col = col * (1.0 - s2 * 0.35) + s2 * float3(0.04, 0.12, 0.15);
+  col += float3(1.0, 0.6, 0.28) * cafe_beam(uv, t, u.sun) * (0.05 + s * 1.3 + s2 * 1.1);
+  return float4(col, 1.0);
+}
+
+constexpr sampler ambient_sampler(filter::linear, address::clamp_to_edge);
+
+// Scale the scene up, add the sparkles sharp at full resolution, then the film roll-off so
+// overlapping lights bloom toward white instead of clipping.
+fragment float4 ambient_composite_fragment(AmbientVertexOutput input [[stage_in]], constant AmbientUniform &u [[buffer(0)]], texture2d<float> scene [[texture(0)]]) {
+  float2 p = input.position.xy;
+  float3 col = scene.sample(ambient_sampler, p / u.res).rgb;
+  float2 uv = cafe_uv(p, u.res);
+  float t = u.time;
+  // Now and then a speck catches the light: a sharp point and a tiny four-point glint for about
+  // half a second. Most cells stay empty, and a lit one waits 6-14 s between sparkles.
+  float2 gi = floor(uv * 6.0);
+  float per = mix(6.0, 14.0, cafe_h21(gi + 1.0));
+  float tc = t / per + cafe_h21(gi + 2.0);
+  float ph = fract(tc);
+  float life = cafe_ss(0.0, 0.015, ph) * cafe_ss(0.05, 0.015, ph);
+  float2 sp = (gi + 0.15 + 0.7 * cafe_h22(gi + floor(tc))) / 6.0;
+  float2 dv = (uv - sp) * u.res.y;
+  float spark = (exp(-dot(dv, dv) / 3.0)
+               + 0.5 * exp(-dv.y * dv.y / 0.6) * exp(-abs(dv.x) / 9.0) + 0.5 * exp(-dv.x * dv.x / 0.6) * exp(-abs(dv.y) / 9.0))
+               * life * step(0.62, cafe_h21(gi + 5.0));
+  float B = cafe_beam(uv, t, u.sun);
+  col += mix(float3(0.75, 0.88, 1.0) * 0.35, float3(1.0, 0.82, 0.55) * 1.6, saturate(B * 2.0)) * spark;
+  return float4(1.0 - exp(-col * 1.15), 1.0);
+}

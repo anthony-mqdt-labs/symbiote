@@ -32,6 +32,9 @@ mod text_system;
 mod platform;
 mod window;
 mod window_appearance;
+mod accessibility;
+
+pub use accessibility::reduce_motion;
 
 use crate::{DevicePixels, Pixels, Size, px, size};
 use cocoa::{

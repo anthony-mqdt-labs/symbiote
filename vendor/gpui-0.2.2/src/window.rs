@@ -2827,6 +2827,14 @@ impl Window {
         }
     }
 
+    /// Draw the ambient café scene under everything in this frame, filling the window. It is
+    /// rendered at half width and height and reused while `params` and the size are unchanged.
+    /// The last call in a frame wins.
+    pub fn paint_ambient(&mut self, params: AmbientParams) {
+        self.invalidator.debug_assert_paint();
+        self.next_frame.scene.ambient = Some(params);
+    }
+
     /// Paint a pane of glass over everything already painted under `bounds` in this frame:
     /// a refracting rim, frost, tint and rim light. Paint it before the content that sits on
     /// the glass. Metal only; other backends draw nothing.
@@ -5175,6 +5183,17 @@ pub fn outline(
         border_color: border_color.into(),
         border_style,
     }
+}
+
+/// The café scene behind the whole window (see [`Window::paint_ambient`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AmbientParams {
+    /// Seconds; the scene redraws only when this (or another field, or the size) changes.
+    pub time: f32,
+    /// The sunbeam, 0..1.
+    pub sun: f32,
+    /// The red sign's buzz, 0 = steady .. 1 = failing.
+    pub fail: f32,
 }
 
 /// How [`Window::paint_glyph_glow`] lights a glyph.

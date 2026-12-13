@@ -1,6 +1,6 @@
 use super::metal_atlas::MetalAtlas;
 use crate::{
-    AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, Glass,
+    AmbientParams, AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, Glass,
     PaintSurface,
     Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
     Surface, Underline, point, size,
@@ -112,6 +112,13 @@ pub(crate) struct MetalRenderer {
     surfaces_pipeline_state: metal::RenderPipelineState,
     glass_pipeline_state: metal::RenderPipelineState,
     glyph_glow_pipeline_state: metal::RenderPipelineState,
+    /// The café scene: drawn at half width and height into `ambient_texture`, then scaled up
+    /// under everything else.
+    ambient_pipeline_state: metal::RenderPipelineState,
+    ambient_composite_pipeline_state: metal::RenderPipelineState,
+    ambient_texture: Option<metal::Texture>,
+    /// What `ambient_texture` holds; an unchanged scene isn't redrawn.
+    ambient_drawn: Option<(Size<DevicePixels>, AmbientParams)>,
     /// Mipmapped copy of the frame so far, read by glass (level 0 = sharp, higher = frosted).
     backdrop_texture: Option<metal::Texture>,
     unit_vertices: metal::Buffer,
@@ -275,6 +282,24 @@ impl MetalRenderer {
             [metal::MTLBlendFactor::One, metal::MTLBlendFactor::One],
         );
 
+        // The scene and its scale-up are opaque and come first: they replace.
+        let ambient_pipeline_state = build_blend_pipeline_state(
+            &device,
+            &library,
+            "ambient",
+            "ambient_vertex",
+            "ambient_fragment",
+            [metal::MTLBlendFactor::One, metal::MTLBlendFactor::Zero],
+        );
+        let ambient_composite_pipeline_state = build_blend_pipeline_state(
+            &device,
+            &library,
+            "ambient_composite",
+            "ambient_vertex",
+            "ambient_composite_fragment",
+            [metal::MTLBlendFactor::One, metal::MTLBlendFactor::Zero],
+        );
+
         let command_queue = device.new_command_queue();
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone()));
         let core_video_texture_cache =
@@ -295,6 +320,10 @@ impl MetalRenderer {
             surfaces_pipeline_state,
             glass_pipeline_state,
             glyph_glow_pipeline_state,
+            ambient_pipeline_state,
+            ambient_composite_pipeline_state,
+            ambient_texture: None,
+            ambient_drawn: None,
             backdrop_texture: None,
             unit_vertices,
             instance_buffer_pool,
@@ -457,6 +486,10 @@ impl MetalRenderer {
         let alpha = if self.layer.is_opaque() { 1. } else { 0. };
         let mut instance_offset = 0;
 
+        if let Some(params) = scene.ambient {
+            self.render_ambient(params, viewport_size, command_buffer);
+        }
+
         let mut command_encoder = new_command_encoder(
             command_buffer,
             drawable,
@@ -466,6 +499,13 @@ impl MetalRenderer {
                 color_attachment.set_clear_color(metal::MTLClearColor::new(0., 0., 0., alpha));
             },
         );
+        if let (Some(params), Some(texture)) = (scene.ambient, self.ambient_texture.as_ref()) {
+            let uniform = AmbientUniform::new(params, viewport_size);
+            command_encoder.set_render_pipeline_state(&self.ambient_composite_pipeline_state);
+            command_encoder.set_fragment_bytes(0, mem::size_of::<AmbientUniform>() as u64, &uniform as *const AmbientUniform as *const _);
+            command_encoder.set_fragment_texture(0, Some(texture));
+            command_encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 3);
+        }
 
         for batch in scene.batches() {
             let ok = match batch {
@@ -690,6 +730,62 @@ impl MetalRenderer {
 
         command_encoder.end_encoding();
         true
+    }
+
+    /// Draw the scene into `ambient_texture` (half the viewport's width and height), unless it
+    /// already holds this scene at this size.
+    fn render_ambient(
+        &mut self,
+        params: AmbientParams,
+        viewport_size: Size<DevicePixels>,
+        command_buffer: &metal::CommandBufferRef,
+    ) {
+        let width = (i32::from(viewport_size.width).max(0) as u64).div_ceil(2);
+        let height = (i32::from(viewport_size.height).max(0) as u64).div_ceil(2);
+        if width == 0 || height == 0 {
+            return;
+        }
+        let stale = self
+            .ambient_texture
+            .as_ref()
+            .is_none_or(|t| t.width() != width || t.height() != height);
+        if stale {
+            let descriptor = metal::TextureDescriptor::new();
+            descriptor.set_width(width);
+            descriptor.set_height(height);
+            descriptor.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+            descriptor.set_usage(
+                metal::MTLTextureUsage::ShaderRead | metal::MTLTextureUsage::RenderTarget,
+            );
+            descriptor.set_storage_mode(metal::MTLStorageMode::Private);
+            self.ambient_texture = Some(self.device.new_texture(&descriptor));
+            self.ambient_drawn = None;
+        }
+        if self.ambient_drawn == Some((viewport_size, params)) {
+            return;
+        }
+        let texture = self.ambient_texture.as_ref().unwrap();
+        let render_pass_descriptor = metal::RenderPassDescriptor::new();
+        let color_attachment = render_pass_descriptor.color_attachments().object_at(0).unwrap();
+        color_attachment.set_texture(Some(texture));
+        color_attachment.set_load_action(metal::MTLLoadAction::DontCare);
+        color_attachment.set_store_action(metal::MTLStoreAction::Store);
+        let encoder = command_buffer.new_render_command_encoder(render_pass_descriptor);
+        encoder.set_viewport(metal::MTLViewport {
+            originX: 0.0,
+            originY: 0.0,
+            width: width as f64,
+            height: height as f64,
+            znear: 0.0,
+            zfar: 1.0,
+        });
+        let low = size(DevicePixels(width as i32), DevicePixels(height as i32));
+        let uniform = AmbientUniform::new(params, low);
+        encoder.set_render_pipeline_state(&self.ambient_pipeline_state);
+        encoder.set_fragment_bytes(0, mem::size_of::<AmbientUniform>() as u64, &uniform as *const AmbientUniform as *const _);
+        encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 3);
+        encoder.end_encoding();
+        self.ambient_drawn = Some((viewport_size, params));
     }
 
     /// Copy the drawable into the backdrop texture and build its mip chain (the frost).
@@ -1566,6 +1662,23 @@ enum PathRasterizationInputIndex {
 #[repr(C)]
 pub struct PathSprite {
     pub bounds: Bounds<ScaledPixels>,
+}
+
+/// What the ambient shaders read (`AmbientUniform` in shaders.metal): the scene and the size,
+/// in pixels, of the target being drawn.
+#[repr(C)]
+struct AmbientUniform {
+    time: f32,
+    sun: f32,
+    fail: f32,
+    _pad: f32,
+    res: [f32; 2],
+}
+
+impl AmbientUniform {
+    fn new(p: AmbientParams, target: Size<DevicePixels>) -> Self {
+        Self { time: p.time, sun: p.sun, fail: p.fail, _pad: 0.0, res: [i32::from(target.width) as f32, i32::from(target.height) as f32] }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
