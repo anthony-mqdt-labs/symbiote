@@ -264,6 +264,7 @@ education = true
 # Terminal font (falls back to the built-in font if not installed).
 # [ui]
 # font = "JetBrains Mono"
+# look = "cafe"   # or "see_through": today's panes over the blurred desktop
 
 [llm]
 # Allowlist of OpenAI-compatible endpoints. To use a preset, uncomment its
@@ -333,6 +334,41 @@ pub fn set_flag(path: &Path, name: &str, on: bool) -> Result<(), String> {
     let out = flag_edit(&text, name, on).map_err(|e| at(&e))?;
     parse(path, &out)?;
     write_if_unchanged(&real, &out, before)
+}
+
+/// Set `ui.look` in the file at `path`, as `set_flag` does for a flag.
+pub fn set_look(path: &Path, look: crate::model::Look) -> Result<(), String> {
+    let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let real = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).map_err(|e| at(&e))?,
+        _ => path.to_path_buf(),
+    };
+    let before = stamp(&real);
+    let text = read_text(&real)?.unwrap_or_else(|| TEMPLATE.to_string());
+    let out = look_edit(&text, look).map_err(|e| at(&e))?;
+    parse(path, &out)?;
+    write_if_unchanged(&real, &out, before)
+}
+
+/// The text edit behind `set_look`, no IO; comments and a trailing `# note` on the line are kept.
+pub fn look_edit(text: &str, look: crate::model::Look) -> Result<String, String> {
+    let name = match look {
+        crate::model::Look::Cafe => "cafe",
+        crate::model::Look::SeeThrough => "see_through",
+    };
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|_| "not valid TOML; fix it by hand first".to_string())?;
+    let ui = doc.as_table_mut().entry("ui").or_insert_with(toml_edit::table).as_table_like_mut().ok_or("ui is not a table")?;
+    match ui.get_mut("look").and_then(toml_edit::Item::as_value_mut) {
+        Some(old) => {
+            let decor = old.decor().clone();
+            *old = name.into();
+            *old.decor_mut() = decor;
+        }
+        None => {
+            ui.insert("look", toml_edit::value(name));
+        }
+    }
+    Ok(doc.to_string())
 }
 
 /// The text edit behind `set_flag`, no IO; comments and a trailing `# note` on the line are kept.

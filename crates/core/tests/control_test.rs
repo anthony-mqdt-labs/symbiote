@@ -237,3 +237,11 @@ fn cli_control_get_and_denied_set() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["config"]["ui"]["font"], "Mono");
 }
+
+#[test]
+fn look_is_settable_and_validated() {
+    let mut live = Live::new(with_endpoints(&["a"]));
+    set(&mut live, Agent, "ui.look", json!("see_through")).unwrap();
+    assert_eq!(live.effective.ui.look, symbiote_core::model::Look::SeeThrough);
+    assert!(set(&mut live, Agent, "ui.look", json!("neon")).is_err());
+}

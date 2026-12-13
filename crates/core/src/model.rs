@@ -323,6 +323,17 @@ pub struct Endpoint {
 #[serde(default, deny_unknown_fields)]
 pub struct UiSettings {
     pub font: Option<String>,
+    pub look: Look,
+}
+
+/// The app's look: the café window scene behind floating glass (default), or today's panes over
+/// the blurred desktop.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    #[default]
+    Cafe,
+    SeeThrough,
 }
 
 /// Who asked. All sources pass the same validator; only `Operator` may persist to the file.

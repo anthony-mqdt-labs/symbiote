@@ -489,3 +489,33 @@ fn set_flag_writes_a_loadable_file() {
     assert!(config::load(&path).unwrap().flags.education);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn look_defaults_to_cafe_and_parses_both_values() {
+    use symbiote_core::model::{Config, Look, UiSettings};
+    assert_eq!(UiSettings::default().look, Look::Cafe);
+    let c: Config = toml::from_str("version = 1\n[ui]\nlook = \"see_through\"\n").unwrap();
+    assert_eq!(c.ui.look, Look::SeeThrough);
+    assert!(toml::from_str::<Config>("version = 1\n[ui]\nlook = \"neon\"\n").is_err());
+}
+
+#[test]
+fn look_edit_keeps_comments_and_sets_the_value() {
+    use symbiote_core::model::Look;
+    let out = config::look_edit("# mine\n[ui]\nfont = \"Mono\" # keep\n", Look::SeeThrough).unwrap();
+    assert!(out.contains("# mine") && out.contains("font = \"Mono\" # keep") && out.contains("look = \"see_through\""), "{out}");
+    assert!(config::look_edit(&out, Look::Cafe).unwrap().contains("look = \"cafe\""));
+    assert!(config::look_edit("", Look::SeeThrough).unwrap().contains("look = \"see_through\""));
+}
+
+#[test]
+fn set_look_writes_the_file() {
+    use symbiote_core::model::Look;
+    let dir = std::env::temp_dir().join(format!("symbiote-look-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.toml");
+    std::fs::write(&path, "version = 1\n").unwrap();
+    config::set_look(&path, Look::SeeThrough).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains("look = \"see_through\""));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

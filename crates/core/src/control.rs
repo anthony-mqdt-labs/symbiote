@@ -7,7 +7,7 @@ use serde_json::Value;
 
 /// Release-tier writable keys. Anything else — notably `llm.endpoints` (no new destinations)
 /// and `version` — is denied for every source.
-const WRITABLE: &[&str] = &["flags.generative_aids", "flags.architecture_map", "flags.education", "llm.compile_timeout_s", "ui.font"];
+const WRITABLE: &[&str] = &["flags.generative_aids", "flags.architecture_map", "flags.education", "llm.compile_timeout_s", "ui.font", "ui.look"];
 // `log_level` is file-only: a socket client must not be able to silence the audit log.
 // `llm.selected` is file-only (operator decision 2026-12-01): a socket client must not be able
 // to reroute prompts to another configured endpoint. The Settings card's "Use" edits the file.
