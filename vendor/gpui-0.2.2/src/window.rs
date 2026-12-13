@@ -3082,6 +3082,7 @@ impl Window {
             flicker: glow.flicker,
             time: glow.time,
             seed: glow.seed,
+            tube: glow.tube,
         });
         Ok(())
     }
@@ -5215,6 +5216,8 @@ pub struct TextGlow {
     pub time: f32,
     /// Decorrelates the flicker of glyphs that share a clock.
     pub seed: f32,
+    /// 0 = a soft glow; 1 = a neon tube: white-hot core, coloured body and spill.
+    pub tube: f32,
 }
 
 /// How [`Window::paint_glass`] treats the pixels under it.

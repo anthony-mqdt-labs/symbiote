@@ -543,6 +543,8 @@ pub(crate) struct GlyphGlow {
     /// Seconds, from the caller's clock; drives the flicker.
     pub time: f32,
     pub seed: f32,
+    /// 0 = soft glow; 1 = neon tube (white-hot core, body, spill).
+    pub tube: f32,
 }
 
 impl From<GlyphGlow> for Primitive {

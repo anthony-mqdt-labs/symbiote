@@ -1464,7 +1464,23 @@ fragment float4 glyph_glow_fragment(GlyphGlowFragmentInput input [[stage_in]],
   float energy = g.intensity * flick * color.a;
   float3 hot = mix(color.rgb, float3(1.0), 0.5);
   float3 light = (color.rgb * halo + hot * core * 0.45) * energy;
-  return float4(light, saturate((halo * 0.6 + core * 0.4) * energy) * 0.5);
+  float alpha = saturate((halo * 0.6 + core * 0.4) * energy) * 0.5;
+  if (g.tube > 0.0) {
+    // A neon tube: the glyph blurred a little is the glass tube; its middle burns white-hot,
+    // the rest glows in the colour, and the wide halo spills onto what's around it.
+    float small = 0.0;
+    for (int k = 0; k < 12; k++) {
+      float a = float(k) * 0.5235988;
+      small += glyph_mask(atlas, input.texel + s * 0.3 * float2(cos(a), sin(a)), lo, hi);
+    }
+    small = (small / 12.0 + core) * 0.5;
+    float filament = smoothstep(0.62, 0.95, small);
+    float body = core * 0.55 + smoothstep(0.12, 0.55, small) * 0.5;
+    float3 tube = (color.rgb * body + mix(color.rgb, float3(1.0), 0.82) * filament * 1.25 + color.rgb * halo * 0.5) * energy;
+    light = mix(light, tube, g.tube);
+    alpha = mix(alpha, saturate((halo * 0.4 + body * 0.6) * energy) * 0.6, g.tube);
+  }
+  return float4(light, alpha);
 }
 
 // ── The café window ─────────────────────────────────────────────────────────────────────────

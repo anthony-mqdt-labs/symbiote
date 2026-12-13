@@ -57,7 +57,7 @@ pub fn neon_text(text: &'static str, color: u32, alarm: bool) -> Div {
         let run = TextRun { len: text.len(), font: style.font(), color: style.color, background_color: None, underline: None, strikethrough: None };
         let line = w.text_system().shape_line(text.into(), size, &[run], None);
         let baseline = (style.line_height_in_pixels(w.rem_size()) - line.ascent - line.descent) / 2.0 + line.ascent;
-        let glow = TextGlow { color: gpui::rgb(color).into(), radius: px(5.0), intensity: if alarm { 1.15 } else { 0.9 }, flicker: if alarm { 0.8 } else { 0.0 }, time: now(), seed: 3.0 };
+        let glow = TextGlow { color: gpui::rgb(color).into(), radius: px(5.0), intensity: if alarm { 1.15 } else { 0.9 }, flicker: if alarm { 0.8 } else { 0.0 }, time: now(), seed: 3.0, tube: 0.0 };
         for r in &line.runs {
             for g in &r.glyphs {
                 let _ = w.paint_glyph_glow(point(b.origin.x + g.position.x, b.origin.y + baseline), r.font_id, g.id, size, glow);
