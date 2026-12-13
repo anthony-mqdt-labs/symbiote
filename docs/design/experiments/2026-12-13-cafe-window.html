@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Composed glass</title>
+<style>
+  :root { --ink:#e3e6ea; --dim:#8b939d; --faint:#838b95; --teal:#8fd6d4; --amber:#e7b46a; --red:#f08a8a; --green:#8fdca4; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:#06070a; color:var(--ink); font:13px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif; }
+  .bar { height:46px; display:flex; align-items:center; gap:10px; padding:0 16px; color:var(--dim); font-size:12.5px; border-bottom:1px solid #15181e; }
+  .bar b { color:var(--ink); font-weight:600; margin-right:6px; }
+  .bar button { background:#11141a; color:var(--ink); border:1px solid #232831; border-radius:4px; padding:5px 10px; font:inherit; cursor:pointer; }
+  .bar button.on { border-color:var(--teal); color:var(--teal); }
+  .bar .sp { flex:1; }
+  #win { position:relative; height:calc(100vh - 46px); min-height:660px; overflow:hidden; }
+  #gl { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .g { position:absolute; }
+  .mono { font-family:"SF Mono", ui-monospace, Menlo, monospace; }
+  .lbl { font-size:11px; letter-spacing:1.3px; text-transform:uppercase; color:var(--dim); }
+  .btn { position:relative; display:inline-flex; align-items:center; justify-content:center; height:28px; padding:0 14px; font-size:12.5px; font-weight:600; color:#f3f5f7; text-shadow:0 1px 2px #000; cursor:pointer; user-select:none; }
+  .chip { position:relative; display:inline-block; padding:3px 9px; font-size:12px; color:#cfd5db; }
+  /* layout, all slabs are transparent boxes; the shader paints the glass under them */
+  #head { left:14px; right:14px; top:12px; height:52px; display:flex; align-items:center; gap:16px; padding:0 16px; }
+  #head .track { font-weight:600; font-size:14px; }
+  #head .track span { color:var(--dim); font-weight:400; }
+  #focus { position:relative; flex:1; height:32px; display:flex; align-items:center; padding:0 12px; color:var(--faint); }
+  #pill { position:relative; padding:4px 10px; font-size:12px; color:var(--teal); }
+  #band { left:14px; top:76px; width:384px; height:96px; padding:12px 14px; }
+  #band .word { font-size:15px; font-weight:700; letter-spacing:2.5px; color:transparent; }  /* kept for layout; the shader draws it behind the glass */
+  #band .row { display:flex; align-items:center; justify-content:space-between; }
+  #band .cmd { margin-top:8px; color:#dfe3e7; font-size:12px; }
+  #band .err { margin-top:4px; color:#d9b2b2; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #task { left:14px; top:184px; width:384px; height:250px; padding:14px 16px; }
+  #task .part { color:var(--dim); font-size:12px; }
+  #task h1 { font-size:18px; margin:6px 0 4px; font-weight:650; letter-spacing:.1px; }
+  #task .files { color:var(--dim); font-size:12px; }
+  #task .next { margin-top:14px; }
+  #task .next b { color:var(--teal); font-weight:600; }
+  #task .steps { margin-top:10px; display:flex; gap:10px; color:var(--dim); font-size:12px; }
+  #task .steps .d { color:var(--green); } #task .steps .c { color:var(--ink); }
+  #task .acts { position:absolute; left:16px; bottom:14px; display:flex; gap:10px; }
+  #gloss { left:14px; top:446px; width:384px; height:42px; display:flex; align-items:center; gap:8px; padding:0 10px; }
+  #reply { left:14px; top:500px; width:384px; bottom:62px; padding:12px 16px; color:#d5dade; }
+  #reply code { font-family:"SF Mono", ui-monospace, Menlo, monospace; font-size:12px; color:var(--teal); }
+  #input { left:14px; width:384px; bottom:14px; height:38px; display:flex; align-items:center; padding:0 12px; color:var(--faint); }
+  #term { left:410px; right:14px; top:76px; bottom:58px; padding:16px 18px; font-size:12.5px; line-height:1.6; color:#cdd3d9; white-space:pre; overflow:hidden; }
+  #term .p { color:var(--teal); } #term .f { color:var(--red); } #term .ok { color:var(--green); } #term .d { color:var(--faint); }
+  #tabs { left:410px; right:14px; bottom:14px; height:36px; display:flex; align-items:center; gap:6px; padding:0 8px; }
+  #tabs .tab { position:relative; padding:4px 12px; font-size:12px; color:var(--dim); cursor:pointer; }
+  #tabs .tab.on { color:var(--ink); }
+  #banner { right:30px; top:92px; width:360px; height:64px; padding:12px 16px; display:none; }
+  #banner .t { font-weight:700; font-size:14px; text-shadow:0 1px 2px #000; }
+  #banner .s { color:#e2e7e4; font-size:12px; text-shadow:0 1px 2px #000; }
+  #veil { left:0; top:0; right:0; bottom:0; display:none; }
+  #modal { left:calc(50% - 250px); top:150px; width:500px; height:330px; display:none; }
+  #mhead { position:absolute; left:0; right:0; top:0; height:58px; padding:0 18px; display:flex; align-items:center; justify-content:space-between; cursor:grab; }
+  #mhead .t { font-weight:700; font-size:15px; text-shadow:0 1px 2px #000; }
+  #mbody { position:absolute; left:20px; right:20px; top:76px; color:#d5dade; }
+  #mbody .q { font-size:15px; font-weight:600; margin-bottom:14px; }
+  #mbody .opt { position:relative; display:block; padding:9px 12px; margin-bottom:8px; color:#d5dade; cursor:pointer; }
+  #win.modal #veil, #win.modal #modal { display:block; }
+  #win.modal > .g:not(#veil):not(#modal) { filter:blur(3px); opacity:.45; transition:filter .25s, opacity .25s; }
+  #win.passing #banner { display:block; }
+  #win.peek > .g { display:none !important; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>Composed glass, v14</b>
+  <span>Status:</span>
+  <button id="sFail" class="on">Failing</button><button id="sVer">Verifying</button><button id="sPass">Passing</button>
+  <button id="mOpen">Open a modal</button><button id="peek">Hide the app</button>
+  <span class="sp"></span>
+  <span>Hover the buttons · drag the modal by its header</span>
+</div>
+
+<div id="win">
+  <canvas id="gl"></canvas>
+
+  <div class="g" id="head" data-k="2" data-c=".55,.62,.70" data-d=".55">
+    <div class="track">Word count <span>▾</span></div>
+    <div class="g" id="focus" data-k="0" data-c=".34,.40,.44" data-d=".1" data-r="4" data-inset="1">What are you working on?</div>
+    <div class="g" id="pill" data-k="0" data-c=".35,.55,.55" data-d=".2" data-r="4" data-flat="1">Assistant: Spark</div>
+  </div>
+
+  <div class="g" id="band" data-k="1" data-c=".75,.35,.36" data-d=".55">
+    <div class="row"><span class="word" id="bword">FAILING</span>
+      <span class="g btn" data-k="0" data-c=".55,.50,.42" data-d=".2" data-r="4" data-flat="1">Run probe</span></div>
+    <div class="cmd mono">go test ./...</div>
+    <div class="err mono" id="berr">wc_test.go:14: CountWords("one two") = 0, want 2</div>
+  </div>
+
+  <div class="g" id="task" data-k="1" data-c=".52,.58,.62" data-d=".5">
+    <div class="part">Part 2 · Reading input · capstone: word count CLI</div>
+    <h1>Count the words in a file</h1>
+    <div class="files mono">files: wc.go</div>
+    <div class="next"><b>Next:</b> split the text with <span class="mono">strings.Fields</span></div>
+    <div class="steps"><span class="d">✓ read the file</span><span class="c">● split</span><span>○ count</span><span>○ go vet</span></div>
+    <div class="acts">
+      <span class="g btn" data-k="0" data-c=".40,.52,.54" data-d=".2" data-r="4" data-flat="1">Show hint</span>
+      <span class="g btn" data-k="0" data-c=".46,.44,.54" data-d=".2" data-r="4" data-flat="1">Practice</span>
+    </div>
+  </div>
+
+  <div class="g" id="gloss" data-k="1" data-c=".48,.52,.56" data-d=".45">
+    <span class="lbl" style="margin-right:4px">Say</span>
+    <span class="g chip" data-k="0" data-c=".40,.48,.52" data-d=".15" data-r="4" data-flat="1">slice of strings</span>
+    <span class="g chip" data-k="0" data-c=".40,.48,.52" data-d=".15" data-r="4" data-flat="1">whitespace</span>
+    <span class="g chip" data-k="0" data-c=".40,.48,.52" data-d=".15" data-r="4" data-flat="1">bytes</span>
+  </div>
+
+  <div class="g" id="reply" data-k="1" data-c=".50,.56,.60" data-d=".6">
+    <div class="lbl" style="color:var(--teal);margin-bottom:6px">Assistant</div>
+    <code>os.ReadFile</code> hands you bytes. Turn them into a string, then let <code>strings.Fields</code> split on any whitespace: spaces, tabs and newlines alike.
+  </div>
+  <div class="g" id="input" data-k="0" data-c=".40,.48,.52" data-d=".12" data-flat="1">Ask, or type / for commands</div>
+
+  <div class="g mono" id="term" data-k="0" data-c=".30,.36,.40" data-d=".18"><span class="d">~/courses/go-word-count</span>  <span class="p">main</span>
+<span class="p">$</span> go test ./...
+<span class="f">--- FAIL: TestCountWords (0.00s)</span>
+    wc_test.go:14: CountWords("one two") = 0, want 2
+<span class="f">FAIL</span>	example.com/wc	0.214s
+<span class="p">$</span> nvim wc.go
+<span class="p">$</span> go test ./... <span id="tres"></span>
+<span class="p">$</span> █</div>
+
+  <div class="g" id="tabs" data-k="1" data-c=".46,.50,.55" data-d=".5">
+    <span class="g tab on" data-k="0" data-c=".42,.55,.58" data-d=".25" data-r="3" data-flat="1">Help</span>
+    <span class="g tab" data-k="0" data-c=".40,.46,.50" data-d=".2" data-r="3" data-flat="1">Map</span>
+    <span class="g tab" data-k="0" data-c=".40,.46,.50" data-d=".2" data-r="3" data-flat="1">Practice</span>
+    <span class="g tab" data-k="0" data-c=".40,.46,.50" data-d=".2" data-r="3" data-flat="1">Probe</span>
+  </div>
+
+  <div class="g" id="banner" data-k="1" data-c=".38,.66,.50" data-d=".55">
+    <div class="t">Slice passed</div>
+    <div class="s">Next up · Part 3: flags and options</div>
+  </div>
+
+  <div class="g" id="veil" data-k="4" data-c=".42,.46,.50" data-d=".85" data-r="0"></div>
+  <div class="g" id="modal" data-k="1" data-c=".50,.55,.60" data-d=".55">
+    <div id="mhead"><span class="t">Quiz · Review</span><span style="color:#ddd;text-shadow:0 1px 2px #000">×</span></div>
+    <div id="mbody">
+      <div class="q">What does strings.Fields do with two spaces in a row?</div>
+      <span class="g opt" data-k="0" data-c=".40,.48,.52" data-d=".15" data-r="4" data-flat="1">Returns an empty string between them</span>
+      <span class="g opt" data-k="0" data-c=".40,.48,.52" data-d=".15" data-r="4" data-flat="1">Treats them as one separator</span>
+      <span class="g opt" data-k="0" data-c=".40,.48,.52" data-d=".15" data-r="4" data-flat="1">Panics</span>
+    </div>
+  </div>
+</div>
+
+<script>
+const MAX = 24;
+const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a,0.,1.); }`;
+const FS = `
+precision highp float;
+uniform vec2 u_res; uniform float u_t; uniform float u_n; uniform float u_dpr;
+uniform vec4 u_r[${MAX}]; uniform vec4 u_m[${MAX}]; uniform vec3 u_c[${MAX}];
+uniform float u_sun; uniform float u_fail;   // the scene's two links to the session: a passed slice, failing tests
+uniform sampler2D u_neon; uniform vec4 u_nr; uniform vec3 u_ncol; uniform float u_nflick; uniform float u_nint;
+float h21(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+vec2 h22(vec2 p){ float n = h21(p); return vec2(n, h21(p+n)); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(h21(i),h21(i+vec2(1,0)),f.x), mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x), f.y); }
+float fbm(vec2 p){ float v=0., a=.5; for(int i=0;i<5;i++){ v+=a*noise(p); p=p*2.03+17.1; a*=.5; } return v; }
+
+// the cafe window. Far behind the glass is a street at night: lamps, lit windows and signs that stay put,
+// and traffic that passes. The lens is focused on the window, so every light melts into a bokeh disc.
+// Smoke drifts between us and the street: it hides some light and glows where light passes through it.
+
+// one out-of-focus light, drawn the way a fast lens renders it:
+//  - the aperture's nine rounded blades give a faintly polygonal disc, not a perfect circle
+//  - a soap-bubble rim (spherical aberration), faint onion rings (aspheric elements), a little dust
+//  - longitudinal chromatic aberration: red spreads slightly wider than blue, so edges fringe
+//  - cat's eye toward the frame's edges, where the lens barrel clips the disc
+//  - the same light spread over a bigger disc is dimmer per pixel
+// Adds its glare into glow, which lights the smoke in front of it.
+vec3 disc(vec2 uv, vec2 p, float r, vec3 hue, float k, float blur, inout vec3 glow){
+  r *= 1. + blur*.7;
+  float e = mix(.0025, .03, blur) + r*.05;
+  vec2 d = uv - p;
+  float dl = length(d);
+  if(dl > r*3.5) return vec3(0.);
+  float a = atan(d.y, d.x) + .3;
+  float poly = cos(.349066)/cos(mod(a, .698132) - .349066);          // nine blades
+  float rr = r*mix(1., poly, .35);
+  vec3 m = smoothstep(rr*vec3(1.03, 1., .97), rr*vec3(1.03, 1., .97) - e, vec3(dl));
+  m *= smoothstep(r*1.08, r*1.08 - e, length(d + p*r*.45));          // cat's eye: mild, growing toward the corners
+  float x = dl/rr;
+  float body = .7 + .4*smoothstep(.62, 1., x)*smoothstep(1.02, .9, x) // soap-bubble rim, soft
+             + .018*sin(x*55. + h21(p*13.)*6.)                       // onion rings, barely there
+             + .05*(noise(d/r*5. + p*31.) - .5);                     // dust on the glass
+  float energy = k*.45*.0025/(r*r + .0006);
+  glow += hue*k*exp(-dot(d,d)/(r*r*7.))*.8;
+  return hue*m*body*energy/(1. + blur*1.4);
+}
+
+vec3 street(vec2 uv, float t, float blur, inout vec3 glow){
+  vec3 acc = vec3(0.);
+  // lights that stay put, scattered at no particular height; each one dims and returns on its own slow whim
+  for(int i=0;i<16;i++){
+    float fi = float(i);
+    vec2 r = h22(vec2(fi*3.1, 7.7));
+    vec2 p = vec2(r.x*2.4 - 1.2, mix(-.45, .42, r.y));
+    float k = h21(vec2(fi, 9.2));
+    vec3 hue = k < .45 ? vec3(1., .62, .3) : (k < .75 ? vec3(.62, .85, .9) : (k < .88 ? vec3(1., .78, .45) : vec3(.95, .3, .36)));
+    float size = mix(.03, .09, h21(vec2(fi, 4.4)));
+    float live = .35 + .65*smoothstep(.25, .7, noise(vec2(t*mix(.02, .07, h21(vec2(fi, 2.6))), fi*5.3)));
+    if(i == 0){
+      // the red sign across the street: steady while things are fine, buzzing and cutting out while tests fail
+      p = vec2(.62, .2); hue = vec3(.95, .3, .36); size = .05;
+      float buzz = (.3 + .7*step(.35, h21(vec2(floor(t*13.), 3.))))*mix(1., .15, step(.86, h21(vec2(floor(t*1.7), 5.))));
+      live = mix(.9, buzz, u_fail);
+    }
+    acc += disc(uv, p, size, hue, live*mix(.55, 1., h21(vec2(fi, 6.1))), blur, glow);
+  }
+  // now and then a light moves through the street in 3D: from far off toward us and past, or away into
+  // the distance. Its screen position is its 3D position divided by depth, so it creeps while far and
+  // speeds up, swells and brightens as it nears, the way real traffic does through a lens.
+  for(int i=0;i<5;i++){
+    float fi = float(i);
+    float P = mix(50., 140., h21(vec2(fi, 5.1)));          // seconds between its passes
+    float tt = t + h21(vec2(fi, 8.3))*P;
+    float cyc = floor(tt/P);
+    vec2 rr = h22(vec2(fi*7., cyc)), r2 = h22(vec2(cyc + fi*3., 11.));
+    float u = fract(tt/P)/mix(.25, .5, rr.x);              // in view for only part of its cycle
+    if(u > 1.) continue;
+    float s = rr.y < .5 ? u : 1. - u;                      // 0 = far down the street, 1 = beside us
+    float Z = mix(11., 1.15, s);
+    float side = (r2.x < .5 ? -1. : 1.)*mix(.3, 1.2, r2.y);
+    vec3 w = vec3(side + (h21(vec2(cyc, fi + 4.)) - .5)*2.*(1. - s), mix(-.55, .2, h21(vec2(cyc, fi + 2.))), Z);
+    vec2 p = w.xy/w.z*.9;
+    float near = h21(vec2(cyc*1.3, fi));
+    vec3 hue = near < .4 ? vec3(1., .9, .74) : (near < .75 ? vec3(1., .24, .2) : vec3(1., .68, .38));
+    float fade = smoothstep(0., .1, u)*smoothstep(1., .9, u);
+    acc += disc(uv, p, clamp(.02 + .13/Z, .02, .13), hue, fade*(.5 + .9/Z), blur, glow);
+  }
+  return acc;
+}
+
+// late sun slanting down an alley: a shaft of light that drifts slowly across the scene. The shaft is
+// broken into parallel rays where something between the sun and the street blocks part of it, and those
+// gaps shift a little as the sun moves. It only shows where there is something in the air to catch it.
+float beam(vec2 uv, float t){
+  vec2 d = normalize(vec2(.75, -.66)); vec2 n = vec2(-d.y, d.x);
+  vec2 q = uv - vec2(sin(t*.045)*.7, 0.);
+  float across = dot(q, n), along = dot(q, d);
+  float shaft = exp(-across*across/.09);
+  float rays = .45 + .55*smoothstep(.3, .75, noise(vec2(across*16. + t*.05, 1.7)))
+                        *smoothstep(.2, .8, noise(vec2(across*5. - t*.02, 4.2)));
+  float reach = smoothstep(1.4, -.6, along);              // strongest near where it enters, fading downward
+  return shaft*rays*reach*(.9 + .1*sin(t*.3))*u_sun;   // only while the sun is out (after a slice passes)
+}
+
+vec3 back(vec2 uv, float t, float blur){
+  // the dark street itself, a faint warm haze near the ground line
+  vec3 col = vec3(.018, .022, .034) + vec3(.05, .032, .02)*exp(-pow((uv.y + .2)/.22, 2.));
+  vec3 glow = vec3(0.);
+  col += street(uv, t, blur, glow);
+  // smoke between us and the street
+  vec2 q = uv*1.3;
+  vec2 w = vec2(fbm(q + vec2(t*.04, 0.)), fbm(q + vec2(5.2, 1.3) - t*.03));
+  float f = fbm(q + 2.*w + t*.02);
+  float s = smoothstep(.28, .8, f);
+  vec3 smoke = mix(vec3(.05, .2, .24), vec3(.04, .09, .16), smoothstep(.5, .85, w.y));       // teal into deep blue, one family
+  col = col*(1. - s*.55) + s*(smoke + glow*mix(vec3(1.), smoke*4., .5)*.26);   // smoke takes its own colour into the light it catches
+  col += vec3(.9, .55, .25)*.08*smoothstep(.72, .95, f);                                          // an amber lick where it's thickest
+  // the shaft lights the smoke it passes through, glints off drifting dust, and is faint in clear air
+  float B = beam(uv, t);
+  // now and then a speck catches the light and sparkles, sharp, for about half a second, then it's gone.
+  // Few of them: most cells stay empty, and each lit one waits several seconds between sparkles.
+  vec2 gs = uv*6.; vec2 gi = floor(gs);
+  float per = mix(6., 14., h21(gi + 1.));
+  float tc = t/per + h21(gi + 2.);
+  float ph = fract(tc);
+  float life = smoothstep(0., .015, ph)*smoothstep(.05, .015, ph);
+  vec2 sp = (gi + .15 + .7*h22(gi + floor(tc)))/6.;
+  vec2 dv = (uv - sp)*u_res.y;                                // in device pixels: sharp, not out of focus
+  float spark = (exp(-dot(dv, dv)/3.)
+               + .5*exp(-dv.y*dv.y/.6)*exp(-abs(dv.x)/9.) + .5*exp(-dv.x*dv.x/.6)*exp(-abs(dv.y)/9.))
+               *life*step(.62, h21(gi + 5.));
+  // a few nearer wisps drift faster than the main smoke, which gives the air some depth
+  float s2 = smoothstep(.58, .92, fbm(uv*.75 + vec2(t*.028, t*.011) + 9.))*.45;
+  col = col*(1. - s2*.35) + s2*vec3(.04, .12, .15);
+  col += vec3(1., .6, .28)*B*(.05 + s*1.3 + s2*1.1);
+  col += mix(vec3(.75, .88, 1.)*.35, vec3(1., .82, .55)*1.6, clamp(B*2., 0., 1.))*spark;   // warm and bright in the sun, faint and cool elsewhere
+  return 1. - exp(-col*1.15);   // film-like roll-off: overlapping lights bloom toward white instead of clipping
+}
+float sdBox(vec2 p, vec2 b, float r){ vec2 q = abs(p)-b+r; return length(max(q,0.)) + min(max(q.x,q.y),0.) - r; }
+// sunlight: a warm beam slanting in through the window, drifting slowly
+float hash11(float x){ return fract(sin(x*127.1)*43758.5453); }
+float noise11(float x){ float i = floor(x), f = fract(x); return mix(hash11(i), hash11(i+1.), f*f*(3.-2.*f)); }
+// the app's own neon flicker (neon_flicker in shaders.metal): mains hum, a sizzle along the tube, stutters
+float neonFlicker(float t, float seed, float along, float amount){
+  if(amount <= 0.) return 1.;
+  float hum = .9 + .1*noise11(t*37. + seed*13.);
+  float sizzle = .8 + .2*noise11(along - t*14. + seed*7.);
+  float on = step(.86, hash11(floor(t*4.)*1.7 + seed));
+  float stutter = mix(1., .25 + .75*step(.45, hash11(floor(t*38.) + seed)), on);
+  return mix(1., hum*sizzle*stutter, amount);
+}
+// the neon word sits behind the band's glass: r = the tube's sharp shape, g = slightly blurred (its centre line
+// is brightest, which finds the hot core), b = a wide blur for the light it throws
+vec3 neonAt(vec2 p){
+  vec2 q = (p - u_nr.xy)/(u_nr.zw - u_nr.xy);
+  if(q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.) return vec3(0.);
+  return texture2D(u_neon, q).rgb;
+}
+float sun(vec2 uv, float t){
+  vec2 d = normalize(vec2(.75,-.66)); vec2 n = vec2(-d.y, d.x);
+  float x = sin(t*.045)*1.1;
+  float dist = dot(uv - vec2(x, 0.), n);
+  return exp(-dist*dist/.05) * (.85 + .15*sin(t*.3)) * u_sun;
+}
+
+void main(){
+  vec2 fc = gl_FragCoord.xy; float t = u_t; float px = u_dpr;
+  vec2 uv = (fc-.5*u_res)/u_res.y;
+  // find the top-most slab under this pixel (later in the list = higher)
+  float hit = -1.; float hsd = 1.; vec4 R = vec4(0.); vec4 M = vec4(0.); vec3 C = vec3(1.); float veil = -1.;
+  for(int i=0;i<${MAX};i++){
+    if(float(i) >= u_n) break;
+    vec4 r = u_r[i]; vec2 c = .5*(r.xy+r.zw), b = .5*(r.zw-r.xy);
+    float sd = sdBox(fc-c, b, u_m[i].w);
+    if(u_m[i].x > 3.5){ if(sd < 0.) veil = float(i); continue; }
+    if(sd < 0.){ hit = float(i); hsd = sd; R = r; M = u_m[i]; C = u_c[i]; }
+  }
+  // soft, neutral shadows cast by slabs that sit above this pixel's surface
+  float sh = 0.;
+  for(int i=0;i<${MAX};i++){
+    if(float(i) >= u_n) break;
+    if(float(i) <= hit || u_m[i].x > 3.5) continue;
+    vec4 r = u_r[i]; vec2 c = .5*(r.xy+r.zw), b = .5*(r.zw-r.xy);
+    if(u_m[i].z > 15.) continue;                       // inset fields sit in their section and cast nothing
+    float fl = step(5., u_m[i].z);                     // small flat elements cast a short, light shadow
+    float sd = sdBox(fc-c+vec2(0., mix(7.,2.,fl)*px), b, u_m[i].w);
+    sh = max(sh, (1.-smoothstep(-2.*px, mix(22.,7.,fl)*px, sd))*mix(.45,.3,fl));
+  }
+  float under = (veil >= 0. && hit < veil) ? 1. : 0.;   // beneath an open modal's veil: frost and dim
+  vec3 col;
+  if(hit < 0.){
+    col = back(uv + under*(h22(fc)-.5)*.03, t, under*1.3);
+  } else {
+    vec2 c = .5*(R.xy+R.zw), b = .5*(R.zw-R.xy); float rad = M.w;
+    float e = 1.;
+    vec2 nrm = normalize(vec2(sdBox(fc-c+vec2(e,0.),b,rad)-sdBox(fc-c-vec2(e,0.),b,rad),
+                              sdBox(fc-c+vec2(0.,e),b,rad)-sdBox(fc-c-vec2(0.,e),b,rad)) + 1e-5);
+    float insetk = step(15., M.z); float flatk = step(5., M.z)*(1.-insetk);
+    float kind = M.x, den = mix(M.y, max(M.y,.9), under), lit = M.z - flatk*10. - insetk*20.;
+    // a flat slab: one hard cut face around the rim bends light sharply; the face itself is flat
+    float cut = 2.5*px;
+    float face = step(-cut, hsd)*(1.-flatk)*(1.-insetk);
+    vec2 off = -nrm*face*8.*px/u_res.y + vec2(.004,-.006);
+    // texture field: where the glass is smoky, uneven, or clear
+    float tex = 0.; vec3 tint = C;
+    if(kind > 1.5 && kind < 2.5){
+      float f = fbm(fc/(150.*px) + vec2(t*.008, 0.));
+      tex = smoothstep(.35,.7,f);
+      tint = mix(C*vec3(.75,1.05,1.1), C*vec3(1.15,.85,.95), tex);
+      den = den*(.55+.9*tex);
+    }
+    vec2 tg = vec2(0.);
+    if(kind > 2.5){
+      // textured glass: a hammered surface bends what is behind it, and its colour is uneven
+      vec2 sd2 = h22(R.xy)*9.;
+      vec2 tp = fc/(18.*px)*.6 + sd2;
+      float h0 = fbm(tp);
+      tg = vec2(fbm(tp+vec2(.05,0.))-h0, fbm(tp+vec2(0.,.05))-h0)*20.;
+      off += tg*.012;
+      float tv = fbm(fc/(110.*px) + sd2*.3 + vec2(t*.006, 0.));
+      tint = mix(C*.65, C*vec3(1.2,1.08,.92) + vec3(.05,.03,0.), smoothstep(.3,.75,tv));
+    }
+    // one sample: frost comes from the lights' own defocus (blur) plus a little per-pixel scatter
+    vec3 g = back(uv + off + (h22(fc)-.5)*den*.012, t, den*1.4);
+    vec3 nh = neonAt(fc + off*.15*u_res.y);
+    g = mix(g, vec3(dot(g, vec3(.33))), den*.15);
+    // legibility: whatever shows through a slab never gets brighter than a dark ceiling, so text on it
+    // always reads. Bright light rolls off softly instead of clipping; colour is kept, only level drops.
+    float L = dot(g, vec3(.2126, .7152, .0722)), cap = .12;
+    g *= cap*(1. - exp(-L/cap))/max(L, 1e-4);
+    float ne = u_nint*neonFlicker(t, 3., fc.x/(24.*px), u_nflick);
+    // a neon tube: a white-hot filament down the middle, a saturated glass body, and coloured light thrown wide
+    float core = smoothstep(.62, .95, nh.g);
+    float body = nh.r*.55 + smoothstep(.12, .55, nh.g)*.5;
+    vec3 tube = u_ncol*body + mix(u_ncol, vec3(1.), .82)*core*1.25 + u_ncol*nh.b*.5;
+    g += tube*ne*1.15;
+    float I = sun(uv, t);
+    if(kind > 2.5){
+      // sunlight charges the colour held in the glass; the texture throws small bright glints
+      float charge = .3 + I*2.2 + lit*.55 + nh.y*ne*.5;   // the tube's light charges the glass around it
+      float glint = pow(max(0., dot(normalize(vec3(-tg, 1.)), normalize(vec3(-.5,.7,.55)))), 22.);
+      g = g*1.25*mix(vec3(.92), tint*1.7, den) + tint*charge*.5*den + (tint + .35)*glint*charge*.45;
+    } else {
+      g *= tint*1.7;
+      g += .012 + lit*.04 + tint*I*.09;   // clear glass catches only a little sun
+    }
+    g += u_ncol*nh.b*ne*.14;                               // the tube's light washes over the glass in front of it
+    if(insetk > .5){
+      // a field set into its section: darker, shaded along the top inside edge, a faint catch-light along the bottom
+      g *= .72;
+      g *= 1. - .55*smoothstep(-7.*px, 0., hsd)*clamp(nrm.y*.9 + .25, 0., 1.);
+      g += .05*smoothstep(1.5*px, 0., abs(hsd))*max(0., -nrm.y);
+    }
+    // light the cut face from the top-left, shade it bottom-right
+    float l = dot(nrm, normalize(vec2(-.55,.85)));
+    g += face*max(0.,l)*.07;
+    float sb = beam(uv, t);                                // where the sun shaft crosses a section, its edge catches it
+    g += vec3(1., .62, .3)*sb*(face*.35 + smoothstep(1.*px, 0., abs(hsd))*.5)*(1. - flatk*.6);
+    g *= 1. - face*max(0.,-l)*.2;
+    g += smoothstep(1.*px, 0., abs(hsd))*mix(.12, .05, flatk)*(1.-insetk)*(.35+.65*max(0.,l));
+    g *= 1. - .2*(1.-flatk)*(1.-insetk)*smoothstep(1.*px, 0., abs(hsd+cut));
+    g += (h21(fc + fract(t)*91.)-.5)*.025;               // fine grain on all glass
+    col = g;
+  }
+  col *= 1. - sh;
+  col *= 1. - .45*under;
+  col *= 1. - .3*dot(uv*.75, uv*.75);
+  gl_FragColor = vec4(pow(max(col,0.), vec3(.95)), 1.);
+}`;
+
+const win = document.getElementById('win'), cv = document.getElementById('gl');
+const gl = cv.getContext('webgl', { antialias:false });
+const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(s)); throw new Error(gl.getShaderInfoLog(s)); } return s; };
+const prog = gl.createProgram();
+gl.attachShader(prog, mk(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, mk(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, 'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+const U = n => gl.getUniformLocation(prog, n);
+const R = new Float32Array(MAX*4), M = new Float32Array(MAX*4), C = new Float32Array(MAX*3);
+const slabs = [...document.querySelectorAll('.g')];
+// neon word texture: drawn once per word or size, sampled by the shader behind the band's glass
+const NS = { word:'FAILING', col:[1,.33,.30], flick:.8, inten:1.15, key:'' };
+const ncv = document.createElement('canvas'), nctx = ncv.getContext('2d');
+const ntex = gl.createTexture();
+gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ntex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+function neonUpload(dpr, br, wr) {
+  const w = Math.max(1, Math.round(br.width*dpr)), h = Math.max(1, Math.round(br.height*dpr));
+  const key = [NS.word, w, h, dpr].join();
+  if (key === NS.key) return; NS.key = key;
+  ncv.width = w; ncv.height = h;
+  nctx.fillStyle = '#000'; nctx.fillRect(0, 0, w, h);   // opaque, so the upload is not un-premultiplied into blocks
+  nctx.font = `700 ${15*dpr}px -apple-system, "SF Pro Text", system-ui, sans-serif`;
+  nctx.letterSpacing = (2.5*dpr) + 'px';
+  const x = (wr.left-br.left)*dpr, y = (wr.top-br.top)*dpr + wr.height*dpr*.72;
+  nctx.globalCompositeOperation = 'lighter';
+  nctx.filter = 'none'; nctx.fillStyle = 'rgb(255,0,0)'; nctx.fillText(NS.word, x, y);
+  nctx.filter = `blur(${1.6*dpr}px)`; nctx.fillStyle = 'rgb(0,255,0)'; nctx.fillText(NS.word, x, y);
+  nctx.filter = `blur(${12*dpr}px)`; nctx.fillStyle = 'rgb(0,0,255)'; nctx.fillText(NS.word, x, y); nctx.fillText(NS.word, x, y);
+  gl.bindTexture(gl.TEXTURE_2D, ntex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, ncv);
+}
+const t0 = performance.now();
+// the scene follows the session (sun after a pass, sign buzzing while failing) and macOS Reduce Motion
+const SC = { sun:0, fail:1, sunT:0, failT:1, last:performance.now() };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+function frame() {
+  requestAnimationFrame(frame);
+  const dpr = Math.min(devicePixelRatio || 1, 1.25);
+  const w = Math.round(cv.clientWidth*dpr), h = Math.round(cv.clientHeight*dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const cr = cv.getBoundingClientRect();
+  let n = 0;
+  for (const el of slabs) {
+    if (n >= MAX || !el.getClientRects().length) continue;
+    const r = el.getBoundingClientRect();
+    R.set([(r.left-cr.left)*dpr, (cr.bottom-r.bottom)*dpr, (r.right-cr.left)*dpr, (cr.bottom-r.top)*dpr], n*4);
+    // lit (hover or selected) plus 10 for small flat elements: no cut edge, just a little lift
+    const lit = (el.dataset.flat && el.matches(':hover') ? 1 : (el.classList.contains('on') ? .6 : 0)) + (el.dataset.inset ? 20 : el.dataset.flat ? 10 : 0);
+    M.set([+el.dataset.k, +el.dataset.d, lit, (el.dataset.r ? +el.dataset.r : 6)*dpr], n*4);
+    C.set(el.dataset.c.split(',').map(Number), n*3);
+    n++;
+  }
+  gl.viewport(0, 0, w, h);
+  gl.uniform2f(U('u_res'), w, h);
+  const now = performance.now(), dt = Math.min(.1, (now - SC.last)/1000); SC.last = now;
+  SC.sun += (SC.sunT - SC.sun)*Math.min(1, dt/2.5);       // the sun drifts in over a few seconds
+  SC.fail += (SC.failT - SC.fail)*Math.min(1, dt/.6);
+  gl.uniform1f(U('u_sun'), SC.sun); gl.uniform1f(U('u_fail'), SC.fail);
+  gl.uniform1f(U('u_t'), reduceMotion.matches ? 42 : (now-t0)/1000);   // Reduce Motion: the street and smoke hold still
+  gl.uniform1f(U('u_n'), n);
+  gl.uniform1f(U('u_dpr'), dpr);
+  gl.uniform4fv(U('u_r'), R); gl.uniform4fv(U('u_m'), M); gl.uniform3fv(U('u_c'), C);
+  const br = document.getElementById('band').getBoundingClientRect(), wr = document.getElementById('bword').getBoundingClientRect();
+  neonUpload(dpr, br, wr);
+  gl.uniform4f(U('u_nr'), (br.left-cr.left)*dpr, (cr.bottom-br.bottom)*dpr, (br.right-cr.left)*dpr, (cr.bottom-br.top)*dpr);
+  gl.uniform3f(U('u_ncol'), NS.col[0], NS.col[1], NS.col[2]);
+  gl.uniform1f(U('u_nflick'), NS.flick); gl.uniform1f(U('u_nint'), NS.inten); gl.uniform1i(U('u_neon'), 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+frame();
+
+// state toggles
+const band = document.getElementById('band'), bword = document.getElementById('bword');
+const STATES = {
+  fail:   { word:'FAILING',   col:[1,.33,.30],  glass:'.75,.35,.36', flick:.8, inten:1.15, tres:'' },
+  verify: { word:'VERIFYING', col:[1,.70,.28],  glass:'.75,.60,.38', flick:0,  inten:.9,  tres:'<span class="d">running…</span>' },
+  pass:   { word:'PASSING',   col:[.45,1,.62],  glass:'.38,.66,.50', flick:0,  inten:.9,  tres:'<span class="ok">ok  example.com/wc  0.198s</span>' },
+};
+function setState(k) {
+  const s = STATES[k];
+  win.classList.toggle('passing', k === 'pass');
+  for (const [id, key] of [['sFail','fail'], ['sVer','verify'], ['sPass','pass']]) document.getElementById(id).classList.toggle('on', key === k);
+  band.dataset.c = s.glass;
+  bword.textContent = s.word;
+  Object.assign(NS, { word:s.word, col:s.col, flick:reduceMotion.matches ? 0 : s.flick, inten:s.inten });
+  SC.sunT = k === 'pass' ? 1 : 0; SC.failT = k === 'fail' ? 1 : 0;
+  document.getElementById('berr').style.visibility = k === 'fail' ? 'visible' : 'hidden';
+  document.getElementById('tres').innerHTML = s.tres;
+}
+document.getElementById('sFail').onclick = () => setState('fail');
+document.getElementById('sVer').onclick = () => setState('verify');
+document.getElementById('sPass').onclick = () => setState('pass');
+setState('fail');
+const peek = document.getElementById('peek');
+peek.onclick = () => { win.classList.toggle('peek'); peek.classList.toggle('on'); };
+const mOpen = document.getElementById('mOpen');
+mOpen.onclick = () => { win.classList.toggle('modal'); mOpen.classList.toggle('on'); };
+document.getElementById('veil').onclick = () => { win.classList.remove('modal'); mOpen.classList.remove('on'); };
+document.querySelector('#mhead span:last-child').onclick = () => { win.classList.remove('modal'); mOpen.classList.remove('on'); };
+
+// drag the modal by its header
+const modal = document.getElementById('modal'), mhead = document.getElementById('mhead');
+let drag = null;
+mhead.addEventListener('pointerdown', ev => { const r = modal.getBoundingClientRect(), wr = win.getBoundingClientRect();
+  drag = [ev.clientX - r.left + wr.left, ev.clientY - r.top + wr.top]; mhead.setPointerCapture(ev.pointerId); mhead.style.cursor = 'grabbing'; });
+mhead.addEventListener('pointermove', ev => { if (!drag) return; modal.style.left = (ev.clientX - drag[0]) + 'px'; modal.style.top = (ev.clientY - drag[1]) + 'px'; });
+mhead.addEventListener('pointerup', () => { drag = null; mhead.style.cursor = 'grab'; });
+</script>
+</body>
+</html>

@@ -3,3 +3,4 @@ logs/
 .symbiote/
 .claude/worktrees/
 dist/
+.superpowers/
