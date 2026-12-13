@@ -209,12 +209,19 @@ pub enum Modal {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Section {
     General,
+    Appearance,
     Assistant,
     Features,
     Terminal,
 }
 
-const SECTIONS: [(Section, &str); 4] = [(Section::General, "General"), (Section::Assistant, "Assistant"), (Section::Features, "Features"), (Section::Terminal, "Terminal")];
+const SECTIONS: [(Section, &str); 5] = [(Section::General, "General"), (Section::Appearance, "Appearance"), (Section::Assistant, "Assistant"), (Section::Features, "Features"), (Section::Terminal, "Terminal")];
+/// Settings ▸ Appearance: each look, its name, and one line on what it is.
+fn look_rows() -> [(symbiote_core::model::Look, &'static str, &'static str); 2] {
+    use symbiote_core::model::Look;
+    [(Look::Cafe, "Café window", "A street at dusk behind glass. The default."), (Look::SeeThrough, "See-through", "Your desktop, blurred, behind the panes.")]
+}
+
 /// The modal card: fixed, so every section is laid out to fit without scrolling.
 const MODAL_W: f32 = 760.0;
 const MODAL_H: f32 = 500.0;
@@ -650,6 +657,32 @@ impl WorkspaceView {
                 };
                 c = c.child(div().flex().child(action)).child(row(div().text_color(rgb(DIM)).child("log level"), value("log level")));
                 c = c.child(div().text_xs().text_color(rgb(DIM)).child("Saves to the file apply within a few seconds."));
+            }
+            Section::Appearance => {
+                let current = self.look();
+                for (look, label, detail) in look_rows() {
+                    let on = look == current;
+                    c = c.child(
+                        div()
+                            .id(SharedString::from(format!("look-{label}")))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .p_2()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(RULE)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let res = symbiote_core::config::set_look(&symbiote_core::config::path(), look);
+                                symbiote_core::util::log(if res.is_ok() { "info" } else { "warn" }, "config_look_set", serde_json::json!({"look": look, "ok": res.is_ok()}));
+                                this.settings_error = res.err().map(|e| format!("Could not change the look: {e}"));
+                                cx.notify();
+                            }))
+                            .child(div().text_color(rgb(if on { TEXT } else { DIM })).child(if on { "●" } else { "○" }))
+                            .child(div().flex().flex_col().flex_1().min_w_0().child(div().font_weight(FontWeight::BOLD).child(label)).child(div().text_xs().text_color(rgb(DIM)).child(detail))),
+                    );
+                }
+                c = c.child(div().text_xs().text_color(rgb(DIM)).child("Saved to the config file; applies within a few seconds."));
             }
             Section::Assistant => c = c.child(self.connect_llm(cx)),
             Section::Features => {
@@ -1591,6 +1624,15 @@ impl Render for WorkspaceView {
 mod tests {
     use super::{check_label, quiz_pointer, review_line, shuffled, task_buttons};
     use symbiote_core::model::{ClientMsg, Flags};
+
+    #[test]
+    fn appearance_sits_after_general_with_both_looks() {
+        use super::{look_rows, Section, SECTIONS};
+        use symbiote_core::model::Look;
+        assert_eq!(SECTIONS[1], (Section::Appearance, "Appearance"));
+        let rows = look_rows();
+        assert_eq!(rows.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), vec![(Look::Cafe, "Café window"), (Look::SeeThrough, "See-through")]);
+    }
 
     #[test]
     fn task_buttons_follow_flags() {

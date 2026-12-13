@@ -136,6 +136,13 @@ within ~5 seconds; a bad edit is rejected and the previous config stays live.
 
 The terminal is on the left. Under it is the **drawer**, and the side pane is on the right.
 
+**The look.** By default each part of the window floats as a pane of glass over a quiet street
+at dusk: out-of-focus lights, slow smoke, and now and then late sun down an alley. The sun comes
+out when a slice passes, and a red sign across the street buzzes while the probe is failing.
+With macOS **Reduce motion** on (System Settings → Accessibility → Display), the street holds
+still. To go back to panes over your blurred desktop, open Settings ▸ **Appearance** and choose
+**See-through** (or set `look = "see_through"` under `[ui]` in the config file).
+
 **The drawer** has four tabs: **Map**, **Help**, **Practice** and **Probe**. The tab row is always there; the
 drawer itself stays closed until you open it, so the terminal keeps its rows. Click a tab to open
 the drawer on that tab, and click the same tab again to close it. Each tab shows one card at a time;
