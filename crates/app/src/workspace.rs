@@ -513,6 +513,16 @@ impl WorkspaceView {
         self.client.send(m);
     }
 
+    /// The probe status this pane shows ("green", "red", "running", "verifying", or "" before a run).
+    pub fn probe_status(&self) -> String {
+        self.s.tasks.as_ref().map_or_else(String::new, |t| t.probe_status.clone())
+    }
+
+    /// The look from the effective config.
+    pub fn look(&self) -> symbiote_core::model::Look {
+        self.s.config.ui.look
+    }
+
     /// main.rs: this pane went out of sight. Its flicker stops ticking (`render` restarts it).
     pub fn hidden(&mut self) {
         self.sizzle = None;

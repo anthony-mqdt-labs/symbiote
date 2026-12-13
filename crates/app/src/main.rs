@@ -3,6 +3,7 @@
 //! Usage: symbiote-app [PROJECT_DIR]   (default: $SYMBIOTE_ROOT, then cwd; a Finder launch → ~/Symbiote)
 
 mod aid;
+mod ambient;
 mod app_menu;
 mod effects;
 mod client;
@@ -19,6 +20,8 @@ mod workspace;
 use app_menu::*;
 use gpui::{div, point, prelude::*, px, rgb, size, App, Application, Bounds, Context, Entity, MouseButton, MouseDownEvent, Pixels, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions};
 use std::cell::Cell;
+use std::time::{Duration, Instant};
+use symbiote_core::model::Look;
 use std::rc::Rc;
 use serde_json::json;
 use std::collections::HashMap;
@@ -38,6 +41,18 @@ struct Session {
 struct Root {
     /// The folder holding one folder per track (home.rs); `None` = switching is off.
     home: Option<PathBuf>,
+    /// The café scene (only drawn in the café look) and the look last applied to the window.
+    ambient: ambient::Ambient,
+    look: Option<Look>,
+    /// Redraws the scene on its clock. It stops itself when a tick finds no frame was drawn since
+    /// the last one (the window is hidden or minimised, so GPUI draws nothing); the next render
+    /// starts it again.
+    ticker: Option<gpui::Task<()>>,
+    period: Option<Duration>,
+    ticking: Rc<Cell<bool>>,
+    rendered: Rc<Cell<bool>>,
+    /// Reduce Motion as last read; `None` until the scene first draws.
+    reduce: Option<bool>,
     /// The folder of the session on screen.
     active: PathBuf,
     sessions: HashMap<PathBuf, Session>,
@@ -55,11 +70,66 @@ fn guide_path() -> PathBuf {
 impl Root {
     fn new(home: Option<PathBuf>, root: PathBuf, shell_dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Self::session(home.clone(), root.clone(), shell_dir, window, cx);
-        Self { home, active: root.clone(), sessions: HashMap::from([(root, session)]) }
+        Self {
+            home,
+            ambient: ambient::Ambient::new(Instant::now()),
+            look: None,
+            ticker: None,
+            period: None,
+            ticking: Rc::new(Cell::new(false)),
+            rendered: Rc::new(Cell::new(false)),
+            reduce: None,
+            active: root.clone(),
+            sessions: HashMap::from([(root, session)]),
+        }
     }
 
     fn shown(&self) -> &Session {
         &self.sessions[&self.active]
+    }
+
+    /// Apply a changed look to the window: its background (the café scene is opaque).
+    fn apply_look(&mut self, look: Look, window: &mut Window) {
+        if let Some(background) = ambient::look_switch(self.look, look) {
+            window.set_background_appearance(background);
+            log("info", "look_changed", json!({"look": look}));
+            self.look = Some(look);
+        }
+    }
+
+    /// This frame's café light (also set as the global glass reads), and the ticker that redraws
+    /// the scene kept at the right rate.
+    fn ambient_frame(&mut self, status: &str, window: &mut Window, cx: &mut Context<Self>) -> ambient::Light {
+        let reduce = gpui::reduce_motion();
+        match self.reduce {
+            None => log("info", "ambient_started", json!({"reduce_motion": reduce})),
+            Some(was) if was != reduce => log("info", "reduce_motion_changed", json!({"on": reduce})),
+            _ => {}
+        }
+        self.reduce = Some(reduce);
+        let light = self.ambient.step(status, Instant::now(), reduce);
+        cx.set_global(light);
+        self.rendered.set(true);
+        let period = ambient::tick_period(reduce, window.is_window_active());
+        if period != self.period || (period.is_some() && !self.ticking.get()) {
+            if period != self.period {
+                log("info", "ambient_rate_changed", json!({"hz": period.map_or(0, |p| 1000 / p.as_millis() as u64)}));
+            }
+            self.period = period;
+            self.ticking.set(period.is_some());
+            self.ticker = period.map(|every| {
+                let (rendered, ticking) = (self.rendered.clone(), self.ticking.clone());
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(every).await;
+                    // Nothing drawn since the last tick: hidden or minimised. Stop entirely.
+                    if !rendered.replace(false) || this.update(cx, |_, cx| cx.notify()).is_err() {
+                        ticking.set(false);
+                        break;
+                    }
+                })
+            });
+        }
+        light
     }
 
     /// A terminal, a daemon connection and a pane for the project in `root`.
@@ -173,6 +243,13 @@ impl Render for Root {
         let modal = workspace.update(cx, |w, cx| w.modal(window, cx));
         let map = workspace.update(cx, |w, cx| w.map_card(window, cx));
         let (w1, w2, w3, w4, w5) = (workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone());
+        let (look, status) = workspace.read_with(cx, |w, _| (w.look(), w.probe_status()));
+        self.apply_look(look, window);
+        let scene = (look == Look::Cafe).then(|| {
+            let light = self.ambient_frame(&status, window, cx);
+            let params = gpui::AmbientParams { time: light.time, sun: light.sun, fail: light.fail };
+            div().absolute().top_0().left_0().size_full().child(gpui::canvas(|_, _, _| {}, move |_, _, window, _| window.paint_ambient(params)).size_full())
+        });
         use workspace::{Modal, Section};
         // No background of its own: the window is transparent; each region paints its translucent fill.
         div()
@@ -190,6 +267,7 @@ impl Render for Root {
             .on_action(|_: &Zoom, window, _| window.zoom_window())
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &OpenGuide, _, _| settings::open_in_editor(&guide_path()))
+            .children(scene)
             .child(self.titlebar(window))
             .child(
                 div()
