@@ -75,7 +75,7 @@ pub fn kind_glass(kind: GlassKind, radius: Pixels, fade: f32) -> Div {
         let light = cx.try_global::<crate::ambient::Light>().copied().unwrap_or_default();
         let mut style = kind_style(kind, light);
         if kind == GlassKind::Veil {
-            style.blur = style.blur * fade;
+            style.blur *= fade;
             style.tint = style.tint.opacity(fade);
         } else {
             style.opacity = fade;
