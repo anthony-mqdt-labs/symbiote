@@ -176,11 +176,9 @@ In Café Window, the layout changes from edge-to-edge panes to **floating sectio
   - the terminal;
   - the tab bar.
 - The gutters are where the street, smoke, sun and sparkles are seen at full strength. They sit outside the legibility ceiling, because no text is there.
-- The arrangement follows the mockup:
-  - the header across the top;
-  - a left column of stacked slabs: status, task, chips, reply, input;
-  - the terminal filling the right;
-  - the tab bar under the terminal.
+- The arrangement keeps the app's current structure; the mockup's sides were illustrative (corrected while planning, 2026-12-13):
+  - the terminal on the left, with the drawer slab under it;
+  - the fixed-width pane on the right, as stacked slabs: header, status band, task, glossary chips, focus region.
 - See-through keeps today's edge-to-edge layout.
 - This is a layout pass across `workspace.rs`, `view.rs` and `terminal.rs`. Existing behaviour (focus, resizing, the drawer, modals) must not change. Only the geometry and the paint change.
 
@@ -202,9 +200,9 @@ FAILING, VERIFYING and PASSING look like **neon tubes behind the band's glass**:
   - the other states are steady at intensity 0.9;
   - the current ~12 redraws/s cap on the sizzle stays.
 
-My call: the neon is not painted first and sampled from the backdrop, because the legibility cap would crush it.
-- The band's glass takes the word's glow as its own input: a glyph-glow mask, as in the mockup's neon texture with sharp, core and spill channels.
-- It adds the tube after the cap, through the same refraction offset, so the word still looks behind the glass.
+My call (revised while planning): the neon is not painted first and sampled from the backdrop, because the legibility cap would crush it.
+- The word's glow is painted additively over the band's glass, as the app does today, with a new tube mode: a white-hot core, a coloured body and a spill.
+- The letters' plain text is drawn faint, so the light carries the word. The mockup adds its tube the same way, after the glass, so this matches it.
 
 ### 7. Palette
 
