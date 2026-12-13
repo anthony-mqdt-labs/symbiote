@@ -574,6 +574,14 @@ pub(crate) struct Glass {
     /// Specular rim light, 0..1.
     pub rim: f32,
     pub opacity: f32,
+    /// Hard cut-face edge and hairline, 0..1.
+    pub edge: f32,
+    /// Luminance cap on the backdrop, 0 = off.
+    pub cap: f32,
+    /// Café sunbeam on the edge, 0..1.
+    pub sun: f32,
+    /// Ambient clock, seconds.
+    pub time: f32,
 }
 
 impl From<Glass> for Primitive {

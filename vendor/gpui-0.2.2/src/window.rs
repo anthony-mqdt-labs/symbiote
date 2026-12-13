@@ -2862,6 +2862,10 @@ impl Window {
             dispersion: glass.dispersion,
             rim: glass.rim,
             opacity: glass.opacity * opacity,
+            edge: glass.edge,
+            cap: glass.cap,
+            sun: glass.sun,
+            time: glass.time,
         });
     }
 
@@ -5230,10 +5234,20 @@ pub struct GlassStyle {
     pub rim: f32,
     /// Fades the whole pane, 0..1.
     pub opacity: f32,
+    /// A hard cut-face edge and hairline, lit from the top left, 0..1. 0 = none.
+    pub edge: f32,
+    /// Soft cap on the luminance of what is behind the pane, before the tint, so text on it
+    /// stays readable over a bright backdrop. 0 = no cap.
+    pub cap: f32,
+    /// The café sunbeam (see `paint_ambient`), 0..1: where it crosses the edge, the edge
+    /// catches it. Needs `edge`.
+    pub sun: f32,
+    /// The ambient scene's clock, seconds, so the sunlit edge lines up with the beam.
+    pub time: f32,
 }
 
 impl Default for GlassStyle {
     fn default() -> Self {
-        Self { blur: px(12.0), tint: transparent_black(), bevel: px(14.0), refraction: px(10.0), dispersion: 0.3, rim: 0.6, opacity: 1.0 }
+        Self { blur: px(12.0), tint: transparent_black(), bevel: px(14.0), refraction: px(10.0), dispersion: 0.3, rim: 0.6, opacity: 1.0, edge: 0.0, cap: 0.0, sun: 0.0, time: 0.0 }
     }
 }

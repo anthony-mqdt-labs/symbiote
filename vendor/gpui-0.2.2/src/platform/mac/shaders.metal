@@ -1288,6 +1288,10 @@ float4 frosted(texture2d<float> backdrop, float2 p, float lod, float2 inv_size) 
   return c;
 }
 
+// Defined with the café scene at the end of this file.
+float cafe_beam(float2 uv, float t, float sun);
+float2 cafe_uv(float2 p, float2 res);
+
 fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
                                constant Glass *glasses [[buffer(GlassInputIndex_Glasses)]],
                                texture2d<float> backdrop [[texture(GlassInputIndex_Backdrop)]]) {
@@ -1326,6 +1330,12 @@ fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
     color = frosted(backdrop, p + offset, lod, inv_size);
   }
 
+  // Legibility: soft-cap how bright the backdrop can be behind the pane, before the tint.
+  if (glass.cap > 0.0) {
+    float lum = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
+    color.rgb *= glass.cap * (1.0 - exp(-lum / glass.cap)) / max(lum, 1e-4);
+  }
+
   float4 tint = hsla_to_rgba(glass.tint);
   color.rgb = color.rgb * (1.0 - tint.a) + tint.rgb * tint.a;
   color.a = color.a * (1.0 - tint.a) + tint.a;
@@ -1338,6 +1348,21 @@ fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
   float shade = glass.rim * t * t * saturate(-facing) * 0.2;
   color.rgb = color.rgb * (1.0 - shade) + rim_light;
   color.a = saturate(color.a + rim_light * 0.5);
+
+  // A flat slab's hard edge: a narrow cut face lit from the top left and shaded on the far
+  // side, plus a hairline; where the café sunbeam crosses it, the edge catches the light.
+  if (glass.edge > 0.0) {
+    float face = glass.edge * (1.0 - smoothstep(1.0, 2.5, depth));
+    float lit = dot(n, normalize(float2(-0.55, -0.85)));
+    color.rgb += face * max(lit, 0.0) * 0.07;
+    color.rgb *= 1.0 - face * max(-lit, 0.0) * 0.2;
+    color.rgb += glass.edge * hairline * 0.12 * (0.35 + 0.65 * max(lit, 0.0));
+    if (glass.sun > 0.0) {
+      float2 res = float2(backdrop.get_width(), backdrop.get_height());
+      float beam = cafe_beam(cafe_uv(p, res), glass.time, glass.sun);
+      color.rgb += float3(1.0, 0.62, 0.3) * beam * (face * 0.35 + glass.edge * hairline * 0.5);
+    }
+  }
 
   // Written without blending: mix with the unbent backdrop here (it is exactly what is under
   // this pixel), so the antialiased edge and fades stay correct over a translucent window.

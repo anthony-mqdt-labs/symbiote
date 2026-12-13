@@ -26,12 +26,12 @@ pub fn glass(radius: Pixels, style: GlassStyle) -> Div {
 
 /// Modal card glass: deep frost, hard-edged: no bevel, refraction or rim light (operator 2026-12-08: no fake 3D).
 pub fn modal_glass(tint: u32, fade: f32) -> GlassStyle {
-    GlassStyle { blur: px(22.0), tint: rgba_of(tint, 0.62), bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: fade }
+    GlassStyle { blur: px(22.0), tint: rgba_of(tint, 0.62), bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: fade, ..GlassStyle::default() }
 }
 
 /// The scrim under a modal: the whole window frosted and dimmed, ramping in with `fade` (0..1).
 pub fn scrim_glass(fade: f32) -> GlassStyle {
-    GlassStyle { blur: px(14.0 * fade), tint: Hsla::black().opacity(0.38 * fade), bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0 }
+    GlassStyle { blur: px(14.0 * fade), tint: Hsla::black().opacity(0.38 * fade), bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0, ..GlassStyle::default() }
 }
 
 /// (0..1 over `secs` since `from`, eased out; still running?). Stop requesting frames when not.
@@ -69,6 +69,12 @@ pub fn neon_text(text: &'static str, color: u32, alarm: bool) -> Div {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn glass_style_new_fields_default_off() {
+        let g = gpui::GlassStyle::default();
+        assert_eq!((g.edge, g.cap, g.sun, g.time), (0.0, 0.0, 0.0, 0.0));
+    }
+
     #[test]
     fn ramp_eases_from_zero_to_one_and_stops() {
         let start = std::time::Instant::now();
