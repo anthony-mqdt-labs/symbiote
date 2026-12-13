@@ -1147,7 +1147,7 @@ impl WorkspaceView {
             .bg(rgba_of(fill, BAND_TINT))
             .text_color(rgb(fg));
         let word = match band_neon(band.tone) {
-            Some((color, alarm)) => effects::neon_text(band.status, color, alarm),
+            Some((color, alarm)) => effects::neon_text(band.status, color, alarm, self.look() == symbiote_core::model::Look::Cafe),
             None => div().child(band.status),
         };
         b = b.child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(word)).child(on_band(self.action(band.run, fg, cx))));

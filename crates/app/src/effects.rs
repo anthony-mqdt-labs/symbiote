@@ -34,6 +34,66 @@ pub fn scrim_glass(fade: f32) -> GlassStyle {
     GlassStyle { blur: px(14.0 * fade), tint: Hsla::black().opacity(0.38 * fade), bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0, ..GlassStyle::default() }
 }
 
+/// Gap between floating sections, and around the window edge, in the café look.
+pub const GUTTER: f32 = 12.0;
+
+/// The café look's glass: tint and density presets for flat, hard-edged slabs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GlassKind {
+    /// Most sections.
+    Clear,
+    /// Modal cards.
+    Frost,
+    /// The terminal: densest, it holds the learner's work.
+    Smoky,
+    /// The scrim under a modal: frosts and dims the whole app; no edge.
+    Veil,
+}
+
+/// A café slab: no bevel or refraction, the backdrop's brightness capped at 0.12 so text reads,
+/// a hard lit edge that catches the sunbeam (`light`) where it crosses.
+pub fn kind_style(kind: GlassKind, light: crate::ambient::Light) -> GlassStyle {
+    let (blur, tint, edge) = match kind {
+        GlassKind::Clear => (12.0, rgba_of(0x1c1d21, 0.35), 1.0),
+        GlassKind::Frost => (22.0, rgba_of(0x1c1d21, 0.62), 1.0),
+        GlassKind::Smoky => (16.0, rgba_of(crate::terminal::BG, 0.80), 1.0),
+        GlassKind::Veil => (14.0, Hsla::black().opacity(0.38), 0.0),
+    };
+    GlassStyle { blur: px(blur), tint, bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0, edge, cap: 0.12, sun: light.sun, time: light.time }
+}
+
+/// A café section's glass and drop shadow: put it as the section's FIRST child (as `glass`).
+/// Reads the café light when it paints, so the sunlit edge follows the beam.
+pub fn section(kind: GlassKind, radius: Pixels) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded(radius)
+        .shadow(vec![gpui::BoxShadow { color: Hsla::black().opacity(0.45), offset: point(px(0.0), px(6.0)), blur_radius: px(18.0), spread_radius: px(0.0) }])
+        .child(
+            canvas(|_, _, _| {}, move |b, _, w, cx| {
+                let light = cx.try_global::<crate::ambient::Light>().copied().unwrap_or_default();
+                w.paint_glass(b, Corners::all(radius), kind_style(kind, light));
+            })
+            .size_full(),
+        )
+}
+
+/// A small element on a section (button, chip, tab): no bevel, just a little lift.
+pub fn lift(d: Div) -> Div {
+    d.shadow(vec![gpui::BoxShadow { color: Hsla::black().opacity(0.4), offset: point(px(0.0), px(1.0)), blur_radius: px(3.0), spread_radius: px(0.0) }])
+        .border_t_1()
+        .border_color(Hsla::white().opacity(0.06))
+}
+
+/// A field set into its section: darker, shaded under its top edge. (The spec's faint lit lower
+/// lip is left out: a div's border has one colour for every side.)
+pub fn inset(d: Div) -> Div {
+    d.bg(Hsla::black().opacity(0.28)).border_t_1().border_color(Hsla::black().opacity(0.40))
+}
+
 /// (0..1 over `secs` since `from`, eased out; still running?). Stop requesting frames when not.
 pub fn ramp(from: Instant, secs: f32) -> (f32, bool) {
     let t = (from.elapsed().as_secs_f32() / secs).min(1.0);
@@ -50,25 +110,40 @@ fn now() -> f32 {
 /// of their own shape around them. `alarm` makes it flicker (the caller redraws ~12/s then).
 /// The glyphs are ordinary text (so it sizes and reads like any label); a canvas over them shapes
 /// the same text with the inherited style and adds the light glyph by glyph.
-pub fn neon_text(text: &'static str, color: u32, alarm: bool) -> Div {
+pub fn neon_text(text: &'static str, color: u32, alarm: bool, tube: bool) -> Div {
     let lit = layer(move |b, w| {
         let style = w.text_style();
         let size = style.font_size.to_pixels(w.rem_size());
         let run = TextRun { len: text.len(), font: style.font(), color: style.color, background_color: None, underline: None, strikethrough: None };
         let line = w.text_system().shape_line(text.into(), size, &[run], None);
         let baseline = (style.line_height_in_pixels(w.rem_size()) - line.ascent - line.descent) / 2.0 + line.ascent;
-        let glow = TextGlow { color: gpui::rgb(color).into(), radius: px(5.0), intensity: if alarm { 1.15 } else { 0.9 }, flicker: if alarm { 0.8 } else { 0.0 }, time: now(), seed: 3.0, tube: 0.0 };
+        let flicker = if alarm && !gpui::reduce_motion() { 0.8 } else { 0.0 };
+        let glow = TextGlow { color: gpui::rgb(color).into(), radius: px(5.0), intensity: if alarm { 1.15 } else { 0.9 }, flicker, time: now(), seed: 3.0, tube: if tube { 1.0 } else { 0.0 } };
         for r in &line.runs {
             for g in &r.glyphs {
                 let _ = w.paint_glyph_glow(point(b.origin.x + g.position.x, b.origin.y + baseline), r.font_id, g.id, size, glow);
             }
         }
     });
-    div().relative().text_color(rgba_of(color, 0.86)).child(text).child(lit)
+    // As a tube, the light carries the word; the plain letters only keep its shape and size.
+    div().relative().text_color(rgba_of(color, if tube { 0.30 } else { 0.86 })).child(text).child(lit)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kinds_cap_and_edge() {
+        use super::{kind_style, GlassKind};
+        use gpui::px;
+        let l = crate::ambient::Light { time: 3.0, sun: 0.5, fail: 0.0 };
+        for k in [GlassKind::Clear, GlassKind::Frost, GlassKind::Smoky] {
+            let g = kind_style(k, l);
+            assert_eq!((g.cap, g.edge, g.sun, g.time), (0.12, 1.0, 0.5, 3.0));
+            assert_eq!((g.bevel, g.refraction, g.dispersion, g.rim), (px(0.0), px(0.0), 0.0, 0.0));
+        }
+        assert_eq!(kind_style(GlassKind::Veil, l).edge, 0.0);
+    }
+
     #[test]
     fn glass_style_new_fields_default_off() {
         let g = gpui::GlassStyle::default();
