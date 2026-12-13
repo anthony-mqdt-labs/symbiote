@@ -553,8 +553,9 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_button_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .size_full()
-            // Translucent: the window is `Blurred`, so the desktop's blur shows through.
-            .bg(crate::effects::rgba_of(BG, crate::effects::TERMINAL_ALPHA))
+            // Translucent: the window is `Blurred`, so the desktop's blur shows through. In the
+            // café look the terminal sits on its own glass slab, which is its background.
+            .when(!crate::effects::is_cafe(cx), |d| d.bg(crate::effects::rgba_of(BG, crate::effects::TERMINAL_ALPHA)))
             .p(px(TERM_PAD))
             .child(
                 canvas(

@@ -208,7 +208,8 @@ impl Root {
 
     /// The strip under the transparent system titlebar: drag moves the window, a double click
     /// zooms or minimizes (the user's System Settings choice), like any Mac titlebar.
-    fn titlebar(&self, window: &Window) -> impl IntoElement {
+    /// In the café look the strip is see-through: the street runs up under the traffic lights.
+    fn titlebar(&self, cafe: bool, window: &Window) -> impl IntoElement {
         div()
             .id("titlebar")
             .flex_shrink_0()
@@ -216,9 +217,7 @@ impl Root {
             .flex()
             .items_center()
             .justify_center()
-            .bg(effects::rgba_of(terminal::BG, effects::TERMINAL_ALPHA))
-            .border_b_1()
-            .border_color(rgb(0x2a2c31))
+            .when(!cafe, |d| d.bg(effects::rgba_of(terminal::BG, effects::TERMINAL_ALPHA)).border_b_1().border_color(rgb(0x2a2c31)))
             .text_size(px(12.0))
             .text_color(rgb(0x9a9890))
             .on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, window, _| {
@@ -245,7 +244,9 @@ impl Render for Root {
         let (w1, w2, w3, w4, w5) = (workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone());
         let (look, status) = workspace.read_with(cx, |w, _| (w.look(), w.probe_status()));
         self.apply_look(look, window);
-        let scene = (look == Look::Cafe).then(|| {
+        cx.set_global(ambient::CurrentLook(look));
+        let cafe = look == Look::Cafe;
+        let scene = cafe.then(|| {
             let light = self.ambient_frame(&status, window, cx);
             let params = gpui::AmbientParams { time: light.time, sun: light.sun, fail: light.fail };
             div().absolute().top_0().left_0().size_full().child(gpui::canvas(|_, _, _| {}, move |_, _, window, _| window.paint_ambient(params)).size_full())
@@ -268,16 +269,29 @@ impl Render for Root {
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &OpenGuide, _, _| settings::open_in_editor(&guide_path()))
             .children(scene)
-            .child(self.titlebar(window))
-            .child(
+            .child(self.titlebar(cafe, window))
+            .child(if cafe {
+                // Café: every region floats as its own glass slab, the street showing between.
+                let gap = px(effects::GUTTER);
+                let terminal = div().relative().flex_1().min_h_0().child(effects::section(effects::GlassKind::Smoky, px(4.0))).child(terminal);
+                let drawer = div().relative().flex_shrink_0().child(effects::section(effects::GlassKind::Clear, px(4.0))).child(drawer);
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(gap)
+                    .p(gap)
+                    .child(div().relative().flex().flex_col().flex_1().min_w_0().h_full().gap(gap).child(terminal).child(drawer).children(map))
+                    .child(div().w(px(workspace::PANE_W)).flex_shrink_0().h_full().child(workspace))
+            } else {
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     // The map card floats over the terminal, placed relative to this column.
                     .child(div().relative().flex().flex_col().flex_1().min_w_0().h_full().child(div().flex_1().min_h_0().child(terminal)).child(drawer).children(map))
-                    .child(div().w(px(workspace::PANE_W)).flex_shrink_0().h_full().border_l_1().border_color(rgb(0x2a2c31)).child(workspace)),
-            )
+                    .child(div().w(px(workspace::PANE_W)).flex_shrink_0().h_full().border_l_1().border_color(rgb(0x2a2c31)).child(workspace))
+            })
             .children(modal)
     }
 }

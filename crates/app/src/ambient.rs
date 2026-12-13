@@ -16,6 +16,12 @@ pub struct Light {
 
 impl gpui::Global for Light {}
 
+/// The look on screen, a gpui global set by `Root` each render so any view can branch on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurrentLook(pub Look);
+
+impl gpui::Global for CurrentLook {}
+
 /// The sun fades in over this many seconds after a pass, and out as fast.
 const SUN_FADE: f32 = 2.5;
 /// The sign settles back to steady this fast once tests stop failing (and starts buzzing as fast).

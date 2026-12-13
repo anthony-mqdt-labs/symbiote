@@ -476,7 +476,7 @@ pub fn render(
         .text_color(rgb(TEXT))
         .text_size(px(13.0))
         .occlude()
-        .child(effects::glass(px(4.0), effects::modal_glass(PANEL, 1.0)))
+        .child(if effects::is_cafe(cx) { effects::kind_glass(effects::GlassKind::Frost, px(4.0), 1.0) } else { effects::glass(px(4.0), effects::modal_glass(PANEL, 1.0)) })
         .child(tracker)
         .child(header)
         .child(body)

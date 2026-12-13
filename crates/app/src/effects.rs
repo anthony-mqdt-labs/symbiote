@@ -62,27 +62,38 @@ pub fn kind_style(kind: GlassKind, light: crate::ambient::Light) -> GlassStyle {
     GlassStyle { blur: px(blur), tint, bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0, edge, cap: 0.12, sun: light.sun, time: light.time }
 }
 
-/// A café section's glass and drop shadow: put it as the section's FIRST child (as `glass`).
-/// Reads the café light when it paints, so the sunlit edge follows the beam.
+/// Is the café look on screen? (`Root` sets the look each render.)
+pub fn is_cafe(cx: &gpui::App) -> bool {
+    cx.try_global::<crate::ambient::CurrentLook>().is_none_or(|l| l.0 == symbiote_core::model::Look::Cafe)
+}
+
+/// Café glass of `kind` filling its parent (put it FIRST, as `glass`), faded in by `fade`
+/// (0..1): the veil's frost and dimming grow with it, the others fade as a whole. Reads the café
+/// light when it paints, so the sunlit edge follows the beam.
+pub fn kind_glass(kind: GlassKind, radius: Pixels, fade: f32) -> Div {
+    let paint = move |b, _: (), w: &mut Window, cx: &mut gpui::App| {
+        let light = cx.try_global::<crate::ambient::Light>().copied().unwrap_or_default();
+        let mut style = kind_style(kind, light);
+        if kind == GlassKind::Veil {
+            style.blur = style.blur * fade;
+            style.tint = style.tint.opacity(fade);
+        } else {
+            style.opacity = fade;
+        }
+        w.paint_glass(b, Corners::all(radius), style);
+    };
+    div().absolute().top_0().left_0().size_full().child(canvas(|_, _, _| {}, paint).size_full())
+}
+
+/// A café section's glass and drop shadow: put it as the section's FIRST child.
 pub fn section(kind: GlassKind, radius: Pixels) -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+    kind_glass(kind, radius, 1.0)
         .rounded(radius)
         .shadow(vec![gpui::BoxShadow { color: Hsla::black().opacity(0.45), offset: point(px(0.0), px(6.0)), blur_radius: px(18.0), spread_radius: px(0.0) }])
-        .child(
-            canvas(|_, _, _| {}, move |b, _, w, cx| {
-                let light = cx.try_global::<crate::ambient::Light>().copied().unwrap_or_default();
-                w.paint_glass(b, Corners::all(radius), kind_style(kind, light));
-            })
-            .size_full(),
-        )
 }
 
 /// A small element on a section (button, chip, tab): no bevel, just a little lift.
-pub fn lift(d: Div) -> Div {
+pub fn lift<E: Styled>(d: E) -> E {
     d.shadow(vec![gpui::BoxShadow { color: Hsla::black().opacity(0.4), offset: point(px(0.0), px(1.0)), blur_radius: px(3.0), spread_radius: px(0.0) }])
         .border_t_1()
         .border_color(Hsla::white().opacity(0.06))
@@ -90,7 +101,7 @@ pub fn lift(d: Div) -> Div {
 
 /// A field set into its section: darker, shaded under its top edge. (The spec's faint lit lower
 /// lip is left out: a div's border has one colour for every side.)
-pub fn inset(d: Div) -> Div {
+pub fn inset<E: Styled>(d: E) -> E {
     d.bg(Hsla::black().opacity(0.28)).border_t_1().border_color(Hsla::black().opacity(0.40))
 }
 

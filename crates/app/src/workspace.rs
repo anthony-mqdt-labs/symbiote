@@ -561,6 +561,7 @@ impl WorkspaceView {
     /// get no click handler. Run probe runs in the Probe session instead (`run_probe`).
     fn action(&self, b: Button, color: u32, cx: &mut Context<Self>) -> Stateful<Div> {
         let el = button(b.id, b.label, color);
+        let el = if effects::is_cafe(cx) { effects::lift(el) } else { el };
         if !b.enabled {
             // Disabled until the practice aid lands / the probe run is picked up, or the wait times out.
             return el.text_color(rgb(DIM)).cursor_default();
@@ -781,7 +782,7 @@ impl WorkspaceView {
             .h(px(MODAL_H))
             .rounded(px(4.0))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(effects::glass(px(4.0), effects::modal_glass(PANEL, fade)))
+            .child(if effects::is_cafe(cx) { effects::kind_glass(effects::GlassKind::Frost, px(4.0), fade) } else { effects::glass(px(4.0), effects::modal_glass(PANEL, fade)) })
             .child(
                 div()
                     .relative()
@@ -812,7 +813,7 @@ impl WorkspaceView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(effects::glass(px(0.0), effects::scrim_glass(fade)))
+                .child(if effects::is_cafe(cx) { effects::kind_glass(effects::GlassKind::Veil, px(0.0), fade) } else { effects::glass(px(0.0), effects::scrim_glass(fade)) })
                 .child(card),
         )
     }
@@ -899,7 +900,8 @@ impl WorkspaceView {
     /// Bottom of the pane: the reply (assistant colour rule), the command list while the input
     /// starts with "/", then the input. Offline: the daemon's label instead.
     fn focus_region(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let shell = div().flex().flex_col().gap_2().px_3().py_2().border_t_1().border_color(rgb(RULE));
+        let cafe = effects::is_cafe(cx);
+        let shell = div().flex().flex_col().gap_2().px_3().py_2().when(!cafe, |d| d.border_t_1().border_color(rgb(RULE)));
         let (markdown, page, busy, input) = match self.s.view_focus(&self.input, self.input_focus.is_focused(window)) {
             FocusView::Offline { label } => return shell.child(div().p_2().rounded_md().border_1().border_color(rgb(RULE)).text_color(rgb(DIM)).child(label)),
             FocusView::Online { markdown, page, busy, input } => (markdown, page, busy, input),
@@ -956,6 +958,8 @@ impl WorkspaceView {
                 .p_2()
                 .rounded_md()
                 .bg(rgb(CODE))
+                // Café: set into its section (the focus ring below still wins the border).
+                .when(cafe, effects::inset)
                 .border_1()
                 .border_color(rgb(if focused { DIM } else { RULE }))
                 .cursor_text()
@@ -1371,7 +1375,9 @@ impl WorkspaceView {
                 .child(label);
             tabs = tabs.child(el);
         }
-        let shell = div().flex().flex_col().flex_shrink_0().bg(rgba_of(PANEL, effects::PANE_ALPHA)).text_color(rgb(TEXT)).text_size(px(SM)).border_t_1().border_color(rgb(RULE));
+        let shell = div().flex().flex_col().flex_shrink_0().text_color(rgb(TEXT)).text_size(px(SM));
+        // Café: the drawer is its own slab (main.rs puts the glass under it).
+        let shell = if effects::is_cafe(cx) { shell } else { shell.bg(rgba_of(PANEL, effects::PANE_ALPHA)).border_t_1().border_color(rgb(RULE)) };
         let Some(b) = d.body else {
             return shell.child(tabs);
         };
@@ -1449,6 +1455,7 @@ impl WorkspaceView {
 
     /// "Say" chips above the input; a click on the strip opens the Glossary modal.
     fn glossary_strip(&self, cx: &mut Context<Self>) -> Div {
+        let cafe = effects::is_cafe(cx);
         let g = self.s.view_glossary();
         let mut strip = div()
             .id("glossary-strip")
@@ -1459,9 +1466,12 @@ impl WorkspaceView {
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Glossary(0), window, cx)));
         if !g.chips.is_empty() {
-            strip = strip.child(div().text_color(rgb(DIM)).mr_1().child("Say")).children(g.chips.iter().map(|w| div().px_2().rounded_md().bg(rgb(RULE)).child(w.clone())));
+            strip = strip.child(div().text_color(rgb(DIM)).mr_1().child("Say")).children(g.chips.iter().map(|w| {
+                let chip = div().px_2().rounded_md().bg(rgb(RULE)).child(w.clone());
+                if cafe { effects::lift(chip) } else { chip }
+            }));
         }
-        div().px_3().py_2().border_t_1().border_color(rgb(RULE)).child(strip.child(div().flex_1()).child(div().text_color(rgb(DIM)).child(g.toggle)))
+        div().px_3().py_2().when(!cafe, |d| d.border_t_1().border_color(rgb(RULE))).child(strip.child(div().flex_1()).child(div().text_color(rgb(DIM)).child(g.toggle)))
     }
 
     /// The Glossary modal: "This slice" (swaps, latest story) on the left, earned terms on the
@@ -1526,11 +1536,13 @@ impl WorkspaceView {
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The pane is translucent: the desktop's blur shows through it (main.rs `Blurred`).
-        let mut root = div().id("workspace").flex().flex_col().size_full().bg(rgba_of(PANEL, effects::PANE_ALPHA)).text_color(rgb(TEXT)).text_size(px(SM)).child(self.header(cx));
+        let cafe = effects::is_cafe(cx);
+        // See-through: the pane is translucent, the desktop's blur shows through it (main.rs
+        // `Blurred`). Café: no fill of its own; each part below floats as its own glass slab.
+        let mut head = div().flex().flex_col().child(self.header(cx));
         if let Some(message) = self.s.view_connection() {
             // Daemon down: a quiet amber notice under the header.
-            root = root.child(div().mx_3().mb_2().px_3().py_2().rounded(px(3.0)).border_1().border_color(rgba_of(AMBER, 0.45)).bg(rgba_of(AMBER, 0.10)).text_color(rgb(AMBER)).child(message));
+            head = head.child(div().mx_3().mb_2().px_3().py_2().rounded(px(3.0)).border_1().border_color(rgba_of(AMBER, 0.45)).bg(rgba_of(AMBER, 0.10)).text_color(rgb(AMBER)).child(message));
         }
         let alarm = self.s.view_task(Instant::now()).is_some_and(|t| band_neon(t.band.tone).is_some_and(|(_, flicker)| flicker));
         // Dropping the task stops the ticks when the alarm ends.
@@ -1544,7 +1556,7 @@ impl Render for WorkspaceView {
                 })
             });
         }
-        root = root.children(self.band(cx));
+        let band = self.band(cx);
         // The band on top and Focus at the bottom stay put. The middle can scroll, but a normal
         // slice fits (checked by `overflow_probe`).
         let middle = div()
@@ -1560,7 +1572,18 @@ impl Render for WorkspaceView {
             .child(overflow_probe("middle", self.middle_scroll.clone(), self.overflowing[0].clone()))
             .children(self.picker_cta(cx))
             .children(self.task_section(cx));
-        root.child(middle).child(self.glossary_strip(cx)).child(self.focus_region(window, cx))
+        let (glossary, focus) = (self.glossary_strip(cx), self.focus_region(window, cx));
+        let root = div().id("workspace").flex().flex_col().size_full().text_color(rgb(TEXT)).text_size(px(SM));
+        if !cafe {
+            return root.bg(rgba_of(PANEL, effects::PANE_ALPHA)).child(head).children(band).child(middle).child(glossary).child(focus);
+        }
+        let slab = |inner: AnyElement| div().relative().flex_shrink_0().child(effects::section(effects::GlassKind::Clear, px(4.0))).child(inner);
+        root.gap(px(effects::GUTTER))
+            .child(slab(head.into_any_element()))
+            .children(band.map(|b| slab(b.rounded(px(4.0)).into_any_element())))
+            .child(slab(middle.into_any_element()).flex_1().min_h_0().flex().flex_col())
+            .child(slab(glossary.into_any_element()))
+            .child(slab(focus.into_any_element()))
     }
 }
 
