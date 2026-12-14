@@ -93,9 +93,12 @@ const TERM_PAD: f32 = 6.0;
 /// The grid the Probe session gets in the drawer body: the left column's full width (window minus
 /// the pane) by the body height, minus the view's padding. The PTY starts at this size, so output
 /// written before the tab is first opened is already laid out for it (no reflow on open).
-fn probe_grid(window_w: f32, cell_w: f32, cell_h: f32) -> GridSize {
+/// In the café look the column floats, with a gutter on its left, its right (before the pane) and
+/// around the window: three gutters narrower.
+fn probe_grid_for(window_w: f32, cell_w: f32, cell_h: f32, cafe: bool) -> GridSize {
     use crate::workspace::{DRAWER_BODY_H, PANE_W};
-    grid_for(window_w - PANE_W - 2.0 * TERM_PAD, DRAWER_BODY_H - 2.0 * TERM_PAD, cell_w, cell_h)
+    let gutters = if cafe { 3.0 * crate::effects::GUTTER } else { 0.0 };
+    grid_for(window_w - PANE_W - gutters - 2.0 * TERM_PAD, DRAWER_BODY_H - 2.0 * TERM_PAD, cell_w, cell_h)
 }
 
 /// One cell of `family` at the terminal font size: the width of 'm', the rounded line height.
@@ -193,14 +196,14 @@ fn start(root: &Path, env: &HashMap<String, String>, g: GridSize) -> Started {
 
 impl TerminalView {
     /// `primary`: the learner's shell (see the field). Otherwise the Probe session: `font` is the
-    /// config font, and the PTY starts at the drawer body's size (`probe_grid`).
+    /// config font, and the PTY starts at the drawer body's size (`probe_grid_for`).
     pub fn new(root: PathBuf, env: HashMap<String, String>, primary: bool, font: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let font_family = select_font(font, &window.text_system().all_font_names());
         let g = if primary {
             GridSize { cols: 100, rows: 40 }
         } else {
             let (cell_w, cell_h) = cell_size(window, &font_family);
-            probe_grid(f32::from(window.viewport_size().width), f32::from(cell_w), f32::from(cell_h))
+            probe_grid_for(f32::from(window.viewport_size().width), f32::from(cell_w), f32::from(cell_h), crate::effects::is_cafe(cx))
         };
         let Started { term, pty, rx } = start(&root, &env, g);
         let banner = pty.is_none().then(|| PTY_ERROR.to_string());
@@ -936,13 +939,17 @@ mod tests {
         let (win_w, cell_w) = (1440.0, 8.0);
         let cell_h = (FONT_SIZE * LINE_HEIGHT).round();
         let body_canvas = grid_for(win_w - PANE_W - 2.0 * TERM_PAD, DRAWER_BODY_H - 2.0 * TERM_PAD, cell_w, cell_h);
-        let g = probe_grid(win_w, cell_w, cell_h);
+        let g = probe_grid_for(win_w, cell_w, cell_h, false);
         assert_eq!(g, body_canvas);
         assert_eq!((g.cols, g.rows), (113, 19), "920 px column, 340 px body at 8×17 cells");
         let main_collapsed = grid_for(win_w - PANE_W - 2.0 * TERM_PAD, 900.0 - 33.0 - 2.0 * TERM_PAD, cell_w, cell_h);
         assert_eq!(g.cols, main_collapsed.cols, "same column width as the learner's terminal");
         assert_ne!(g, main_collapsed, "its own rows: a separate PTY, sized separately");
-        assert_eq!(probe_grid(PANE_W, cell_w, cell_h), GridSize { cols: 2, rows: 19 }, "a window no wider than the pane clamps");
+        assert_eq!(probe_grid_for(PANE_W, cell_w, cell_h, false), GridSize { cols: 2, rows: 19 }, "a window no wider than the pane clamps");
+        // Café: the left column floats with a gutter on each side and between it and the pane.
+        let cafe = probe_grid_for(win_w, cell_w, cell_h, true);
+        assert_eq!(cafe, grid_for(win_w - PANE_W - 3.0 * crate::effects::GUTTER - 2.0 * TERM_PAD, DRAWER_BODY_H - 2.0 * TERM_PAD, cell_w, cell_h));
+        assert_eq!(cafe.cols, 109, "36 px of gutters = 4 fewer columns at 8 px");
     }
 
     #[test]

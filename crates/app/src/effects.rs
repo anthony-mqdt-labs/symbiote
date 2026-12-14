@@ -59,7 +59,7 @@ pub fn kind_style(kind: GlassKind, light: crate::ambient::Light) -> GlassStyle {
         GlassKind::Smoky => (16.0, rgba_of(crate::terminal::BG, 0.80), 1.0),
         GlassKind::Veil => (14.0, Hsla::black().opacity(0.38), 0.0),
     };
-    GlassStyle { blur: px(blur), tint, bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0, edge, cap: 0.12, sun: light.sun, time: light.time }
+    GlassStyle { blur: px(blur), tint, bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0, edge, cap: 0.12, sun: light.sun, time: light.time, shadow: 0.0 }
 }
 
 /// Is the café look on screen? (`Root` sets the look each render.)
@@ -71,9 +71,18 @@ pub fn is_cafe(cx: &gpui::App) -> bool {
 /// (0..1): the veil's frost and dimming grow with it, the others fade as a whole. Reads the café
 /// light when it paints, so the sunlit edge follows the beam.
 pub fn kind_glass(kind: GlassKind, radius: Pixels, fade: f32) -> Div {
+    glass_layer(kind, radius, fade, kind_style)
+}
+
+/// A section slab's glass: its kind, plus a drop shadow cast outside the slab only.
+pub fn section_style(kind: GlassKind, light: crate::ambient::Light) -> GlassStyle {
+    GlassStyle { shadow: 0.45, ..kind_style(kind, light) }
+}
+
+fn glass_layer(kind: GlassKind, radius: Pixels, fade: f32, style_of: fn(GlassKind, crate::ambient::Light) -> GlassStyle) -> Div {
     let paint = move |b, _: (), w: &mut Window, cx: &mut gpui::App| {
         let light = cx.try_global::<crate::ambient::Light>().copied().unwrap_or_default();
-        let mut style = kind_style(kind, light);
+        let mut style = style_of(kind, light);
         if kind == GlassKind::Veil {
             style.blur *= fade;
             style.tint = style.tint.opacity(fade);
@@ -85,11 +94,10 @@ pub fn kind_glass(kind: GlassKind, radius: Pixels, fade: f32) -> Div {
     div().absolute().top_0().left_0().size_full().child(canvas(|_, _, _| {}, paint).size_full())
 }
 
-/// A café section's glass and drop shadow: put it as the section's FIRST child.
+/// A café section's glass and its drop shadow (drawn by the glass, outside the slab only, so
+/// the slab itself isn't darkened): put it as the section's FIRST child.
 pub fn section(kind: GlassKind, radius: Pixels) -> Div {
-    kind_glass(kind, radius, 1.0)
-        .rounded(radius)
-        .shadow(vec![gpui::BoxShadow { color: Hsla::black().opacity(0.45), offset: point(px(0.0), px(6.0)), blur_radius: px(18.0), spread_radius: px(0.0) }])
+    glass_layer(kind, radius, 1.0, section_style)
 }
 
 /// A small element on a section (button, chip, tab): no bevel, just a little lift.
@@ -156,9 +164,18 @@ mod tests {
     }
 
     #[test]
+    fn sections_cast_their_shadow_outside_only_through_the_glass() {
+        use super::{kind_style, section_style, GlassKind};
+        let l = crate::ambient::Light::default();
+        assert_eq!(kind_style(GlassKind::Frost, l).shadow, 0.0, "modal cards and the veil cast none");
+        assert_eq!(section_style(GlassKind::Clear, l).shadow, 0.45);
+        assert_eq!(gpui::GlassStyle::default().shadow, 0.0);
+    }
+
+    #[test]
     fn glass_style_new_fields_default_off() {
         let g = gpui::GlassStyle::default();
-        assert_eq!((g.edge, g.cap, g.sun, g.time), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!((g.edge, g.cap, g.sun, g.time, g.shadow), (0.0, 0.0, 0.0, 0.0, 0.0));
     }
 
     #[test]

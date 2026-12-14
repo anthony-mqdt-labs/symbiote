@@ -584,6 +584,8 @@ pub(crate) struct Glass {
     pub sun: f32,
     /// Ambient clock, seconds.
     pub time: f32,
+    /// Drop shadow outside the pane, 0..1.
+    pub shadow: f32,
 }
 
 impl From<Glass> for Primitive {

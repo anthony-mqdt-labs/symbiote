@@ -283,13 +283,13 @@ impl MetalRenderer {
         );
 
         // The scene and its scale-up are opaque and come first: they replace.
-        let ambient_pipeline_state = build_blend_pipeline_state(
+        let ambient_pipeline_state = build_opaque_pipeline_state(
             &device,
             &library,
             "ambient",
             "ambient_vertex",
             "ambient_fragment",
-            [metal::MTLBlendFactor::One, metal::MTLBlendFactor::Zero],
+            MTLPixelFormat::RGBA16Float,
         );
         let ambient_composite_pipeline_state = build_blend_pipeline_state(
             &device,
@@ -458,6 +458,8 @@ impl MetalRenderer {
                         "failed to render: {}. retrying with larger instance buffer size",
                         err
                     );
+                    // The discarded command buffer may have held the ambient redraw.
+                    self.ambient_drawn = None;
                     let mut instance_buffer_pool = self.instance_buffer_pool.lock();
                     let buffer_size = instance_buffer_pool.buffer_size;
                     if buffer_size >= 256 * 1024 * 1024 {
@@ -753,7 +755,8 @@ impl MetalRenderer {
             let descriptor = metal::TextureDescriptor::new();
             descriptor.set_width(width);
             descriptor.set_height(height);
-            descriptor.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+            // Half float: the scene is HDR until the composite's film roll-off.
+            descriptor.set_pixel_format(MTLPixelFormat::RGBA16Float);
             descriptor.set_usage(
                 metal::MTLTextureUsage::ShaderRead | metal::MTLTextureUsage::RenderTarget,
             );
@@ -1481,6 +1484,29 @@ fn build_pipeline_state(
 
 /// Like `build_pipeline_state`, with the source and destination blend factors given; the same
 /// pair applies to colour and alpha.
+/// A pipeline that writes its colour as is (no blending) into `format`.
+fn build_opaque_pipeline_state(
+    device: &metal::DeviceRef,
+    library: &metal::LibraryRef,
+    label: &str,
+    vertex_fn_name: &str,
+    fragment_fn_name: &str,
+    format: MTLPixelFormat,
+) -> metal::RenderPipelineState {
+    let vertex_fn = library.get_function(vertex_fn_name, None).expect("error locating vertex function");
+    let fragment_fn = library.get_function(fragment_fn_name, None).expect("error locating fragment function");
+    let descriptor = metal::RenderPipelineDescriptor::new();
+    descriptor.set_label(label);
+    descriptor.set_vertex_function(Some(vertex_fn.as_ref()));
+    descriptor.set_fragment_function(Some(fragment_fn.as_ref()));
+    let color_attachment = descriptor.color_attachments().object_at(0).unwrap();
+    color_attachment.set_pixel_format(format);
+    color_attachment.set_blending_enabled(false);
+    device
+        .new_render_pipeline_state(&descriptor)
+        .expect("could not create render pipeline state")
+}
+
 fn build_blend_pipeline_state(
     device: &metal::DeviceRef,
     library: &metal::LibraryRef,

@@ -1300,10 +1300,22 @@ fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
   float2 p = input.position.xy;
   float d = quad_sdf(p, shape, glass.corner_radii);
   float coverage = saturate(0.5 - d) * glass.opacity;
-  if (coverage <= 0.0) {
-    discard_fragment();
-  }
   float2 inv_size = 1.0 / float2(backdrop.get_width(), backdrop.get_height());
+  if (coverage <= 0.0) {
+    // Outside the pane: its drop shadow, if it casts one, falls on what is around it (never on
+    // the pane itself), within the margin the quad already covers.
+    if (glass.shadow <= 0.0) {
+      discard_fragment();
+    }
+    float sigma = glass.margin * 0.22;
+    float sd = max(quad_sdf(p - float2(0.0, glass.margin * 0.2), shape, glass.corner_radii), 0.0);
+    float a = glass.shadow * glass.opacity * exp(-sd * sd / (2.0 * sigma * sigma));
+    if (a < 0.004) {
+      discard_fragment();
+    }
+    float4 under = backdrop.sample(backdrop_sampler, p * inv_size, level(0.0));
+    return float4(under.rgb * (1.0 - a), under.a);
+  }
   float lod = log2(max(glass.blur, 1.0));
 
   // Outward normal of the rim: the SDF's gradient.
@@ -1357,7 +1369,7 @@ fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
     color.rgb += face * max(lit, 0.0) * 0.07;
     color.rgb *= 1.0 - face * max(-lit, 0.0) * 0.2;
     color.rgb += glass.edge * hairline * 0.12 * (0.35 + 0.65 * max(lit, 0.0));
-    if (glass.sun > 0.0) {
+    if (glass.sun > 0.0 && (face > 0.001 || hairline > 0.001)) {
       float2 res = float2(backdrop.get_width(), backdrop.get_height());
       float beam = cafe_beam(cafe_uv(p, res), glass.time, glass.sun);
       color.rgb += float3(1.0, 0.62, 0.3) * beam * (face * 0.35 + glass.edge * hairline * 0.5);
@@ -1584,7 +1596,10 @@ float3 cafe_street(float2 uv, float t, float fail, thread float3 &glow) {
       p = float2(0.62, 0.2);
       hue = float3(0.95, 0.3, 0.36);
       size = 0.05;
-      float buzz = (0.3 + 0.7 * step(0.35, cafe_h21(float2(floor(t * 13.0), 3.0)))) * mix(1.0, 0.15, step(0.86, cafe_h21(float2(floor(t * 1.7), 5.0))));
+      // Hash a wrapped clock: floor(t * 13) times the hash's constants loses all precision after
+      // about an hour and a half of f32 seconds, and the buzz would stop.
+      float tw = cafe_mod(t, 1000.0);
+      float buzz = (0.3 + 0.7 * step(0.35, cafe_h21(float2(floor(tw * 13.0), 3.0)))) * mix(1.0, 0.15, step(0.86, cafe_h21(float2(floor(tw * 1.7), 5.0))));
       live = mix(0.9, buzz, fail);
     }
     acc += cafe_disc(uv, p, size, hue, live * mix(0.55, 1.0, cafe_h21(float2(fi, 6.1))), glow);
@@ -1681,7 +1696,7 @@ fragment float4 ambient_composite_fragment(AmbientVertexOutput input [[stage_in]
   float spark = (exp(-dot(dv, dv) / 3.0)
                + 0.5 * exp(-dv.y * dv.y / 0.6) * exp(-abs(dv.x) / 9.0) + 0.5 * exp(-dv.x * dv.x / 0.6) * exp(-abs(dv.y) / 9.0))
                * life * step(0.62, cafe_h21(gi + 5.0));
-  float B = cafe_beam(uv, t, u.sun);
+  float B = spark > 0.0 ? cafe_beam(uv, t, u.sun) : 0.0;
   col += mix(float3(0.75, 0.88, 1.0) * 0.35, float3(1.0, 0.82, 0.55) * 1.6, saturate(B * 2.0)) * spark;
   return float4(1.0 - exp(-col * 1.15), 1.0);
 }

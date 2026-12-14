@@ -2866,6 +2866,7 @@ impl Window {
             cap: glass.cap,
             sun: glass.sun,
             time: glass.time,
+            shadow: glass.shadow,
         });
     }
 
@@ -5247,10 +5248,12 @@ pub struct GlassStyle {
     pub sun: f32,
     /// The ambient scene's clock, seconds, so the sunlit edge lines up with the beam.
     pub time: f32,
+    /// A drop shadow cast outside the pane only, 0..1. 0 = none.
+    pub shadow: f32,
 }
 
 impl Default for GlassStyle {
     fn default() -> Self {
-        Self { blur: px(12.0), tint: transparent_black(), bevel: px(14.0), refraction: px(10.0), dispersion: 0.3, rim: 0.6, opacity: 1.0, edge: 0.0, cap: 0.0, sun: 0.0, time: 0.0 }
+        Self { blur: px(12.0), tint: transparent_black(), bevel: px(14.0), refraction: px(10.0), dispersion: 0.3, rim: 0.6, opacity: 1.0, edge: 0.0, cap: 0.0, sun: 0.0, time: 0.0, shadow: 0.0 }
     }
 }
