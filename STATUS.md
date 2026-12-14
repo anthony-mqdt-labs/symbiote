@@ -126,6 +126,29 @@ Verification at fc7c36f: `cargo test --workspace` 111 passed / 0 failed; `verify
 - [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md) — red/green rounds, ownership, chunk audits.
 - `docs/agents/ORCHESTRATOR.md`, `docs/agents/TASK-AGENT.md`, `docs/agents/AUDIT.md` — prompts.
 
+## Café Window (2026-12-13)
+
+Lasting decisions from the design-language work (details in the spec and plan named in
+CONTINUE.md):
+
+- **Looks:** `ui.look` in config is `cafe` (default) or `see_through`; `ambient::CurrentLook` is a
+  gpui global set by `Root` each render and read with `effects::is_cafe(cx)`. Every café change is
+  guarded so See-through renders as 0.11 did; every new fork field defaults to off.
+- **The scene** is an ambient pass in the GPUI fork (`Scene.ambient`, `Window::paint_ambient`),
+  drawn at half width and height into an RGBA16Float texture, cached by (size, params), and
+  composited before every other batch with sparkles at full resolution and the film roll-off.
+- **Glass:** café slabs use `effects::GlassKind` presets. The legibility cap (0.12) keeps text
+  readable; tints stay light (≤0.2 on slabs, ≤0.35 on modal cards) so the street shows through, as
+  in the mockup. Slab shadows are drawn by the glass, outside the slab only.
+- **Clock:** a self-stopping ticker (33 ms focused, 100 ms unfocused, none under Reduce Motion)
+  stops when a tick finds no frame drawn (GPUI draws nothing while occluded); the next render
+  restarts it.
+- **Fork tests can't run:** `gpui` is not a workspace member and its dev-dependencies would be new
+  supply-chain surface. The fork's logic is kept trivial and tested through the app crate; the
+  build compiles the Metal shaders, so a shader error fails `cargo build`.
+- **Inset fields** have no lit lower lip (a gpui border takes one colour for all sides), and the
+  focus ring overrides the inset top shade.
+
 ## Constraints to preserve
 
 - Zero dotfile mutation (ZDOTDIR redirect + Neovim shim).
