@@ -1289,6 +1289,7 @@ float4 frosted(texture2d<float> backdrop, float2 p, float lod, float2 inv_size) 
 }
 
 // Defined with the café scene at the end of this file.
+float cafe_sun(float2 uv, float t, float sun);
 float cafe_beam(float2 uv, float t, float sun);
 float2 cafe_uv(float2 p, float2 res);
 
@@ -1351,6 +1352,11 @@ fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
   float4 tint = hsla_to_rgba(glass.tint);
   color.rgb = color.rgb * (1.0 - tint.a) + tint.rgb * tint.a;
   color.a = color.a * (1.0 - tint.a) + tint.a;
+
+  // The sun's broad warmth on the glass face after a pass (the beam itself catches the edges).
+  if (glass.sun > 0.0) {
+    color.rgb += float3(0.5, 0.56, 0.6) * cafe_sun(cafe_uv(p, float2(backdrop.get_width(), backdrop.get_height())), glass.time, glass.sun) * 0.09;
+  }
 
   // Light from the top left: a crisp hairline and sheen on the lit rim, shade on the far rim.
   float facing = dot(n, normalize(float2(-0.6, -1.0)));
@@ -1644,6 +1650,14 @@ float cafe_beam(float2 uv, float t, float sun) {
                           * cafe_ss(0.2, 0.8, cafe_noise(float2(across * 5.0 - t * 0.02, 4.2)));
   float reach = cafe_ss(1.4, -0.6, along);
   return shaft * rays * reach * (0.9 + 0.1 * sin(t * 0.3)) * sun;
+}
+
+// The sun's broad glow: a soft band along the beam's slant, drifting with it.
+float cafe_sun(float2 uv, float t, float sun) {
+  float2 d = normalize(float2(0.75, -0.66));
+  float2 n = float2(-d.y, d.x);
+  float dist = dot(uv - float2(sin(t * 0.045) * 1.1, 0.0), n);
+  return exp(-dist * dist / 0.05) * (0.85 + 0.15 * sin(t * 0.3)) * sun;
 }
 
 // uv for a pixel at `p` (y-down) in a target of `res` pixels.

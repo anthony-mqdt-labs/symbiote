@@ -54,9 +54,11 @@ pub enum GlassKind {
 /// a hard lit edge that catches the sunbeam (`light`) where it crosses.
 pub fn kind_style(kind: GlassKind, light: crate::ambient::Light) -> GlassStyle {
     let (blur, tint, edge) = match kind {
-        GlassKind::Clear => (12.0, rgba_of(0x1c1d21, 0.35), 1.0),
-        GlassKind::Frost => (22.0, rgba_of(0x1c1d21, 0.62), 1.0),
-        GlassKind::Smoky => (16.0, rgba_of(crate::terminal::BG, 0.80), 1.0),
+        // A hint of cool colour over the capped street, as the mockup's glass (street x ~0.85 +
+        // 0.012): the cap keeps text legible, the tint must not cover what shows through.
+        GlassKind::Clear => (12.0, rgba_of(0x181c20, 0.12), 1.0),
+        GlassKind::Frost => (22.0, rgba_of(0x1c1d21, 0.30), 1.0),
+        GlassKind::Smoky => (16.0, rgba_of(crate::terminal::BG, 0.15), 1.0),
         GlassKind::Veil => (14.0, Hsla::black().opacity(0.38), 0.0),
     };
     GlassStyle { blur: px(blur), tint, bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0, edge, cap: 0.12, sun: light.sun, time: light.time, shadow: 0.0 }
@@ -161,6 +163,18 @@ mod tests {
             assert_eq!((g.bevel, g.refraction, g.dispersion, g.rim), (px(0.0), px(0.0), 0.0, 0.0));
         }
         assert_eq!(kind_style(GlassKind::Veil, l).edge, 0.0);
+    }
+
+    /// The mockup's glass lets the street through (capped, then scaled by ~0.85): a tint is a
+    /// hint of colour, never a cover. Slabs stay under 0.2; a modal card may frost more.
+    #[test]
+    fn cafe_glass_tints_lightly_so_the_street_shows() {
+        use super::{kind_style, GlassKind};
+        let l = crate::ambient::Light::default();
+        for k in [GlassKind::Clear, GlassKind::Smoky] {
+            assert!(kind_style(k, l).tint.a <= 0.2, "{k:?} covers the street");
+        }
+        assert!(kind_style(GlassKind::Frost, l).tint.a <= 0.35);
     }
 
     #[test]
