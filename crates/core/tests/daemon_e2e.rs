@@ -793,15 +793,21 @@ fn no_practice_offer_after_a_cold_return() {
     let _d = spawn(&root, &fake_llm(Arc::new(AtomicBool::new(true))));
     let mut ui = Ui::connect(&root);
     ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
-    // Let the cold-return warmup probe finish, then fail the same way repeatedly (spaced like a
-    // learner re-running the probe; overlapping runs are dropped as in-flight duplicates).
-    std::thread::sleep(Duration::from_secs(4));
-    for _ in 0..3 {
+    // Fail the same way three times after an edit, each run after the last one finished: a run
+    // that starts while one is in flight is dropped, so fixed sleeps flaked under load.
+    let t = Instant::now();
+    while !daemon_logs(&root).contains(r#""event":"cold_return""#) {
+        assert!(t.elapsed() < Duration::from_secs(5), "no cold return");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let base = daemon_logs(&root).matches(r#""event":"probe_result""#).count();
+    for i in 1..=3 {
         edit(&root, "queue/validate.go");
         emit(&root, probe, 1);
-        std::thread::sleep(Duration::from_secs(3));
+        wait_runs(&root, base + i);
     }
-    let offers = aids_for(&mut ui, "practice-offer", 5_000);
+    // The offer would be pushed in the same step as the stall; give the socket a moment.
+    let offers = aids_for(&mut ui, "practice-offer", 1_000);
     let logs = daemon_logs(&root);
     assert!(logs.contains(r#""event":"cold_return""#) && logs.contains(r#""event":"stall_detected""#), "the test must cold-return and stall");
     assert!(offers.is_empty(), "no offer after a cold return: {offers:?}");
