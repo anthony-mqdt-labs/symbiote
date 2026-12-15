@@ -6,7 +6,8 @@
 //!
 //! The shared toolchain caches stay read-only and the project's `.git` and `.symbiote` are never
 //! writable: either would let a test plant code that later runs outside the sandbox. Nor can a
-//! test leave a link in the project: the daemon, which is not sandboxed, would follow it.
+//! test make symbolic links anywhere (a folder holding one could be moved into the project): the
+//! daemon, which is not sandboxed, would follow it.
 //!
 //! Fails closed: without `sandbox-exec` (deprecated by Apple, present in macOS 27) nothing runs.
 
@@ -47,7 +48,7 @@ const PROFILE: &str = r#"(version 1)
   (subpath (param "TMP")) (subpath (param "GOCACHE"))
   (subpath (string-append (param "CWD") "/target"))
   (literal (string-append (param "CWD") "/Cargo.lock")))
-(deny file-write-create (require-all (subpath (param "CWD")) (vnode-type SYMLINK)))
+(deny file-write-create (vnode-type SYMLINK))
 (allow file-write*
   (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/tty")
   (literal "/dev/dtracehelper") (subpath "/dev/fd"))
@@ -189,6 +190,7 @@ mod tests {
             "rm -f Cargo.lock; ln -s ~/.ssh/id Cargo.lock",
             "ln -s ~/.ssh target/l",
             "ln -s ~/.ssh/id $TMPDIR/l; rm -f Cargo.lock; mv $TMPDIR/l Cargo.lock",
+            "mkdir $TMPDIR/d && ln -s ~/.ssh $TMPDIR/d/l; mv $TMPDIR/d target/d && test -L target/d/l",
             "ln a.txt target/h && echo pwned > target/h",
             "ln .git/hooks/post-commit target/g && echo pwned > target/g",
         ] {

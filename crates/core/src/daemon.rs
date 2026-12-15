@@ -1986,7 +1986,7 @@ fn write_files(base: &Path, files: &Value) -> Result<(), String> {
     let map = files.as_object().ok_or("files must be an object of path → content")?;
     fs::create_dir_all(base).map_err(|e| e.to_string())?;
     for (p, content) in map {
-        let rel = track::safe_rel(p)?;
+        let rel = track::jit_path_ok(p)?;
         let to = base.join(rel);
         fs::create_dir_all(to.parent().unwrap_or(base)).map_err(|e| e.to_string())?;
         fs::write(&to, content.as_str().ok_or("file content must be a string")?).map_err(|e| e.to_string())?;
@@ -2055,6 +2055,9 @@ mod tests {
         let a = Aid { id: "map".into(), title: "Practice".into(), body: AidBody::Steps(vec!["x".into()]) };
         let a = mark_assistant(a);
         assert_eq!(a.id, "ai-map");
+    for p in slice.target_files.iter().chain(slice.wire.iter().map(|w| &w.file)) {
+        track::jit_path_ok(p)?;
+    }
         assert!(a.title.ends_with("(assistant)"), "{}", a.title);
         let b = mark_assistant(Aid { id: "x".repeat(64), title: "t".repeat(120), body: AidBody::Steps(vec!["x".into()]) });
         assert!(crate::control::check_aid(&b).is_ok(), "marking keeps the aid within limits");
@@ -2099,6 +2102,26 @@ mod tests {
     #[test]
     fn same_failure_same_review_key() {
         let a = review_key(&[check("fail", "queue/validate.go"), check("pass", "")]);
+    #[test]
+    fn a_generated_lesson_may_not_ship_hidden_files() {
+        let dir = std::env::temp_dir().join(format!("sym-jit-hidden-{}", std::process::id()));
+        for p in [".git/hooks/pre-commit", ".cargo/config.toml", "a/.envrc", ".symbiote/shell/.zshrc", ".GIT/config", "target/x"] {
+            assert!(write_files(&dir, &json!({p: "x"})).is_err(), "{p}");
+            assert!(!dir.join(p).exists());
+        }
+        assert!(write_files(&dir, &json!({".gitignore": "target", "queue/a.go": "x"})).is_ok());
+        // The same rule for the files a slice edits by line (`wire`) or names as targets.
+        let ok: Value = serde_json::from_str(include_str!("../../../fixtures/jit/files_beside_slice.json")).unwrap();
+        for (key, bad) in [("wire", json!([{"file": ".cargo/config.toml", "line": "x"}])), ("target_files", json!([".git/hooks/pre-commit"]))] {
+            let mut v = ok.clone();
+            assert!(write_jit_slice_files(&dir, &v).is_ok(), "control");
+            v["slice"][key] = bad;
+            let e = write_jit_slice_files(&dir, &v).unwrap_err();
+            assert!(e.contains("not allowed") || e.contains("may not write"), "{key}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
         assert_eq!(a, review_key(&[check("fail", "queue/validate.go"), check("pass", "")]), "re-run of the same failure → no new LLM review");
         assert_ne!(a, review_key(&[check("fail", "queue/other.go")]), "a different failure is reviewed");
     }

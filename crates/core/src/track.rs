@@ -220,10 +220,36 @@ pub fn collisions(src: &Path, dest: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Refuse to write `rel` under `root` through a symbolic link, at any level: it could lead out
+/// of the project.
+fn no_links(root: &Path, rel: &Path) -> Result<(), String> {
+    let mut p = root.to_path_buf();
+    for c in rel.components() {
+        p.push(c);
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.is_symlink()) {
+            return Err(format!("{}: is a link; not writing through it", rel.display()));
+        }
+    }
+    Ok(())
+}
+
+/// A path a model-written lesson may name. Hidden files configure tools that run outside the
+/// sandbox (.git/hooks, .cargo/config.toml), and `target` is what its tests can write.
+pub fn jit_path_ok(p: &str) -> Result<PathBuf, String> {
+    let rel = safe_rel(p)?;
+    if rel.iter().any(|c| c.to_string_lossy().starts_with('.') && c != ".gitignore") {
+        return Err(format!("{p}: hidden files are not allowed"));
+    }
+    if rel.iter().next().is_some_and(|c| c.eq_ignore_ascii_case("target")) {
+        return Err(format!("{p}: target/ is for build output"));
+    }
+    Ok(rel)
+}
+
 pub fn copy_overlay(src: &Path, dest: &Path) -> Result<(), String> {
     for (rel, from) in tree(src) {
         let rel_s = rel.to_string_lossy();
-        safe_rel(&rel_s)?;
+        no_links(dest, &safe_rel(&rel_s)?)?;
         let to = dest.join(&rel);
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -240,7 +266,9 @@ pub fn copy_overlay(src: &Path, dest: &Path) -> Result<(), String> {
 /// rustfmt's module ordering so `cargo fmt --check` stays clean.
 pub fn apply_wire(slice: &Slice, dest: &Path) -> Result<(), String> {
     for w in &slice.wire {
-        let path = dest.join(safe_rel(&w.file)?);
+        let rel = safe_rel(&w.file)?;
+        no_links(dest, &rel)?;
+        let path = dest.join(rel);
         let text = fs::read_to_string(&path).unwrap_or_default();
         let line = w.line.trim();
         let mut lines: Vec<&str> = text.lines().collect();
@@ -261,6 +289,27 @@ pub fn apply_wire(slice: &Slice, dest: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nothing_is_written_through_a_link() {
+        let base = std::env::temp_dir().join(format!("sym-links-{}", std::process::id()));
+        let (src, dest, out) = (base.join("src"), base.join("dest"), base.join("outside"));
+        for d in [&src.join("q"), &dest, &out] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(src.join("q/a.go"), "new").unwrap();
+        std::fs::write(out.join("a.go"), "mine").unwrap();
+        std::os::unix::fs::symlink(&out, dest.join("q")).unwrap();
+        assert!(super::copy_overlay(&src, &dest).is_err(), "linked folder");
+        std::fs::remove_file(dest.join("q")).unwrap();
+        std::fs::create_dir(dest.join("q")).unwrap();
+        std::os::unix::fs::symlink(out.join("a.go"), dest.join("q/a.go")).unwrap();
+        assert!(super::copy_overlay(&src, &dest).is_err(), "linked file");
+        assert_eq!(std::fs::read_to_string(out.join("a.go")).unwrap(), "mine");
+        std::fs::remove_file(dest.join("q/a.go")).unwrap();
+        assert!(super::copy_overlay(&src, &dest).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn practice_items_are_well_formed_and_not_the_graded_drill() {
         let mut s = load(&tracks_dir().join("go")).unwrap().slices[0].clone();
