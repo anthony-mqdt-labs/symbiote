@@ -32,6 +32,7 @@
   flags.architecture_map = true
   flags.education = true
   flags.generative_aids = true
+  flags.probe_on_save = false
   other = {}
 ## step 1: start_track go
   received: push_quiz×1, set_focus×2, set_tasks×2, upsert_glossary×1
@@ -45,6 +46,7 @@
   tasks.lsp_errors = []
   tasks.notice = null
   tasks.open_misconceptions = 0
+  tasks.practice_topics = ["sentinel-errors"]
   tasks.probe_cmd = "go test -run TestValidate ./queue/"
   tasks.probe_status = "red"
   tasks.ring = 0
@@ -143,6 +145,7 @@
   received: push_quiz×2, set_focus×2, set_tasks×2, upsert_glossary×1
   tasks.goal = "Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity"
   tasks.notice = "Slice 00-anchor done ✓ — next: Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity"
+  tasks.practice_topics = ["backpressure","select-default","sentinel-errors"]
   tasks.probe_cmd = "go test -race -run TestEnqueue ./queue/"
   tasks.probe_status = "red"
   tasks.ring = 1

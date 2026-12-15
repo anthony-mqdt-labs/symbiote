@@ -82,6 +82,7 @@ DrawerView {
             empty: None,
             probe_terminal: false,
             action: None,
+            topics: [],
         },
     ),
 }

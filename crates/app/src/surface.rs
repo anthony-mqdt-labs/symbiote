@@ -52,7 +52,7 @@ fn type_names() -> Vec<&'static str> {
         names!(variant UiMsg::ConfigChanged { config }),
         names!(variant UiMsg::ControlResult { req_id, ok, error, config }),
         names!(variant UiMsg::PushAid { aid }),
-        names!(struct TasksView { capstone, ring, ring_name, slice_id, goal, target_files, probe_cmd, probe_status, static_checks, steps, due_items, open_misconceptions, hint, stderr_pointer, lesson, anchor, notice, lsp_errors, sandboxed }),
+        names!(struct TasksView { capstone, ring, ring_name, slice_id, goal, target_files, probe_cmd, probe_status, static_checks, steps, due_items, open_misconceptions, hint, stderr_pointer, lesson, anchor, notice, lsp_errors, sandboxed, practice_topics }),
         names!(struct Step { text, done }),
         names!(struct CheckStatus { cmd, status, output_head }),
         names!(struct GlossaryView { terms, trigger_words, say_this_not_that, story }),
@@ -65,7 +65,7 @@ fn type_names() -> Vec<&'static str> {
         names!(struct Quiz { question, options, answer_index, explanation }),
         names!(enum ClientMsg { Hello, CmdEnd, Input, QuizAnswer, RunProbe, StartTrack, Advance, LspDiag, Control, ShowMap, Practice }),
         names!(variant ClientMsg::Practice { topic }),
-        names!(struct Flags { generative_aids, architecture_map, education }),
+        names!(struct Flags { generative_aids, architecture_map, education, probe_on_save }),
         names!(struct Progress { track, title, goal, at, of, done }),
         names!(struct Course { brief, title, archived }),
     ];
@@ -78,6 +78,7 @@ pub(crate) enum Status {
     /// Not a UI concern; why.
     Internal(&'static str),
     /// Exposed in code but not surfaced to the user today; why.
+    #[allow(dead_code)] // none today
     Gap(&'static str),
 }
 use Status::{Gap, Internal, Wired};
@@ -142,7 +143,7 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("TasksView.probe_cmd", "Status band", "Probe command on the band (monospace), with \"Copy\" beside it; Run probe types it into the Probe session", Wired(&["has_slice.then(|| t.probe_cmd.clone())", "if let Some(probe) = band.probe_cmd", "t.run_in_background(&cmd"])),
     e("TasksView.sandboxed", "Status band", "Model-written lesson", Internal("picks who runs the probe: the daemon in its sandbox, not the Probe shell; the result shows on the band as usual")),
     e("TasksView.stderr_pointer", "Status band", "Monospace error excerpt at the bottom of the band", Wired(&["stderr_pointer: t.stderr_pointer.clone()", "if let Some(p) = &band.stderr_pointer"])),
-    e("ClientMsg.RunProbe", "Status band", "\"Run probe\" button on the band's first line: runs the probe in the Probe session (a second shell with the same zsh hooks, spawned on first use, shown in the drawer's Probe tab), which the daemon sees through the hook. The learner's terminal, focus and drawer are untouched; the Probe tab gets a dot. \"Running…\" (ignored) until the daemon picks the run up, and while the band is Running / Verifying. RunProbe itself is sent only when that shell can't open a PTY, or for a model-written lesson (the daemon sandboxes it)", Wired(&["msg: ClientMsg::RunProbe", "self.action(band.run", "ClientMsg::RunProbe => this.run_probe(window, cx)", "self.send(ClientMsg::RunProbe)", "TerminalView::new(root, env, false", "self.drawer.arrived(DrawerTab::Probe, PROBE_KEY)", "self.probe.busy("])),
+    e("ClientMsg.RunProbe", "Status band", "\"Run probe\" button on the band's first line: runs the probe in the Probe session (a second shell with the same zsh hooks, spawned on first use, shown in the drawer's Probe tab), which the daemon sees through the hook. The learner's terminal, focus and drawer are untouched; the Probe tab gets a dot. \"Running…\" (ignored) until the daemon picks the run up, and while the band is Running / Verifying. RunProbe itself is sent only when that shell can't open a PTY, or for a model-written lesson (the daemon sandboxes it)", Wired(&["msg: ClientMsg::RunProbe", "self.action(band.run", "ClientMsg::RunProbe => self.run_probe(window, cx)", "self.send(ClientMsg::RunProbe)", "TerminalView::new(root, env, false", "self.drawer.arrived(DrawerTab::Probe, PROBE_KEY)", "self.probe.busy("])),
     // ── Task ──
     e("UiMsg.SetTasks", "Task", "Status band and task under it (replace the picker)", Wired(&["UiMsg::SetTasks(t)"])),
     e("TasksView.capstone", "Task", "Quiet \"Part N · name · capstone\" line", Wired(&["t.ring + 1, t.ring_name, t.capstone"])),
@@ -166,9 +167,10 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     // ── Drawer ──
     e("TasksView.hint", "Drawer", "Hint card in the drawer's Help tab (first page), once Show hint or a stall reveals it; unread dot on Help unless it is showing; its arrival never opens the drawer", Wired(&["t.hint.clone()", "self.drawer.arrived(DrawerTab::Help, HINT_KEY)", "DrawerCard::Hint(h)"])),
     e("TasksView.lesson", "Drawer", "\"Shape of the fix\" card in the drawer's Help tab (Tier 0 lesson; last page)", Wired(&["t.lesson.clone()", "DrawerCard::Lesson(l)"])),
-    e("ClientMsg.ShowMap", "Drawer", "\"Show map\" button on the map card's header while Map is open (architecture_map flag); a click opens the drawer on Map, as does `/diagram`", Wired(&["(\"Show map\", ClientMsg::ShowMap)", "self.action(a, TEXT, cx)", "Some(\"/diagram\") => self.drawer.open(DrawerTab::Map)", "this.send(msg.clone())"])),
-    e("ClientMsg.Practice", "Drawer", "\"Practice\" button on the drawer's tab bar while Practice is open (education flag, active slice; \"Working…\" until the aid lands); a click opens the drawer on Practice, as does `/drill`. Topic only via /drill", Wired(&["(\"Practice\", ClientMsg::Practice { topic: None })", "Some(\"/drill\") => self.drawer.open(DrawerTab::Practice)", "this.send(msg.clone())", "self.practice_btn.waiting("])),
-    e("ClientMsg.Practice.topic", "Drawer", "Practice on a chosen topic", Gap("the Practice button always sends `topic: None`; a topic is reachable only by typing `/drill <topic>` in Tier 1 (Focus input is disabled in Tier 0)")),
+    e("ClientMsg.ShowMap", "Drawer", "\"Show map\" button on the map card's header while Map is open (architecture_map flag); a click opens the drawer on Map, as does `/diagram`", Wired(&["(\"Show map\", ClientMsg::ShowMap)", "self.action(a, TEXT, cx)", "Some(\"/diagram\") => self.drawer.open(DrawerTab::Map)", "self.send(msg.clone())"])),
+    e("ClientMsg.Practice", "Drawer", "\"Practice\" button on the drawer's tab bar while Practice is open (education flag, active slice; \"Working…\" until the aid lands); a click opens the drawer on Practice, as does `/drill`. Topics have their own buttons", Wired(&["(\"Practice\", ClientMsg::Practice { topic: None })", "Some(\"/drill\") => self.drawer.open(DrawerTab::Practice)", "self.send(msg.clone())", "self.practice_btn.waiting("])),
+    e("ClientMsg.Practice.topic", "Drawer", "Practice on a chosen topic", Wired(&["ClientMsg::Practice { topic: Some(t.clone()) }"])),
+    e("TasksView.practice_topics", "Drawer", "Topic buttons at the top of the Practice tab when there is more than one: the current slice's, then finished slices'. Offline each opens an authored question; with an assistant it writes one. Off while a drill is on its way", Wired(&["t.practice_topics.clone()", "b.topics"])),
     e("UiMsg.PushAid", "Drawer", "Card in its drawer tab (diagrams and map notes: Map, the floating map card with notes beside the diagram; drills and practice: Practice; others: Help); unread dot unless that tab is showing; never opens the drawer", Wired(&["UiMsg::PushAid { aid }", "self.drawer.arrived(tab, &key)", "this.s.drawer.toggle(tab)"])),
     e("UiMsg.PushAid.aid", "Drawer", "Card content; max 3 across the tabs; ‹ n of m › pages within a tab", Wired(&["self.aids.push(aid)"])),
     e("Aid.id", "Drawer", "\"×\" dismisses by id; same id replaces in place", Wired(&["id: p.aid.id.clone()", "this.s.aids.dismiss(&id)"])),
@@ -215,6 +217,7 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("Flags.generative_aids", "Settings", "\"Generative aids\" toggle (Settings ▸ Features; a click writes the config file); any aid flag on shows aid cards", Wired(&["(\"Generative aids\".into()", "f.generative_aids ||"])),
     e("Flags.architecture_map", "Settings", "\"Architecture map\" toggle (Settings ▸ Features); gates \"Show map\"", Wired(&["(\"Architecture map\".into()", "if flags.architecture_map {"])),
     e("Flags.education", "Settings", "\"Education\" toggle (Settings ▸ Features); gates \"Practice\"", Wired(&["(\"Education\".into()", "flags.education && has_slice"])),
+    e("Flags.probe_on_save", "Settings", "\"Run probe on save\" toggle (Settings ▸ Features), off by default; the daemon then runs the probe when a lesson file is saved", Wired(&["(\"Run probe on save\".into()"])),
     // ── Not in the UI ──
     e("ClientMsg.Hello", "Connection", "Sent automatically on (re)connect", Wired(&["ClientMsg::Hello { role: \"ui\".into() }"])),
     e("ClientMsg.CmdEnd", "Terminal", "Probe/terminal results", Internal("sent by the zsh precmd hook / `symbiote run`, not the app")),

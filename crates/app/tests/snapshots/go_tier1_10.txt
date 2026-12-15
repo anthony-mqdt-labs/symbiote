@@ -142,6 +142,11 @@ Screen {
                         enabled: true,
                     },
                 ),
+                topics: [
+                    "backpressure",
+                    "select-default",
+                    "sentinel-errors",
+                ],
             },
         ),
     },

@@ -91,6 +91,7 @@ DrawerView {
                     enabled: true,
                 },
             ),
+            topics: [],
         },
     ),
 }

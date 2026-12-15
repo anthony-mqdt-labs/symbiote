@@ -7,4 +7,5 @@ DrawerBody {
     ),
     probe_terminal: false,
     action: None,
+    topics: [],
 }

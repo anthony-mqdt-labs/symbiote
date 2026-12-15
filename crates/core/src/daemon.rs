@@ -181,6 +181,12 @@ pub struct Daemon {
     quiet_until: Instant,
     /// A green probe or a relevant save landed while checks were running: re-check when free.
     check_pending: bool,
+    /// A lesson file was saved while a probe was running (`probe_on_save`): run once more after it.
+    save_pending: bool,
+    /// The learner asked for a run while one was in flight.
+    asked_while_running: bool,
+    /// Error hash of the last probe run of any kind; `None` after a green or on a new slice.
+    last_seen_err: Option<String>,
     /// Files the daemon just wrote; their fsnotify echoes are not learner edits.
     self_writes: HashMap<String, Instant>,
     /// Aborts in-flight LLM reads when we flip to Tier 0.
@@ -324,6 +330,12 @@ fn spawn_accept(listener: UnixListener, tx: Sender<Msg>) {
     });
 }
 
+/// Is `path` one of `targets`, or a file of the same type in the same folder as one?
+fn beside_target(path: &str, targets: &[String]) -> bool {
+    let key = |p: &str| (Path::new(p).parent().map(Path::to_path_buf), Path::new(p).extension().map(|e| e.to_os_string()));
+    targets.iter().any(|t| t == path || key(t) == key(path))
+}
+
 fn ignored(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     // Editor scratch: backups (~), Vim swap files, Emacs locks (.#), and Vim's "4913" write test.
@@ -413,6 +425,9 @@ impl Daemon {
             jit_retried: false,
             quiet_until: Instant::now(),
             check_pending: false,
+            save_pending: false,
+            asked_while_running: false,
+            last_seen_err: None,
             self_writes: HashMap::new(),
             cancel: llm::new_cancel(),
             warmup_until: None,
@@ -512,9 +527,16 @@ impl Daemon {
                 self.dirty = true;
                 let churn = self.last_probe_at.elapsed().as_secs();
                 self.stream(json!({"event": "file_saved", "path": path, "churn_sec": churn}));
+                if self.probes_on_save(&path) {
+                    if self.probe_running {
+                        self.save_pending = true;
+                    } else {
+                        self.run_probe("save"); // a green re-runs the checks too
+                    }
+                }
                 // A failing check can be fixed by formatting/editing alone, without a new
                 // probe run. Let the next tick re-check once the editor has gone quiet.
-                if !self.st.slice_complete && self.st.probe_status == "green" && self.st.static_status.iter().any(|c| c.status == "fail") {
+                else if !self.st.slice_complete && self.st.probe_status == "green" && self.st.static_status.iter().any(|c| c.status == "fail") {
                     self.check_pending = true;
                 }
             }
@@ -654,7 +676,7 @@ impl Daemon {
             }
             Err(e) => {
                 log("warn", "drill_rejected", json!({"error": e}));
-                self.authored_practice();
+                self.authored_practice(None);
             }
         }
     }
@@ -767,24 +789,49 @@ impl Daemon {
         // `/drill <topic>` or a slice without an authored item (small models mark wrong answers).
         let authored = self.slice().is_some_and(|s| s.practice.is_some());
         if self.tier1() && (topic.is_some() || !authored) {
-            let topic = topic.or_else(|| self.slice().and_then(|s| s.concepts.first().cloned()));
+            let topic = topic.clone().or_else(|| self.slice().and_then(|s| s.concepts.first().cloned()));
             if let Some(t) = topic {
                 self.edu_pending = true;
                 return self.ask(LlmKind::Drill, crate::aid_emit::drill_prompt(&t));
             }
         }
-        self.authored_practice();
+        self.authored_practice(topic.as_deref());
+    }
+
+    /// The slices whose practice may be offered, current first, then the latest passed. Later
+    /// slices stay out: their questions would give away what's coming.
+    fn practice_slices(&self) -> impl Iterator<Item = &Slice> {
+        let passed = self.st.passed_slices.iter().rev().filter_map(|id| self.track.as_ref()?.slice(id));
+        let current = self.slice();
+        current.into_iter().chain(passed.filter(move |s| current.is_none_or(|c| c.id != s.id)))
+    }
+
+    /// Topics the Practice tab can offer now. Offline a topic is an authored practice item (it is
+    /// about its slice's first concept); with an assistant, every concept so far.
+    fn practice_topics(&self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for s in self.practice_slices() {
+            let n = if self.tier1() { s.concepts.len() } else { usize::from(s.practice.is_some()) };
+            for c in s.concepts.iter().take(n) {
+                if !out.contains(c) {
+                    out.push(c.clone());
+                }
+            }
+        }
+        out
     }
 
     /// Tier 0 / failed-drill fallback. Every authored quiz is graded somewhere (slice drill or SRS
     /// review), so showing one as practice would reveal an answer before it is graded. Explain
     /// instead of half-working (audit H1; separate authored practice items are an operator call).
-    fn authored_practice(&mut self) {
+    fn authored_practice(&mut self, topic: Option<&str>) {
         if self.slice().is_none() {
             return log("info", "practice_ignored", json!({"reason": "no_slice"}));
         }
         // A practice-only item authored for this slice (never graded) is safe to show offline.
-        if let Some((concept, quiz)) = self.slice().and_then(|s| s.practice.clone().map(|q| (s.concepts.first().cloned().unwrap_or_else(|| s.id.clone()), q))) {
+        // A topic picks its own slice's item, else the current slice's.
+        let chosen = topic.and_then(|t| self.practice_slices().find(|s| s.practice.is_some() && s.concepts.first().is_some_and(|c| c == t)));
+        if let Some((concept, quiz)) = chosen.or_else(|| self.slice()).and_then(|s| s.practice.clone().map(|q| (s.concepts.first().cloned().unwrap_or_else(|| s.id.clone()), q))) {
             let aid = Aid { id: "practice".into(), title: format!("Practice: {concept}"), body: AidBody::Drill(quiz) };
             let on = self.live.effective.flags.education;
             let _ = self.push_aid_if(aid, on, "education");
@@ -965,6 +1012,7 @@ impl Daemon {
             notice: self.notice.clone(),
             lsp_errors: self.lsp.iter().map(|(p, n)| format!("{p}: {n} error{}", if *n == 1 { "" } else { "s" })).collect(),
             sandboxed: self.is_jit(),
+            practice_topics: self.practice_topics(),
         }
     }
 
@@ -1283,6 +1331,8 @@ impl Daemon {
         self.st.churn_sec = 0;
         self.st.slice_started_ts = Some(now_iso());
         self.st.slice_probe_runs = 0;
+        self.save_pending = false;
+        self.last_seen_err = None;
         self.st.slice_complete = false;
         self.st.static_status = slice.static_checks.iter().map(|c| CheckStatus { cmd: c.clone(), status: "pending".into(), output_head: String::new() }).collect();
         self.st.persona = "mentor".into(); // new concept → mentor until the first probe run
@@ -1314,10 +1364,19 @@ impl Daemon {
 
     // ── probes ──
 
+    /// Does saving `path` run the probe? Only for the slice's target files and files of the same
+    /// type beside them, so nothing a probe writes can start the next one.
+    fn probes_on_save(&self, path: &str) -> bool {
+        self.live.effective.flags.probe_on_save && !self.st.slice_complete && self.slice().is_some_and(|s| beside_target(path, &s.target_files))
+    }
+
     fn run_probe(&mut self, source: &'static str) {
         if self.probe_running || self.gate_running.is_some() {
+            // Saving and then running the command is one attempt: the run in flight answers both.
+            self.asked_while_running |= source != "save";
             return;
         }
+        self.asked_while_running = false;
         let Some(cmd) = self.slice().map(|s| s.probe_cmd.clone()) else { return };
         self.probe_running = true;
         self.push_tasks();
@@ -1344,11 +1403,18 @@ impl Daemon {
             return self.push_tasks(); // finished after a slice change
         }
         self.st.last_probe_ts = Some(now_iso());
-        self.st.slice_probe_runs += 1;
-        self.st.churn_sec = 0;
-        self.last_probe_at = Instant::now();
-        self.dirty = false;
-        self.stall_emitted = false;
+        // A run on save is an attempt only when its result changed: saving often must neither
+        // look like many tries nor, on the same error, hide that the learner is stuck.
+        let on_save = r.source == "save" && !std::mem::take(&mut self.asked_while_running);
+        let changed = self.last_seen_err != hash || r.exit == 0;
+        self.last_seen_err = hash.clone();
+        if !on_save || changed {
+            self.st.slice_probe_runs += 1;
+            self.st.churn_sec = 0;
+            self.last_probe_at = Instant::now();
+            self.dirty = false;
+            self.stall_emitted = false;
+        }
         if self.notice.as_deref().is_some_and(|n| n.contains(ADVANCE_NOTICE)) {
             self.notice = None;
         }
@@ -1378,6 +1444,15 @@ impl Daemon {
             }
         } else {
             self.st.probe_status = "red".into();
+            if on_save {
+                // Leaves the stall counters to runs the learner asked for; the time-based stall
+                // (`STALL_CHURN_SEC` on one error) still covers saves.
+                self.excerpt = Some(r.excerpt);
+                if self.st.ring > 0 && !self.st.hint_on {
+                    self.st.persona = "pair".into();
+                }
+                return self.probe_done();
+            }
             // The same red counts again only after an edit to the target files (user test
             // 2026-12-07: re-running to read the red opened the hint unasked).
             let src = self.slice().map(|s| crate::util::files_hash(&self.root, &s.target_files));
@@ -1394,6 +1469,13 @@ impl Daemon {
             } else if self.st.ring > 0 {
                 self.st.persona = "pair".into();
             }
+        }
+        self.probe_done();
+    }
+
+    fn probe_done(&mut self) {
+        if std::mem::take(&mut self.save_pending) && !self.st.slice_complete {
+            self.run_probe("save");
         }
         self.save();
         self.push_tasks();
@@ -1750,7 +1832,7 @@ impl Daemon {
                 if matches!(kind, LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram) {
                     log("warn", "side_request_failed", json!({"error_class": if e.timeout { "timeout" } else { "backend" }}));
                     if matches!(kind, LlmKind::Drill) {
-                        self.authored_practice();
+                        self.authored_practice(None);
                     }
                     return;
                 }
@@ -1973,6 +2055,9 @@ fn write_jit_slice_files(dir: &Path, v: &Value) -> Result<Slice, String> {
     }
     track::validate_slice(&slice)?;
     track::jit_commands_ok(&slice)?;
+    for p in slice.target_files.iter().chain(slice.wire.iter().map(|w| &w.file)) {
+        track::jit_path_ok(p)?;
+    }
     let sdir = dir.join("slices").join(&slice.id);
     // Models often put these beside `scaffold` instead of inside `slice` (4 of 5 replies, 2026-12-11).
     let pick = |k: &str| if sv[k].is_object() { &sv[k] } else { &v[k] };
@@ -2018,6 +2103,26 @@ mod tests {
     }
 
     #[test]
+    fn a_generated_lesson_may_not_ship_hidden_files() {
+        let dir = std::env::temp_dir().join(format!("sym-jit-hidden-{}", std::process::id()));
+        for p in [".git/hooks/pre-commit", ".cargo/config.toml", "a/.envrc", ".symbiote/shell/.zshrc", ".GIT/config", "target/x"] {
+            assert!(write_files(&dir, &json!({p: "x"})).is_err(), "{p}");
+            assert!(!dir.join(p).exists());
+        }
+        assert!(write_files(&dir, &json!({".gitignore": "target", "queue/a.go": "x"})).is_ok());
+        // The same rule for the files a slice edits by line (`wire`) or names as targets.
+        let ok: Value = serde_json::from_str(include_str!("../../../fixtures/jit/files_beside_slice.json")).unwrap();
+        for (key, bad) in [("wire", json!([{"file": ".cargo/config.toml", "line": "x"}])), ("target_files", json!([".git/hooks/pre-commit"]))] {
+            let mut v = ok.clone();
+            assert!(write_jit_slice_files(&dir, &v).is_ok(), "control");
+            v["slice"][key] = bad;
+            let e = write_jit_slice_files(&dir, &v).unwrap_err();
+            assert!(e.contains("not allowed") || e.contains("may not write"), "{key}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn editor_temp_files_are_not_saves() {
         // Neovim probes writability with a file literally named 4913 (user test #1).
         for p in ["queue/4913", "4913", "src/.main.rs.swp", "a.go~", "x/.#lock"] {
@@ -2025,6 +2130,14 @@ mod tests {
         }
         for p in ["queue/validate.go", "queue/4913.go", "v2/job.go"] {
             assert!(!ignored(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn only_lesson_files_run_the_probe_on_save() {
+        let targets = ["queue/validate.go".to_string()];
+        for (p, want) in [("queue/validate.go", true), ("queue/validate_test.go", true), ("queue/out.log", false), ("main.go", false), ("queue/sub/a.go", false)] {
+            assert_eq!(beside_target(p, &targets), want, "{p}");
         }
     }
 
@@ -2055,9 +2168,6 @@ mod tests {
         let a = Aid { id: "map".into(), title: "Practice".into(), body: AidBody::Steps(vec!["x".into()]) };
         let a = mark_assistant(a);
         assert_eq!(a.id, "ai-map");
-    for p in slice.target_files.iter().chain(slice.wire.iter().map(|w| &w.file)) {
-        track::jit_path_ok(p)?;
-    }
         assert!(a.title.ends_with("(assistant)"), "{}", a.title);
         let b = mark_assistant(Aid { id: "x".repeat(64), title: "t".repeat(120), body: AidBody::Steps(vec!["x".into()]) });
         assert!(crate::control::check_aid(&b).is_ok(), "marking keeps the aid within limits");
@@ -2072,10 +2182,6 @@ mod tests {
         assert_eq!(finder_fallback(Path::new("/"), Some(Path::new(""))), None, "empty HOME is not a home");
     }
 
-        // Hidden files configure tools that run outside the sandbox (.git/hooks, .cargo/config.toml).
-        if p.split('/').any(|c| c.starts_with('.') && c != ".gitignore") {
-            return Err(format!("{p}: hidden files are not allowed"));
-        }
     use super::*;
 
     fn check(status: &str, out: &str) -> CheckStatus {
@@ -2102,38 +2208,7 @@ mod tests {
     #[test]
     fn same_failure_same_review_key() {
         let a = review_key(&[check("fail", "queue/validate.go"), check("pass", "")]);
-    #[test]
-    fn a_generated_lesson_may_not_ship_hidden_files() {
-        let dir = std::env::temp_dir().join(format!("sym-jit-hidden-{}", std::process::id()));
-        for p in [".git/hooks/pre-commit", ".cargo/config.toml", "a/.envrc", ".symbiote/shell/.zshrc", ".GIT/config", "target/x"] {
-            assert!(write_files(&dir, &json!({p: "x"})).is_err(), "{p}");
-            assert!(!dir.join(p).exists());
-        }
-        assert!(write_files(&dir, &json!({".gitignore": "target", "queue/a.go": "x"})).is_ok());
-        // The same rule for the files a slice edits by line (`wire`) or names as targets.
-        let ok: Value = serde_json::from_str(include_str!("../../../fixtures/jit/files_beside_slice.json")).unwrap();
-        for (key, bad) in [("wire", json!([{"file": ".cargo/config.toml", "line": "x"}])), ("target_files", json!([".git/hooks/pre-commit"]))] {
-            let mut v = ok.clone();
-            assert!(write_jit_slice_files(&dir, &v).is_ok(), "control");
-            v["slice"][key] = bad;
-            let e = write_jit_slice_files(&dir, &v).unwrap_err();
-            assert!(e.contains("not allowed") || e.contains("may not write"), "{key}: {e}");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
         assert_eq!(a, review_key(&[check("fail", "queue/validate.go"), check("pass", "")]), "re-run of the same failure → no new LLM review");
         assert_ne!(a, review_key(&[check("fail", "queue/other.go")]), "a different failure is reviewed");
     }
 }
-    #[test]
-    fn a_generated_lesson_may_not_ship_hidden_files() {
-        let dir = std::env::temp_dir().join(format!("sym-jit-hidden-{}", std::process::id()));
-        for p in [".git/hooks/pre-commit", ".cargo/config.toml", "a/.envrc", ".symbiote/shell/.zshrc"] {
-            assert!(write_files(&dir, &json!({p: "x"})).is_err(), "{p}");
-            assert!(!dir.join(p).exists());
-        }
-        assert!(write_files(&dir, &json!({".gitignore": "target", "queue/a.go": "x"})).is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-

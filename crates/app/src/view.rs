@@ -375,6 +375,8 @@ pub struct DrawerBody {
     pub probe_terminal: bool,
     /// The open tab's trigger: Show map (Map) or Practice (Practice), flag-gated.
     pub action: Option<Button>,
+    /// Practice tab: the topics to choose from (none when there is only one to offer).
+    pub topics: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -819,6 +821,10 @@ impl UiState {
                 Button { id: label, label: if waiting { "Working…" } else { label }, msg, enabled: !waiting }
             })
         });
+        let topics = match (&self.tasks, &action) {
+            (Some(t), Some(_)) if active == DrawerTab::Practice && t.practice_topics.len() > 1 => t.practice_topics.clone(),
+            _ => vec![],
+        };
         // The Probe tab has no cards: once its session is started, the body is that shell.
         let probe_terminal = active == DrawerTab::Probe && self.probe.started;
         DrawerBody {
@@ -833,6 +839,7 @@ impl UiState {
             side,
             page,
             action,
+            topics,
         }
     }
 
@@ -1216,11 +1223,13 @@ mod tests {
         assert!(wait.clicked(&ClientMsg::Practice { topic: None }, now));
         assert!(!wait.clicked(&ClientMsg::Practice { topic: None }, now), "a second click while waiting is swallowed");
         case("drawer_practice_waiting", dbg(wait.view_drawer(now)));
+        wait.tasks.as_mut().unwrap().practice_topics = vec!["retries".into(), "sentinel-errors".into()];
+        case("drawer_practice_topics", dbg(wait.view_drawer(now + PRACTICE_WAIT)));
         case("drawer_practice_wait_over", dbg(wait.view_drawer(now + PRACTICE_WAIT).body.unwrap().action));
         let mut map = state(vec![config(Flags::default()), UiMsg::SetTasks(tasks("red"))]);
         map.clicked(&ClientMsg::ShowMap, now);
         case("drawer_map_empty", dbg(map.view_drawer(now)));
-        let off_flags = Flags { generative_aids: false, architecture_map: false, education: false };
+        let off_flags = Flags { generative_aids: false, architecture_map: false, education: false, probe_on_save: false };
         let mut off = state(vec![config(off_flags), UiMsg::SetTasks(tasks("red"))]);
         let off_actions: Vec<Option<Button>> = TABS.iter().map(|&t| {
             off.drawer.open(t);
@@ -1448,6 +1457,8 @@ mod tests {
         ("ClientMsg.RunProbe", "msg: RunProbe"),
         ("ClientMsg.ShowMap", "msg: ShowMap"),
         ("ClientMsg.Practice", "label: \"Working…\""),
+        ("ClientMsg.Practice.topic", "topics: [\n"),
+        ("TasksView.practice_topics", "topics: [\n"),
         ("UiMsg.PushAid", "AidCardView {"),
         ("UiMsg.PushAid.aid", "id: \"practice\""),
         ("Aid.id", "id: \"ai-drill\""),

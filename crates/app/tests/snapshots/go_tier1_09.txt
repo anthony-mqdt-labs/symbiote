@@ -232,6 +232,7 @@ Screen {
                         enabled: true,
                     },
                 ),
+                topics: [],
             },
         ),
     },

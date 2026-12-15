@@ -24,6 +24,7 @@ pub fn summary(cfg: &Config) -> Vec<(String, String)> {
         ("Generative aids".into(), on(cfg.flags.generative_aids)),
         ("Architecture map".into(), on(cfg.flags.architecture_map)),
         ("Education".into(), on(cfg.flags.education)),
+        ("Run probe on save".into(), on(cfg.flags.probe_on_save)),
     ]
 }
 
@@ -33,6 +34,7 @@ pub fn flag_key(label: &str) -> Option<&'static str> {
         "Generative aids" => Some("generative_aids"),
         "Architecture map" => Some("architecture_map"),
         "Education" => Some("education"),
+        "Run probe on save" => Some("probe_on_save"),
         _ => None,
     }
 }
@@ -43,6 +45,7 @@ pub fn flag_detail(key: &str) -> &'static str {
         "generative_aids" => "Assistant cards in the drawer's Help tab (needs an assistant).",
         "architecture_map" => "The Map tab and Show map: a diagram of the project.",
         "education" => "Practice drills, /drill and /diagram.",
+        "probe_on_save" => "Saving a lesson file runs the probe in the background.",
         _ => "",
     }
 }
@@ -205,7 +208,7 @@ mod tests {
     #[test]
     fn every_flag_row_is_a_writable_toggle() {
         let keys: Vec<_> = summary(&Config::default()).iter().filter_map(|(l, _)| flag_key(l)).collect();
-        assert_eq!(keys.len(), 3);
+        assert_eq!(keys.len(), 4);
         for k in keys {
             assert!(symbiote_core::config::flag_edit("", k, false).is_ok(), "{k}");
             assert!(!flag_detail(k).is_empty(), "{k}");
@@ -232,6 +235,7 @@ mod tests {
         for f in ["Architecture map", "Education", "Generative aids"] {
             assert_eq!(get(&rows, f), "on", "{f}");
         }
+        assert_eq!(get(&rows, "Run probe on save"), "off");
     }
 
     #[test]

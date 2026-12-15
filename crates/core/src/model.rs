@@ -288,11 +288,14 @@ pub struct Flags {
     pub generative_aids: bool,
     pub architecture_map: bool,
     pub education: bool,
+    /// Run the probe when a lesson file is saved. Off by default: the learner may want to think
+    /// before seeing the result.
+    pub probe_on_save: bool,
 }
 
 impl Default for Flags {
     fn default() -> Self {
-        Self { generative_aids: true, architecture_map: true, education: true }
+        Self { generative_aids: true, architecture_map: true, education: true, probe_on_save: false }
     }
 }
 
@@ -452,6 +455,9 @@ pub struct TasksView {
     /// Model-written lesson: the daemon runs the probe in its sandbox, never a shell.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sandboxed: bool,
+    /// What the Practice tab's topic buttons offer (`ClientMsg::Practice.topic`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub practice_topics: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

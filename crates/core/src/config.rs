@@ -254,12 +254,14 @@ log_level = "debug"
 
 # Features. Only you, the operator, change these, here, by editing this file:
 # no app button, agent or socket client can.
-# All on by default: assistant cards (generative_aids, Tier 1 only), the
+# On by default: assistant cards (generative_aids, Tier 1 only), the
 # architecture map (Show map) and education (Practice, /drill, /diagram).
 [flags]
 generative_aids = true
 architecture_map = true
 education = true
+# Run the probe each time you save a lesson file (off by default).
+probe_on_save = false
 
 # Terminal font (falls back to the built-in font if not installed).
 # [ui]
@@ -322,7 +324,7 @@ pub fn use_endpoint(path: &Path, ep: &crate::model::Endpoint) -> Result<(), Stri
 
 /// Sets `[flags] name = on` in the operator's file: a Settings toggle, i.e. the operator's own
 /// click. Same guarantees as `use_endpoint` (validated before the atomic write, symlinks kept,
-/// nothing written if the file changed underneath). Only the three known flags are accepted.
+/// nothing written if the file changed underneath). Only the known flags are accepted.
 pub fn set_flag(path: &Path, name: &str, on: bool) -> Result<(), String> {
     let at = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let real = match std::fs::symlink_metadata(path) {
@@ -373,7 +375,7 @@ pub fn look_edit(text: &str, look: crate::model::Look) -> Result<String, String>
 
 /// The text edit behind `set_flag`, no IO; comments and a trailing `# note` on the line are kept.
 pub fn flag_edit(text: &str, name: &str, on: bool) -> Result<String, String> {
-    if !["generative_aids", "architecture_map", "education"].contains(&name) {
+    if !["generative_aids", "architecture_map", "education", "probe_on_save"].contains(&name) {
         return Err(format!("unknown flag {name}"));
     }
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|_| "not valid TOML; fix it by hand first".to_string())?;

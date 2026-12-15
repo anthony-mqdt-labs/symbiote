@@ -89,6 +89,7 @@
                         enabled: true,
                     },
                 ),
+                topics: [],
             },
         ),
     },

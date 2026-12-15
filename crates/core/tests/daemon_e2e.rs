@@ -920,3 +920,70 @@ fn tracks_switch_between_folders_and_resume() {
     assert_eq!(std::fs::read_to_string(go.join("notes.txt")).unwrap(), "learner work");
     assert_eq!(symbiote_core::home::progress(&go).unwrap().track, "go");
 }
+
+/// `probe_on_save`: off, a save runs nothing. On, saving a lesson file runs the probe with no
+/// command typed, saves on one error are not attempts (no hint opens), and the fix completes the
+/// slice. Afterwards the Practice tab can go back to the finished slice's topic, offline.
+#[test]
+fn probe_on_save_and_practice_topics() {
+    if !toolchain("ts") {
+        return;
+    }
+    let root = workspace("onsave");
+    let cfg = root.join("config.toml");
+    std::fs::write(&cfg, "[flags]\nprobe_on_save = false\n").unwrap();
+    let _d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    ui.send(r#"{"type":"start_track","track":"ts"}"#);
+    let first = ui.until(TOOLCHAIN_WAIT_S, "slice 00 red", |v| tasks(v) && v["slice_id"] == "00-anchor" && v["probe_status"] == "red");
+    let topic = first["practice_topics"][0].as_str().expect("the current topic").to_string();
+    assert_eq!(first["practice_topics"].as_array().unwrap().len(), 1, "later slices' topics stay hidden: {first}");
+    std::thread::sleep(Duration::from_millis(2_500)); // past the daemon's own-write quiet time
+    let runs = |root: &Path| daemon_logs(root).matches(r#""event":"probe_result""#).count();
+    let base = runs(&root);
+    edit(&root, "src/money.ts");
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(runs(&root), base, "off: a save runs nothing");
+
+    std::fs::write(&cfg, "# on\n[flags]\nprobe_on_save = true\n").unwrap();
+    ui.until(12, "flag on", |v| v["type"] == "config_changed" && v["config"]["flags"]["probe_on_save"] == true);
+    for i in 1..=4 {
+        edit(&root, "src/money.ts");
+        ui.until(TOOLCHAIN_WAIT_S, "running", |v| tasks(v) && v["probe_status"] == "running");
+        ui.until(TOOLCHAIN_WAIT_S, "red again", |v| tasks(v) && v["probe_status"] == "red");
+        wait_runs(&root, base + i);
+    }
+    std::fs::write(root.join("notes.txt"), "not a lesson file").unwrap();
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(runs(&root), base + 4, "only lesson files run the probe, and a run never starts another");
+    assert!(!daemon_logs(&root).contains(r#""event":"stall_detected""#), "saving is not an attempt");
+    let state: Value = serde_json::from_str(&std::fs::read_to_string(root.join(".symbiote/state.json")).unwrap()).unwrap();
+    assert_eq!(state["slice_probe_runs"], 1, "one error, one attempt");
+
+    // The learner asks twice on that same error, editing in between: that is a stall.
+    for i in 5..=6 {
+        ui.send(r#"{"type":"run_probe"}"#);
+        wait_runs(&root, base + i);
+        if i == 5 {
+            assert!(!daemon_logs(&root).contains(r#""event":"stall_detected""#));
+            std::fs::write(&cfg, "[flags]\nprobe_on_save = false\n").unwrap();
+            ui.until(12, "flag off", |v| v["type"] == "config_changed" && v["config"]["flags"]["probe_on_save"] == false);
+            edit(&root, "src/money.ts");
+        }
+    }
+    ui.until(10, "stall", |v| tasks(v) && !v["hint"].is_null());
+    std::fs::write(&cfg, "# on\n[flags]\nprobe_on_save = true\n").unwrap();
+    ui.until(12, "flag on again", |v| v["type"] == "config_changed" && v["config"]["flags"]["probe_on_save"] == true);
+
+    solve(&root, "00-anchor", "src/money.ts");
+    ui.until(TOOLCHAIN_WAIT_S, "green by saving alone", |v| v["type"] == "push_quiz" && !v["quiz"].is_null());
+    ui.send(r#"{"type":"advance"}"#);
+    let next = ui.until(TOOLCHAIN_WAIT_S, "the next slice", |v| tasks(v) && !v["slice_id"].is_null() && v["slice_id"] != "00-anchor" && v["slice_id"] != "" && v["probe_status"] == "red");
+    let topics: Vec<&str> = next["practice_topics"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(topics.len() == 2 && topics[1] == topic, "current first, then the finished one: {topics:?}");
+    for t in [topics[1], topics[0]] {
+        ui.send(&format!(r#"{{"type":"practice","topic":"{t}"}}"#));
+        let p = ui.until(10, "that topic's question", |v| v["type"] == "push_aid" && v["aid"]["id"] == "practice");
+        assert_eq!((p["aid"]["kind"].as_str(), p["aid"]["title"].as_str()), (Some("drill"), Some(format!("Practice: {t}").as_str())));
+    }
+}

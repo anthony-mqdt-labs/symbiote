@@ -36,8 +36,16 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
   cover nothing drawn since the earlier copy; shadows have their own pass. Idle café at 1440×900
   retina: 17.2 → 14.7 ms GPU per frame at ~30 fps, so the GPU is still busy ~44% of the time.
   The scene is ~7 ms of it; the rest is not broken down. See-through draws nothing when idle. The
-  operator keeps the scene at 30 Hz. The galleries have not been re-run since this change, and a
-  modal or the map card over the slabs has not been looked at with it.
+  operator keeps the scene at 30 Hz and passed glass over glass by eye (2026-12-15). The galleries
+  have not been re-run since this change.
+- **Model-written lessons run in a sandbox** (2026-12-15, `crates/core/src/sandbox.rs`): the gate,
+  probes and static checks of JIT tracks. Run probe on such a lesson runs in the daemon, so its
+  output is not in the Probe tab. All 30 bundled slices pass the gate inside it
+  (`SANDBOX_GATE_ALL=1 cargo test -p symbiote-core --test sandbox_gate`). Not covered: a command the
+  learner types in their own shell. Toolchains under mise/asdf/nvm are not readable in it yet. No
+  model-generated course has been run through it.
+- **Run probe on save** (`flags.probe_on_save`, off by default) and **Topic buttons** in the Practice
+  tab. Tested headless only; nobody has looked at either on screen.
 - Hands-off checks done 2026-12-14: smoke OK, galleries clean, and the operator passed the by-eye
   list (switching, Courses window, neon word, the café fixes).
 - Item 3's findings from 2026-12-07 were already fixed on 2026-12-12 (`7e86020`): a repeat red
@@ -45,17 +53,17 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 
 ## Next, in order
 
-0. **Push** `f787089` and everything after it when the operator says (HTTPS as the repo's account;
-   the active `gh` account is a different one: `gh auth token --user anthony-mqdt-labs`).
-1. **Look at glass over glass** after `b5b90fc`: Settings, the map card, the drawer in café.
+0. **Push** everything after `9b3b68c` when the operator says (HTTPS as the repo's account; the
+   active `gh` account is a different one: `gh auth token --user anthony-mqdt-labs`).
+1. **Look at** the Topic buttons (after finishing a slice) and Settings ▸ Features ▸ Run probe on
+   save. Then 0.12.1 or 0.13.0, if the operator wants one.
 2. **Custom course end to end** with Tier 1 (`spark run openai`): New course → its folder →
    generation. Built, never run against a real model.
 3. **Phase 5 user testing** ([docs/USER-TESTING.md](docs/USER-TESTING.md), `user-testing` skill)
    on 0.12.0.
 4. Done: small windows (above).
 5. **Phase 4 visual pass** waits on reference images the operator agrees to first.
-6. Known gaps: the practice topic is reachable only through `/drill <topic>`; the session opened
-   in the home before any track existed stays alive with no row to return to (operator: fine).
+6. Known gap: the session opened in the home before any track existed stays alive with no row to return to (operator: fine).
 7. CI render probe: `heavy-render-probe` is local only and needs
    `gh auth refresh -h github.com -s workflow` before it can be pushed.
 

@@ -581,29 +581,44 @@ impl WorkspaceView {
             return el.text_color(rgb(DIM)).cursor_default();
         }
         let msg = b.msg;
-        el.on_click(cx.listener(move |this, _, window, cx| {
-            if !this.s.clicked(&msg, Instant::now()) {
-                return;
-            }
-            let wait = match msg {
-                ClientMsg::Practice { .. } => Some(PRACTICE_WAIT),
-                ClientMsg::RunProbe => Some(PROBE_WAIT),
-                _ => None,
-            };
-            if let Some(wait) = wait {
-                // Repaint when the wait expires so the button comes back on its own.
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                })
-                .detach();
-            }
-            cx.notify();
-            match msg {
-                ClientMsg::RunProbe => this.run_probe(window, cx),
-                _ => this.send(msg.clone()),
-            }
-        }))
+        el.on_click(cx.listener(move |this, _, window, cx| this.press(&msg, window, cx)))
+    }
+
+    /// A click on an enabled daemon button.
+    fn press(&mut self, msg: &ClientMsg, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.s.clicked(msg, Instant::now()) {
+            return;
+        }
+        let wait = match msg {
+            ClientMsg::Practice { .. } => Some(PRACTICE_WAIT),
+            ClientMsg::RunProbe => Some(PROBE_WAIT),
+            _ => None,
+        };
+        if let Some(wait) = wait {
+            // Repaint when the wait expires so the button comes back on its own.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        cx.notify();
+        match msg {
+            ClientMsg::RunProbe => self.run_probe(window, cx),
+            _ => self.send(msg.clone()),
+        }
+    }
+
+    /// The Practice tab's topic buttons. A click while a drill is on its way does nothing.
+    fn topic_row(&self, topics: &[String], enabled: bool, cx: &mut Context<Self>) -> Div {
+        let mut row = div().flex().flex_wrap().items_center().gap_1().child(div().text_color(rgb(DIM)).mr_1().child("Topic"));
+        for (i, t) in topics.iter().enumerate() {
+            let el = button(("practice-topic", i), t.clone(), if enabled { TEXT } else { DIM });
+            let el = if effects::is_cafe(cx) { effects::lift(el) } else { el };
+            let msg = ClientMsg::Practice { topic: Some(t.clone()) };
+            row = row.child(el.on_click(cx.listener(move |this, _, window, cx| this.press(&msg, window, cx))));
+        }
+        row
     }
 
     /// Run probe: types the probe into the Probe session, spawning it on first use (same env and
@@ -1436,8 +1451,10 @@ impl WorkspaceView {
         if active == DrawerTab::Map {
             return shell.child(tabs);
         }
+        let topics = (!b.topics.is_empty()).then(|| self.topic_row(&b.topics, b.action.as_ref().is_some_and(|a| a.enabled), cx));
         tabs = tabs.child(div().flex_1()).child(self.tab_controls(active, b.page, b.action, cx));
-        let mut body = div().id("drawer-body").flex().gap_4().h(px(DRAWER_BODY_H)).p_3().overflow_y_scroll();
+        let mut body = div().id("drawer-body").flex().when(topics.is_some(), |d| d.flex_col().gap_2()).when(topics.is_none(), |d| d.gap_4()).h(px(DRAWER_BODY_H)).p_3().overflow_y_scroll();
+        body = body.children(topics);
         if let Some(c) = b.card {
             body = body.child(self.drawer_card(c, cx).flex_1().min_w_0());
         }
@@ -1658,7 +1675,7 @@ mod tests {
 
     #[test]
     fn task_buttons_follow_flags() {
-        let none = Flags { generative_aids: false, architecture_map: false, education: false };
+        let none = Flags { generative_aids: false, architecture_map: false, education: false, probe_on_save: false };
         assert!(task_buttons(&none, true).is_empty());
         assert_eq!(task_buttons(&Flags::default(), true), vec![("Show map", ClientMsg::ShowMap), ("Practice", ClientMsg::Practice { topic: None })], "default: map + practice");
         let only_aids = Flags { generative_aids: true, ..none.clone() };

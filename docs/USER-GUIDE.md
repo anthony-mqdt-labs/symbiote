@@ -195,6 +195,10 @@ your home folder or `/`, and never looks inside Documents, Desktop, Downloads or
 project folder instead. With an assistant connected (Tier 1), Show map also asks for a short note on
 the seams between files — that request sends file paths and the usual learner context (see Privacy).
 
+Once you have finished a slice, the Practice tab also shows **Topic** buttons: the current slice's
+topics, then those of finished slices. Without an assistant each opens a question that comes with
+Symbiote; with one, the assistant writes it.
+
 **Practice** (in the drawer's Practice tab) shows a practice question for the current slice. It never counts
 toward the slice — the card says so — and your answer stays in the app. With an assistant
 connected, `/drill <topic>` asks it for a practice question on any topic and `/diagram <topic>`
@@ -209,13 +213,23 @@ These cards are titled "(assistant)", never replace the map or practice cards, a
 to go when the drawer is full. Model-written practice questions say "Assistant-written — may be
 wrong." Nothing the assistant pins counts toward the slice. On by default.
 
-All three are on by default; set any of them to `false` to hide it:
+### Run probe on save
+
+Off by default. Turn it on in Settings ▸ Features, and saving one of the slice's files (or a file of
+the same type beside it) runs the probe in the background; the result shows on the band. Nothing is
+typed in your terminal. Saving again and again on the same error doesn't count as being stuck; three
+minutes on one error, or two runs you start yourself with an edit between them, still do.
+
+### Turning features on and off
+
+The first three are on by default; set any of them to `false` to hide it:
 
 ```toml
 [flags]
 generative_aids = true    # assistant cards (Tier 1 only)
 architecture_map = true   # Show map (on by default; set false to hide it)
 education = true          # Practice, /drill and /diagram (on by default)
+probe_on_save = false     # run the probe when a lesson file is saved (off by default)
 ```
 
 Change them by editing this file; only the operator should do so.
@@ -230,7 +244,8 @@ Change them by editing this file; only the operator should do so.
   edit to the task's files in between: re-running it just to read the red doesn't count. Once you
   have the hint, it stays until the probe goes green or you move on, even if you quit and reopen.
 
-Saving a file doesn't run the probe; you run it (Run probe, or the command in your terminal).
+Saving a file doesn't run the probe unless **Run probe on save** is on; otherwise you run it (Run
+probe, or the command in your terminal).
 - `/wait-what` — re-explain the current obstacle in plain English, using only your glossary terms.
 - `/mock` — one interview question grounded in your code; your answer is graded.
 - `/next` — park this slice without penalty and move on.

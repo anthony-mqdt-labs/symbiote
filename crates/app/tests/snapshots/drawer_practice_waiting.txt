@@ -48,6 +48,7 @@ DrawerView {
                     enabled: false,
                 },
             ),
+            topics: [],
         },
     ),
 }
