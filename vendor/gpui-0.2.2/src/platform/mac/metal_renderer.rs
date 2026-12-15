@@ -122,6 +122,7 @@ pub(crate) struct MetalRenderer {
     polychrome_sprites_pipeline_state: metal::RenderPipelineState,
     surfaces_pipeline_state: metal::RenderPipelineState,
     glass_pipeline_state: metal::RenderPipelineState,
+    glass_shadow_pipeline_state: metal::RenderPipelineState,
     glyph_glow_pipeline_state: metal::RenderPipelineState,
     /// The café scene: drawn at half width and height into `ambient_texture`, then scaled up
     /// under everything else.
@@ -283,6 +284,15 @@ impl MetalRenderer {
             "glass_fragment",
             [metal::MTLBlendFactor::One, metal::MTLBlendFactor::Zero],
         );
+        // Glass drop shadows multiply what is under them (dst * src; the shader keeps src.a 1).
+        let glass_shadow_pipeline_state = build_blend_pipeline_state(
+            &device,
+            &library,
+            "glass_shadow",
+            "glass_vertex",
+            "glass_shadow_fragment",
+            [metal::MTLBlendFactor::Zero, metal::MTLBlendFactor::SourceColor],
+        );
         // Neon is light: it adds and never darkens.
         let glyph_glow_pipeline_state = build_blend_pipeline_state(
             &device,
@@ -330,6 +340,7 @@ impl MetalRenderer {
             polychrome_sprites_pipeline_state,
             surfaces_pipeline_state,
             glass_pipeline_state,
+            glass_shadow_pipeline_state,
             glyph_glow_pipeline_state,
             ambient_pipeline_state,
             ambient_composite_pipeline_state,
@@ -814,9 +825,8 @@ impl MetalRenderer {
         self.ambient_drawn = Some((viewport_size, params));
     }
 
-    /// Copy the drawable into the backdrop texture and build its mip chain (the frost).
-    /// ponytail: copies the whole frame per glass batch; copy only the batch's bounds if many
-    /// glass layers per frame ever show up in a GPU trace.
+    /// Copy the drawable into the backdrop texture and build its mip chain (the frost). Once per
+    /// glass batch; `Scene::finish` merges batches that can share one.
     fn snapshot_backdrop(
         &mut self,
         drawable: &metal::MetalDrawableRef,
@@ -864,7 +874,15 @@ impl MetalRenderer {
             return true;
         };
         command_encoder.set_fragment_texture(GlassInputIndex::Backdrop as u64, Some(backdrop));
+        // Every shadow of the batch first, then the panes over them.
         self.draw_instanced(
+            &self.glass_shadow_pipeline_state,
+            glasses,
+            instance_buffer,
+            instance_offset,
+            viewport_size,
+            command_encoder,
+        ) && self.draw_instanced(
             &self.glass_pipeline_state,
             glasses,
             instance_buffer,

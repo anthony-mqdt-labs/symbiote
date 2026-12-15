@@ -1303,19 +1303,8 @@ fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
   float coverage = saturate(0.5 - d) * glass.opacity;
   float2 inv_size = 1.0 / float2(backdrop.get_width(), backdrop.get_height());
   if (coverage <= 0.0) {
-    // Outside the pane: its drop shadow, if it casts one, falls on what is around it (never on
-    // the pane itself), within the margin the quad already covers.
-    if (glass.shadow <= 0.0) {
-      discard_fragment();
-    }
-    float sigma = glass.margin * 0.22;
-    float sd = max(quad_sdf(p - float2(0.0, glass.margin * 0.2), shape, glass.corner_radii), 0.0);
-    float a = glass.shadow * glass.opacity * exp(-sd * sd / (2.0 * sigma * sigma));
-    if (a < 0.004) {
-      discard_fragment();
-    }
-    float4 under = backdrop.sample(backdrop_sampler, p * inv_size, level(0.0));
-    return float4(under.rgb * (1.0 - a), under.a);
+    // Outside the pane: `glass_shadow_fragment` has drawn its shadow there.
+    discard_fragment();
   }
   float lod = log2(max(glass.blur, 1.0));
 
@@ -1386,6 +1375,26 @@ fragment float4 glass_fragment(EffectFragmentInput input [[stage_in]],
   // this pixel), so the antialiased edge and fades stay correct over a translucent window.
   float4 under = backdrop.sample(backdrop_sampler, p * inv_size, level(0.0));
   return mix(under, color, coverage);
+}
+
+// A pane's drop shadow, drawn for a whole batch before its panes: it falls on what is around
+// the pane (never on a pane: the pane pass replaces those pixels), within the margin the quad
+// covers. Blended as a multiplier (dst * src): overlapping shadows compound, alpha is kept.
+fragment float4 glass_shadow_fragment(EffectFragmentInput input [[stage_in]],
+                                      constant Glass *glasses [[buffer(GlassInputIndex_Glasses)]]) {
+  Glass glass = glasses[input.id];
+  Bounds_ScaledPixels shape = inset_bounds(glass.bounds, glass.margin);
+  float2 p = input.position.xy;
+  if (glass.shadow <= 0.0 || saturate(0.5 - quad_sdf(p, shape, glass.corner_radii)) * glass.opacity > 0.0) {
+    discard_fragment();
+  }
+  float sigma = glass.margin * 0.22;
+  float sd = max(quad_sdf(p - float2(0.0, glass.margin * 0.2), shape, glass.corner_radii), 0.0);
+  float a = glass.shadow * glass.opacity * exp(-sd * sd / (2.0 * sigma * sigma));
+  if (a < 0.004) {
+    discard_fragment();
+  }
+  return float4(1.0 - a, 1.0 - a, 1.0 - a, 1.0);
 }
 
 // --- Neon text (Symbiote fork) ------------------------------------------------------------

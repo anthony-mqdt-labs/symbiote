@@ -151,6 +151,48 @@ impl Scene {
         self.surfaces.sort_by_key(|surface| surface.order);
         self.glasses.sort_by_key(|glass| glass.order);
         self.glyph_glows.sort_by_key(|g| (g.order, g.tile.tile_id));
+        self.merge_glass_batches();
+    }
+
+    /// Each glass batch costs the renderer a full-frame snapshot (a copy and a mip chain). A later
+    /// batch whose panes cover nothing drawn since an earlier batch's snapshot would read the same
+    /// backdrop under them, so it joins that batch: café slabs side by side become one batch,
+    /// though each pane's margin (its blur reach and drop shadow) overlaps its neighbour's
+    /// content. Panes float level: one no longer sees, or shades, what lies on its neighbour.
+    fn merge_glass_batches(&mut self) {
+        let mut moves: Vec<(usize, DrawOrder)> = Vec::new();
+        let mut anchor: Option<DrawOrder> = None;
+        // What was drawn since the anchor batch's snapshot, the anchor's panes included.
+        let mut since: Vec<Bounds<ScaledPixels>> = Vec::new();
+        let mut index = 0;
+        for batch in self.batches() {
+            let PrimitiveBatch::Glass(glasses) = batch else {
+                if anchor.is_some() {
+                    batch.push_drawn_bounds(&mut since);
+                }
+                continue;
+            };
+            let shapes = glasses.iter().map(Glass::shape);
+            match anchor {
+                Some(order) if shapes.clone().all(|s| since.iter().all(|b| !b.intersects(&s))) => {
+                    moves.extend((index..index + glasses.len()).map(|i| (i, order)));
+                }
+                _ => {
+                    anchor = glasses.last().map(|g| g.order);
+                    since.clear();
+                }
+            }
+            since.extend(shapes);
+            index += glasses.len();
+        }
+        if moves.is_empty() {
+            return;
+        }
+        for (i, order) in moves {
+            self.glasses[i].order = order;
+        }
+        // Stable: a joined pane lands after the anchor's own, at the anchor's order.
+        self.glasses.sort_by_key(|glass| glass.order);
     }
 
     #[cfg_attr(
@@ -586,6 +628,34 @@ pub(crate) struct Glass {
     pub time: f32,
     /// Drop shadow outside the pane, 0..1.
     pub shadow: f32,
+}
+
+impl Glass {
+    /// The pane itself, clipped: `bounds` less the margin.
+    fn shape(&self) -> Bounds<ScaledPixels> {
+        self.bounds.dilate(self.margin * -1.0).intersect(&self.content_mask.bounds)
+    }
+}
+
+impl PrimitiveBatch<'_> {
+    /// The clipped area each primitive of this batch may touch.
+    fn push_drawn_bounds(&self, out: &mut Vec<Bounds<ScaledPixels>>) {
+        fn clip(b: Bounds<ScaledPixels>, mask: &ContentMask<ScaledPixels>) -> Bounds<ScaledPixels> {
+            b.intersect(&mask.bounds)
+        }
+        match self {
+            // The shadow shader draws 3 blur radii beyond the shape.
+            PrimitiveBatch::Shadows(s) => out.extend(s.iter().map(|s| clip(s.bounds.dilate(s.blur_radius * 3.0), &s.content_mask))),
+            PrimitiveBatch::Quads(q) => out.extend(q.iter().map(|q| clip(q.bounds, &q.content_mask))),
+            PrimitiveBatch::Paths(p) => out.extend(p.iter().map(|p| clip(p.bounds, &p.content_mask))),
+            PrimitiveBatch::Underlines(u) => out.extend(u.iter().map(|u| clip(u.bounds, &u.content_mask))),
+            PrimitiveBatch::MonochromeSprites { sprites, .. } => out.extend(sprites.iter().map(|s| clip(s.bounds, &s.content_mask))),
+            PrimitiveBatch::PolychromeSprites { sprites, .. } => out.extend(sprites.iter().map(|s| clip(s.bounds, &s.content_mask))),
+            PrimitiveBatch::Surfaces(s) => out.extend(s.iter().map(|s| clip(s.bounds, &s.content_mask))),
+            PrimitiveBatch::Glass(g) => out.extend(g.iter().map(|g| clip(g.bounds, &g.content_mask))),
+            PrimitiveBatch::GlyphGlows { glows, .. } => out.extend(glows.iter().map(|g| clip(g.bounds, &g.content_mask))),
+        }
+    }
 }
 
 impl From<Glass> for Primitive {
