@@ -30,10 +30,13 @@ use std::{cell::Cell, ffi::c_void, mem, ptr, sync::Arc};
 
 /// Frames the GPU finished since the last `take_gpu_frames`: (count, total ms, slowest ms).
 static GPU_FRAMES: Mutex<(u32, f64, f64)> = Mutex::new((0, 0.0, 0.0));
+/// Glass batches (each a full-frame backdrop copy) encoded since the last `take_gpu_frames`.
+static GLASS_BATCHES: Mutex<u32> = Mutex::new(0);
 
-/// The GPU time of the frames finished since the last call, then start counting again.
-pub fn take_gpu_frames() -> (u32, f64, f64) {
-    mem::take(&mut *GPU_FRAMES.lock())
+/// The GPU time of the frames finished since the last call, and the glass batches encoded
+/// meanwhile, then start counting again.
+pub fn take_gpu_frames() -> ((u32, f64, f64), u32) {
+    (mem::take(&mut *GPU_FRAMES.lock()), mem::take(&mut *GLASS_BATCHES.lock()))
 }
 
 // Exported to metal
@@ -626,6 +629,7 @@ impl MetalRenderer {
                     // Glass reads what is under it: close the pass, snapshot, reopen on top.
                     command_encoder.end_encoding();
                     self.snapshot_backdrop(drawable, command_buffer);
+                    *GLASS_BATCHES.lock() += 1;
                     command_encoder = new_command_encoder(
                         command_buffer,
                         drawable,

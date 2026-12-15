@@ -104,12 +104,12 @@ impl Root {
     /// GPU time per frame since the last call, under the look that drew it: what the café scene
     /// and the glass backdrop copies cost. Logged every 10 s and at a look switch.
     fn log_gpu(&mut self) {
-        let (frames, total_ms, max_ms) = gpui::take_gpu_frames();
+        let ((frames, total_ms, max_ms), glass) = gpui::take_gpu_frames();
         let secs = self.gpu_logged.elapsed().as_secs_f64();
         self.gpu_logged = Instant::now();
         if frames > 0 {
             let r = |x: f64| (x * 100.0).round() / 100.0;
-            log("debug", "frame_gpu", json!({"look": self.look, "frames": frames, "fps": r(f64::from(frames) / secs), "mean_ms": r(total_ms / f64::from(frames)), "max_ms": r(max_ms)}));
+            log("debug", "frame_gpu", json!({"look": self.look, "frames": frames, "fps": r(f64::from(frames) / secs), "mean_ms": r(total_ms / f64::from(frames)), "max_ms": r(max_ms), "glass_per_frame": r(f64::from(glass) / f64::from(frames))}));
         }
     }
 
