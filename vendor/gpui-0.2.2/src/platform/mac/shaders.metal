@@ -1546,10 +1546,15 @@ float2 cafe_h22(float2 p) {
   float n = cafe_h21(p);
   return float2(n, cafe_h21(p + n));
 }
+// A lattice corner's hash, its cell index wrapped to -128..127 first: the smoke drifts with the
+// clock, and after a few hours a raw index times the hash's constants keeps only a couple of
+// fractional bits in f32, so the finest grain would coarsen. Each corner wraps alike, so the
+// noise stays continuous across a wrap.
+float cafe_hc(float2 i) { return cafe_h21(i - 256.0 * floor(i / 256.0 + 0.5)); }
 float cafe_noise(float2 p) {
   float2 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(cafe_h21(i), cafe_h21(i + float2(1, 0)), f.x), mix(cafe_h21(i + float2(0, 1)), cafe_h21(i + float2(1, 1)), f.x), f.y);
+  return mix(mix(cafe_hc(i), cafe_hc(i + float2(1, 0)), f.x), mix(cafe_hc(i + float2(0, 1)), cafe_hc(i + float2(1, 1)), f.x), f.y);
 }
 float cafe_fbm(float2 p) {
   float v = 0.0, a = 0.5;

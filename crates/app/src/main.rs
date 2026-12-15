@@ -53,6 +53,8 @@ struct Root {
     rendered: Rc<Cell<bool>>,
     /// Reduce Motion as last read; `None` until the scene first draws.
     reduce: Option<bool>,
+    /// When the GPU frame times were last logged (`log_gpu`).
+    gpu_logged: Instant,
     /// The folder of the session on screen.
     active: PathBuf,
     sessions: HashMap<PathBuf, Session>,
@@ -79,6 +81,7 @@ impl Root {
             ticking: Rc::new(Cell::new(false)),
             rendered: Rc::new(Cell::new(false)),
             reduce: None,
+            gpu_logged: Instant::now(),
             active: root.clone(),
             sessions: HashMap::from([(root, session)]),
         }
@@ -91,9 +94,22 @@ impl Root {
     /// Apply a changed look to the window: its background (the café scene is opaque).
     fn apply_look(&mut self, look: Look, window: &mut Window) {
         if let Some(background) = ambient::look_switch(self.look, look) {
+            self.log_gpu(); // the frames so far belong to the old look
             window.set_background_appearance(background);
             log("info", "look_changed", json!({"look": look}));
             self.look = Some(look);
+        }
+    }
+
+    /// GPU time per frame since the last call, under the look that drew it: what the café scene
+    /// and the glass backdrop copies cost. Logged every 10 s and at a look switch.
+    fn log_gpu(&mut self) {
+        let (frames, total_ms, max_ms) = gpui::take_gpu_frames();
+        let secs = self.gpu_logged.elapsed().as_secs_f64();
+        self.gpu_logged = Instant::now();
+        if frames > 0 {
+            let r = |x: f64| (x * 100.0).round() / 100.0;
+            log("debug", "frame_gpu", json!({"look": self.look, "frames": frames, "fps": r(f64::from(frames) / secs), "mean_ms": r(total_ms / f64::from(frames)), "max_ms": r(max_ms)}));
         }
     }
 
@@ -111,22 +127,32 @@ impl Root {
         cx.set_global(light);
         self.rendered.set(true);
         let period = ambient::tick_period(reduce, window.is_window_active());
-        if period != self.period || (period.is_some() && !self.ticking.get()) {
+        if period != self.period || !self.ticking.get() {
             if period != self.period {
                 log("info", "ambient_rate_changed", json!({"hz": period.map_or(0, |p| 1000 / p.as_millis() as u64)}));
             }
             self.period = period;
-            self.ticking.set(period.is_some());
-            self.ticker = period.map(|every| {
-                let (rendered, ticking) = (self.rendered.clone(), self.ticking.clone());
-                cx.spawn(async move |this, cx| loop {
+            self.ticking.set(true);
+            let (rendered, ticking) = (self.rendered.clone(), self.ticking.clone());
+            self.ticker = Some(match period {
+                Some(every) => cx.spawn(async move |this, cx| loop {
                     cx.background_executor().timer(every).await;
                     // Nothing drawn since the last tick: hidden or minimised. Stop entirely.
                     if !rendered.replace(false) || this.update(cx, |_, cx| cx.notify()).is_err() {
                         ticking.set(false);
                         break;
                     }
-                })
+                }),
+                // Reduce Motion: the scene holds still. Only look at the setting, so turning it
+                // off restarts the clock within a second, not on the next unrelated redraw.
+                None => cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(workspace::REDUCE_POLL).await;
+                    if !gpui::reduce_motion() {
+                        ticking.set(false);
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                        break;
+                    }
+                }),
             });
         }
         light
@@ -238,14 +264,23 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Session { terminal, workspace } = self.shown();
         let (terminal, workspace) = (terminal.clone(), workspace.clone());
+        // The look first: the drawer, modal and map card below branch on it as they are built.
+        let (look, status) = workspace.read_with(cx, |w, _| (w.look(), w.probe_status()));
+        self.apply_look(look, window);
+        if self.gpu_logged.elapsed() >= Duration::from_secs(10) {
+            self.log_gpu();
+        }
+        cx.set_global(ambient::CurrentLook(look));
         let drawer = workspace.update(cx, |w, cx| w.drawer(cx));
         let modal = workspace.update(cx, |w, cx| w.modal(window, cx));
         let map = workspace.update(cx, |w, cx| w.map_card(window, cx));
         let (w1, w2, w3, w4, w5) = (workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone());
-        let (look, status) = workspace.read_with(cx, |w, _| (w.look(), w.probe_status()));
-        self.apply_look(look, window);
-        cx.set_global(ambient::CurrentLook(look));
         let cafe = look == Look::Cafe;
+        if !cafe && self.ticker.is_some() {
+            // No scene, no clock: stop the ticker (it restarts when café comes back).
+            self.ticker = None;
+            self.ticking.set(false);
+        }
         let scene = cafe.then(|| {
             let light = self.ambient_frame(&status, window, cx);
             let params = gpui::AmbientParams { time: light.time, sun: light.sun, fail: light.fail };

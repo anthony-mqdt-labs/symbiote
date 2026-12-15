@@ -35,6 +35,7 @@ mod window_appearance;
 mod accessibility;
 
 pub use accessibility::reduce_motion;
+pub use metal_renderer::take_gpu_frames;
 
 use crate::{DevicePixels, Pixels, Size, px, size};
 use cocoa::{

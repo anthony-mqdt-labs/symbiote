@@ -88,6 +88,8 @@ fn band_neon(t: Tone) -> Option<(u32, bool)> {
 /// Redraw interval while the failing word flickers: the flicker is computed from the clock in
 /// the shader, so ~12 redraws a second are enough (every frame cost 20-30% CPU on neon-banners).
 const SIZZLE_TICK: std::time::Duration = std::time::Duration::from_millis(80);
+/// How often a still flicker or scene checks whether Reduce Motion was turned off.
+pub const REDUCE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Switch for a Settings toggle: flat track, square-ish knob (small radii, per the visual style).
 fn switch(on: bool) -> Div {
@@ -388,7 +390,9 @@ impl WorkspaceView {
             terminal,
             probe_env,
             probe: None,
-            s: UiState::default(),
+            // The look from the config file until the daemon sends the effective config, so a
+            // See-through user doesn't get a café frame at launch.
+            s: UiState { config: symbiote_core::config::load(&symbiote_core::config::path()).unwrap_or_default(), ..Default::default() },
             input: String::new(),
             input_focus: cx.focus_handle(),
             modal: crate::settings::open_by_default().then(|| (Modal::Settings(Section::General), Instant::now())),
@@ -1582,7 +1586,13 @@ impl Render for WorkspaceView {
         if alarm != self.sizzle.is_some() {
             self.sizzle = alarm.then(|| {
                 cx.spawn(async move |this, cx| loop {
-                    cx.background_executor().timer(SIZZLE_TICK).await;
+                    // Under Reduce Motion the flicker is 0: no redraws, only a slow look at the
+                    // setting, so turning it off starts the flicker within a second.
+                    let still = gpui::reduce_motion();
+                    cx.background_executor().timer(if still { REDUCE_POLL } else { SIZZLE_TICK }).await;
+                    if still && gpui::reduce_motion() {
+                        continue;
+                    }
                     if this.update(cx, |_, cx| cx.notify()).is_err() {
                         break;
                     }

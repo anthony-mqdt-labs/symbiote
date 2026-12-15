@@ -28,6 +28,14 @@ use parking_lot::Mutex;
 
 use std::{cell::Cell, ffi::c_void, mem, ptr, sync::Arc};
 
+/// Frames the GPU finished since the last `take_gpu_frames`: (count, total ms, slowest ms).
+static GPU_FRAMES: Mutex<(u32, f64, f64)> = Mutex::new((0, 0.0, 0.0));
+
+/// The GPU time of the frames finished since the last call, then start counting again.
+pub fn take_gpu_frames() -> (u32, f64, f64) {
+    mem::take(&mut *GPU_FRAMES.lock())
+}
+
 // Exported to metal
 pub(crate) type PointF = crate::Point<f32>;
 
@@ -435,10 +443,16 @@ impl MetalRenderer {
                 Ok(command_buffer) => {
                     let instance_buffer_pool = self.instance_buffer_pool.clone();
                     let instance_buffer = Cell::new(Some(instance_buffer));
-                    let block = ConcreteBlock::new(move |_| {
+                    let block = ConcreteBlock::new(move |cb: &metal::CommandBufferRef| {
                         if let Some(instance_buffer) = instance_buffer.take() {
                             instance_buffer_pool.lock().release(instance_buffer);
                         }
+                        // Symbiote: GPU time per frame, for the app's periodic frame log.
+                        let (start, end): (f64, f64) =
+                            unsafe { (msg_send![cb, GPUStartTime], msg_send![cb, GPUEndTime]) };
+                        let ms = (end - start).max(0.0) * 1000.0;
+                        let mut f = GPU_FRAMES.lock();
+                        *f = (f.0 + 1, f.1 + ms, f.2.max(ms));
                     });
                     let block = block.copy();
                     command_buffer.add_completed_handler(&block);
@@ -490,6 +504,11 @@ impl MetalRenderer {
 
         if let Some(params) = scene.ambient {
             self.render_ambient(params, viewport_size, command_buffer);
+        } else if self.ambient_texture.is_some() {
+            // The look without the scene: free its texture (a frame in flight keeps its own
+            // reference; command buffers retain what they use).
+            self.ambient_texture = None;
+            self.ambient_drawn = None;
         }
 
         let mut command_encoder = new_command_encoder(

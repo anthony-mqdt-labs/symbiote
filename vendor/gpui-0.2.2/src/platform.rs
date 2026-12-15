@@ -78,7 +78,7 @@ pub(crate) use linux::*;
 pub(crate) use mac::*;
 pub use semantic_version::SemanticVersion;
 #[cfg(target_os = "macos")]
-pub use mac::reduce_motion;
+pub use mac::{reduce_motion, take_gpu_frames};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use test::*;
 #[cfg(target_os = "windows")]
