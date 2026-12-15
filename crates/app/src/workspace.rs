@@ -88,6 +88,9 @@ fn band_neon(t: Tone) -> Option<(u32, bool)> {
 /// Redraw interval while the failing word flickers: the flicker is computed from the clock in
 /// the shader, so ~12 redraws a second are enough (every frame cost 20-30% CPU on neon-banners).
 const SIZZLE_TICK: std::time::Duration = std::time::Duration::from_millis(80);
+/// Below this window height the task card drops what repeats or can wait (Next:, files, Part)
+/// and tightens, so a slice still fits at the 1120×640 minimum (replay gallery, 2026-12-14).
+const SHORT_H: f32 = 760.0;
 /// How often a still flicker or scene checks whether Reduce Motion was turned off.
 pub const REDUCE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -625,7 +628,7 @@ impl WorkspaceView {
         }
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    fn header(&self, short: bool, cx: &mut Context<Self>) -> Div {
         let settings_on = matches!(self.modal, Some((Modal::Settings(_), _)));
         let gear = button("settings-toggle", "⚙", if settings_on { TEXT } else { DIM }).on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Settings(Section::General), window, cx)));
         div()
@@ -633,7 +636,8 @@ impl WorkspaceView {
             .items_center()
             .justify_between()
             .px_3()
-            .py_2()
+            .when(short, |d| d.py_1())
+            .when(!short, |d| d.py_2())
             .child(div().flex().items_center().gap_2().child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)))
             .child(gear)
     }
@@ -1212,15 +1216,16 @@ impl WorkspaceView {
 
     /// Under the status band: anchor, the goal, "Next:", the progress row (steps, then checks as
     /// steps), check output, then the quiet lines (files, part, reviews, notices).
-    fn task_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn task_section(&self, short: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.s.view_task(Instant::now())?;
-        let mut c = div().flex().flex_col().gap_2();
+        // Short windows: tighter, and "Next:" goes (the progress row marks the same step ●).
+        let mut c = div().flex().flex_col().when(short, |d| d.gap_1()).when(!short, |d| d.gap_2());
         if let Some(a) = t.anchor {
             c = c.child(div().flex().flex_col().p_2().rounded_md().border_1().border_color(rgb(RULE)).children(a.into_iter().map(|l| div().child(l))));
         }
         if let Some(s) = &t.slice {
             c = c.child(div().text_size(px(MD)).font_weight(FontWeight::BOLD).child(s.title.clone()));
-            if let Some(n) = &s.next {
+            if let Some(n) = s.next.as_ref().filter(|_| !short) {
                 c = c.child(crate::markdown::styled(n, TEXT, cx));
             }
             if let Some(h) = s.show_hint.clone() {
@@ -1248,7 +1253,7 @@ impl WorkspaceView {
                     c = c.child(mono_block(o));
                 }
             }
-            if let Some(f) = &s.files {
+            if let Some(f) = s.files.as_ref().filter(|_| !short) {
                 c = c.child(div().text_color(rgb(DIM)).font_family(MONO).text_xs().child(f.clone()));
             }
         }
@@ -1262,7 +1267,7 @@ impl WorkspaceView {
             c = c.child(q);
         }
         let quiet: Vec<String> = t.part.into_iter().chain(t.reviews).collect();
-        if !quiet.is_empty() {
+        if !quiet.is_empty() && !short {
             c = c.child(div().text_color(rgb(DIM)).child(quiet.join(" · ")));
         }
         Some(c.into_any_element())
@@ -1576,7 +1581,8 @@ impl Render for WorkspaceView {
         let cafe = effects::is_cafe(cx);
         // See-through: the pane is translucent, the desktop's blur shows through it (main.rs
         // `Blurred`). Café: no fill of its own; each part below floats as its own glass slab.
-        let mut head = div().flex().flex_col().child(self.header(cx));
+        let short = f32::from(window.viewport_size().height) < SHORT_H;
+        let mut head = div().flex().flex_col().child(self.header(short, cx));
         if let Some(message) = self.s.view_connection() {
             // Daemon down: a quiet amber notice under the header.
             head = head.child(div().mx_3().mb_2().px_3().py_2().rounded(px(3.0)).border_1().border_color(rgba_of(AMBER, 0.45)).bg(rgba_of(AMBER, 0.10)).text_color(rgb(AMBER)).child(message));
@@ -1609,12 +1615,14 @@ impl Render for WorkspaceView {
             .flex_1()
             .min_h_0()
             .gap_4()
-            .p_3()
+            .px_3()
+            .when(short, |d| d.pt_2().pb_1())
+            .when(!short, |d| d.py_3())
             .overflow_y_scroll()
             .track_scroll(&self.middle_scroll)
             .child(overflow_probe("middle", self.middle_scroll.clone(), self.overflowing[0].clone()))
             .children(self.picker_cta(cx))
-            .children(self.task_section(cx));
+            .children(self.task_section(short, cx));
         let (glossary, focus) = (self.glossary_strip(cx), self.focus_region(window, cx));
         let root = div().id("workspace").flex().flex_col().size_full().text_color(rgb(TEXT)).text_size(px(SM));
         if !cafe {
