@@ -593,7 +593,10 @@ impl UiState {
             if !self.probe.click(status, now) {
                 return false;
             }
-            self.drawer.arrived(DrawerTab::Probe, PROBE_KEY);
+            // A sandboxed run has no shell to show: its result is on the band alone.
+            if !self.tasks.as_ref().is_some_and(|t| t.sandboxed) {
+                self.drawer.arrived(DrawerTab::Probe, PROBE_KEY);
+            }
         }
         if let Some(tab) = button_tab(msg) {
             self.drawer.open(tab);

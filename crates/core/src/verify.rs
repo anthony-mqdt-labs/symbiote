@@ -4,7 +4,7 @@
 //! detached git worktree (or a plain copy when the workspace has no commits).
 
 use crate::model::Slice;
-use crate::track::{apply_wire, copy_overlay, tree, Track};
+use crate::track::{apply_wire, copy_overlay, is_jit_dir, tree, Track};
 use crate::util::{log, now_ms};
 use serde_json::json;
 use std::fs;
@@ -37,14 +37,31 @@ pub fn augmented_path() -> String {
 }
 
 /// Run a slice-defined command (`probe_cmd` / `static_checks`) through `/bin/sh -c`.
-/// Own process group so a timeout kills the whole tree (go test → test binary).
 pub fn run_shell(cmd: &str, cwd: &Path, timeout: Duration) -> RunOut {
+    let mut c = Command::new("/bin/sh");
+    c.arg("-c").arg(cmd).current_dir(cwd).env("PATH", augmented_path());
+    run_command(c, timeout)
+}
+
+/// `run_shell` for a slice of the track in `track_dir`: model-written (JIT) lessons run in the
+/// sandbox, or not at all if there is none.
+pub fn run_lesson(track_dir: &Path, cmd: &str, cwd: &Path, timeout: Duration) -> RunOut {
+    if !is_jit_dir(track_dir) {
+        return run_shell(cmd, cwd, timeout);
+    }
+    match crate::sandbox::shell(cmd, cwd, &augmented_path()) {
+        Ok(mut s) => run_command(std::mem::replace(&mut s.command, Command::new("true")), timeout),
+        Err(e) => {
+            log("error", "sandbox_unavailable", json!({"message": e}));
+            RunOut { exit: -1, output: format!("error: sandbox unavailable, so the lesson's code was not run: {e}"), timed_out: false, duration_ms: 0 }
+        }
+    }
+}
+
+/// Own process group so a timeout kills the whole tree (go test → test binary).
+fn run_command(mut command: Command, timeout: Duration) -> RunOut {
     let start = Instant::now();
-    let child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(cmd)
-        .current_dir(cwd)
-        .env("PATH", augmented_path())
+    let child = command
         .env("NO_COLOR", "1")
         .env("CARGO_TERM_COLOR", "never")
         .stdin(Stdio::null())
@@ -261,23 +278,23 @@ pub fn gate(root: &Path, track: &Track, slice: &Slice) -> Result<GateReport, Str
     let iso = isolate(root, &slice.id)?;
     copy_overlay(&sdir.join("files"), &iso.path)?;
     apply_wire(slice, &iso.path)?;
-    let red = run_shell(&slice.probe_cmd, &iso.path, PROBE_TIMEOUT);
+    let red = run_lesson(&track.dir, &slice.probe_cmd, &iso.path, PROBE_TIMEOUT);
     classify_red(&slice.probe_cmd, &red).map_err(|e| format!("red gate: {e}"))?;
     if tree(&sdir.join("solution")).is_empty() {
         return Err("green gate: slice has no reference solution".into());
     }
     copy_overlay(&sdir.join("solution"), &iso.path)?;
-    let green = run_shell(&slice.probe_cmd, &iso.path, PROBE_TIMEOUT);
+    let green = run_lesson(&track.dir, &slice.probe_cmd, &iso.path, PROBE_TIMEOUT);
     if green.exit != 0 {
         return Err(format!("green gate: reference solution fails probe:\n{}", failure_excerpt(&green.output)));
     }
     for check in &slice.static_checks {
-        let r = run_shell(check, &iso.path, PROBE_TIMEOUT);
+        let r = run_lesson(&track.dir, check, &iso.path, PROBE_TIMEOUT);
         if r.exit != 0 {
             return Err(format!("green gate: static check `{check}` fails on reference:\n{}", failure_excerpt(&r.output)));
         }
     }
-    log("info", "verify_gate_pass", json!({"slice_id": slice.id, "red_ms": red.duration_ms, "green_ms": green.duration_ms}));
+    log("info", "verify_gate_pass", json!({"slice_id": slice.id, "sandboxed": is_jit_dir(&track.dir), "red_ms": red.duration_ms, "green_ms": green.duration_ms}));
     Ok(GateReport { red_excerpt: failure_excerpt(&red.output), red_ms: red.duration_ms, green_ms: green.duration_ms })
 }
 

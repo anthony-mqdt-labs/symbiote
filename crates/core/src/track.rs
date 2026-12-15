@@ -121,14 +121,20 @@ const JIT_STATIC_CHECKS: [&str; 5] = ["go vet ./...", "test -z \"$(gofmt -l . | 
 pub fn jit_command_rules() -> String {
     let checks: Vec<String> = JIT_STATIC_CHECKS.iter().map(|c| serde_json::to_string(c).unwrap_or_default()).collect();
     format!(
-        "probe_cmd is `go test`, `cargo test` or `bun test` followed only by plain arguments (no quotes, pipes or shell syntax). static_checks is empty or uses only these exact strings, copied verbatim: {}.",
+        "probe_cmd is `go test`, `cargo test` or `bun test` followed only by plain arguments (no quotes, pipes or shell syntax). static_checks is empty or uses only these exact strings, copied verbatim: {}. Tests run in a sandbox: no network, not even localhost (no HTTP servers), no dependencies to download, and files may be written only to a temp directory.",
         checks.join(", ")
     )
 }
 
+/// Is this a model-written (JIT) track, compiled under a project's `.symbiote/jit/`?
+pub fn is_jit_dir(dir: &Path) -> bool {
+    let parts: Vec<_> = dir.components().map(|c| c.as_os_str()).collect();
+    parts.windows(2).any(|w| w[0] == ".symbiote" && w[1] == "jit")
+}
+
 /// JIT slice commands come from model output and run via `sh -c`, so they must be a known
 /// test runner with plain arguments (no shell syntax). The test *code* still runs: the gate
-/// executes generated tests by design.
+/// executes generated tests by design, in `sandbox`.
 pub fn jit_commands_ok(s: &Slice) -> Result<(), String> {
     let probe = regex::Regex::new(r"^(go test|cargo test|bun test)( [A-Za-z0-9_./=:,-]+)*$").expect("static regex");
     if !probe.is_match(&s.probe_cmd) {

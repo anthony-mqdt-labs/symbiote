@@ -609,8 +609,12 @@ impl WorkspaceView {
     /// Run probe: types the probe into the Probe session, spawning it on first use (same env and
     /// hooks as the learner's shell, cwd = project root), so the daemon sees the run through the
     /// zsh hook. Never focuses that shell, opens the drawer or touches the learner's terminal. If
-    /// the session has no PTY, the daemon runs the probe itself (`ClientMsg::RunProbe`).
+    /// the session has no PTY, or the lesson is model-written (it must run in the daemon's
+    /// sandbox), the daemon runs the probe itself (`ClientMsg::RunProbe`).
     fn run_probe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.s.tasks.as_ref().is_some_and(|t| t.sandboxed) {
+            return self.send(ClientMsg::RunProbe);
+        }
         let Some(cmd) = self.s.tasks.as_ref().map(|t| t.probe_cmd.clone()).filter(|c| !c.is_empty()) else { return };
         let probe = match &self.probe {
             Some(p) => p.clone(),

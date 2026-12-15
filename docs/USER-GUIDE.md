@@ -60,6 +60,12 @@ courses the assistant builds for you. Type what you want to build in **New cours
 Enter: Symbiote makes a fresh folder for it (`~/Symbiote/<your-words>/`, never reusing one) and
 opens it, and the assistant generates the course there. This needs a connected assistant.
 
+The assistant writes the tests in these courses, so Symbiote runs them in a sandbox: no network,
+no access to your other files, and no changes to your project beyond build output. **Run probe**
+uses the sandbox and shows the result on the band, not in the Probe tab. A test command you type
+in your own terminal runs normally, with your full permissions. Lessons can only use packages you
+already have installed. The tracks that come with Symbiote run without the sandbox.
+
 Each course has **Open**, **Rename** (Enter saves), **Show in Finder**, **Start over** (archives
 this attempt and starts the same description in a new folder) and **Archive**. Archive hides a
 course from Choose Track; its folder and files stay where they are, and **Restore** under

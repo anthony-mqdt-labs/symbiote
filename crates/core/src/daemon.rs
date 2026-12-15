@@ -964,6 +964,7 @@ impl Daemon {
             anchor: self.anchor.clone(),
             notice: self.notice.clone(),
             lsp_errors: self.lsp.iter().map(|(p, n)| format!("{p}: {n} error{}", if *n == 1 { "" } else { "s" })).collect(),
+            sandboxed: self.is_jit(),
         }
     }
 
@@ -1084,9 +1085,9 @@ impl Daemon {
         let story = self.store.latest_story().unwrap_or_else(|| "(no stories yet)".into());
         self.anchor = Some(format!("{goal}\n{story}\n{}", slice.target_files.first().cloned().unwrap_or_default()));
         if let Some(cmd) = self.st.last_green_probe_cmd.clone() {
-            let root = self.root.clone();
+            let (root, dir) = (self.root.clone(), self.track_dir());
             self.spawn(move || {
-                let r = verify::run_shell(&cmd, &root, verify::PROBE_TIMEOUT);
+                let r = verify::run_lesson(&dir, &cmd, &root, verify::PROBE_TIMEOUT);
                 Msg::Probe(ProbeResult { excerpt: verify::failure_excerpt(&r.output), cmd, exit: r.exit, duration_ms: r.duration_ms, source: "cold_return" })
             });
         }
@@ -1204,8 +1205,12 @@ impl Daemon {
         self.materialize(next);
     }
 
+    fn track_dir(&self) -> PathBuf {
+        PathBuf::from(self.st.track_dir.clone().unwrap_or_default())
+    }
+
     fn is_jit(&self) -> bool {
-        self.st.track_dir.as_deref().is_some_and(|d| d.contains("/.symbiote/jit/"))
+        self.st.track_dir.as_deref().is_some_and(|d| track::is_jit_dir(Path::new(d)))
     }
 
     fn track_done(&mut self) {
@@ -1316,9 +1321,9 @@ impl Daemon {
         let Some(cmd) = self.slice().map(|s| s.probe_cmd.clone()) else { return };
         self.probe_running = true;
         self.push_tasks();
-        let root = self.root.clone();
+        let (root, dir) = (self.root.clone(), self.track_dir());
         self.spawn(move || {
-            let r = verify::run_shell(&cmd, &root, verify::PROBE_TIMEOUT);
+            let r = verify::run_lesson(&dir, &cmd, &root, verify::PROBE_TIMEOUT);
             Msg::Probe(ProbeResult { excerpt: if r.exit == 0 { String::new() } else { verify::failure_excerpt(&r.output) }, cmd, exit: r.exit, duration_ms: r.duration_ms, source })
         });
     }
@@ -1431,13 +1436,13 @@ impl Daemon {
         for c in &mut self.st.static_status {
             c.status = "running".into();
         }
-        let root = self.root.clone();
+        let (root, dir) = (self.root.clone(), self.track_dir());
         self.spawn(move || {
             Msg::Static(
                 checks
                     .iter()
                     .map(|cmd| {
-                        let r = verify::run_shell(cmd, &root, verify::PROBE_TIMEOUT);
+                        let r = verify::run_lesson(&dir, cmd, &root, verify::PROBE_TIMEOUT);
                         CheckStatus { cmd: cmd.clone(), status: if r.exit == 0 { "pass" } else { "fail" }.into(), output_head: check_output(cmd, r.exit, &r.output) }
                     })
                     .collect(),

@@ -449,6 +449,9 @@ pub struct TasksView {
     /// Neovim LSP errors per file, before save/test (Layer 2). Empty without Neovim.
     #[serde(default)]
     pub lsp_errors: Vec<String>,
+    /// Model-written lesson: the daemon runs the probe in its sandbox, never a shell.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandboxed: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

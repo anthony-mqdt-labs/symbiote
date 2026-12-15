@@ -52,7 +52,7 @@ fn type_names() -> Vec<&'static str> {
         names!(variant UiMsg::ConfigChanged { config }),
         names!(variant UiMsg::ControlResult { req_id, ok, error, config }),
         names!(variant UiMsg::PushAid { aid }),
-        names!(struct TasksView { capstone, ring, ring_name, slice_id, goal, target_files, probe_cmd, probe_status, static_checks, steps, due_items, open_misconceptions, hint, stderr_pointer, lesson, anchor, notice, lsp_errors }),
+        names!(struct TasksView { capstone, ring, ring_name, slice_id, goal, target_files, probe_cmd, probe_status, static_checks, steps, due_items, open_misconceptions, hint, stderr_pointer, lesson, anchor, notice, lsp_errors, sandboxed }),
         names!(struct Step { text, done }),
         names!(struct CheckStatus { cmd, status, output_head }),
         names!(struct GlossaryView { terms, trigger_words, say_this_not_that, story }),
@@ -140,8 +140,9 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     // ── Status band ──
     e("TasksView.probe_status", "Status band", "The band, a light tint of its colour, and its word lit as neon: Failing (red, flickering), Passing (green), Running / Verifying (amber), Not run yet (plain grey); drives the quiz pointer", Wired(&["match t.probe_status.as_str()", "band_colors(band.tone)", "effects::neon_text(band.status, color, alarm, ", "rgba_of(fill, BAND_TINT)", "quiz_pointer(&t.probe_status"])),
     e("TasksView.probe_cmd", "Status band", "Probe command on the band (monospace), with \"Copy\" beside it; Run probe types it into the Probe session", Wired(&["has_slice.then(|| t.probe_cmd.clone())", "if let Some(probe) = band.probe_cmd", "t.run_in_background(&cmd"])),
+    e("TasksView.sandboxed", "Status band", "Model-written lesson", Internal("picks who runs the probe: the daemon in its sandbox, not the Probe shell; the result shows on the band as usual")),
     e("TasksView.stderr_pointer", "Status band", "Monospace error excerpt at the bottom of the band", Wired(&["stderr_pointer: t.stderr_pointer.clone()", "if let Some(p) = &band.stderr_pointer"])),
-    e("ClientMsg.RunProbe", "Status band", "\"Run probe\" button on the band's first line: runs the probe in the Probe session (a second shell with the same zsh hooks, spawned on first use, shown in the drawer's Probe tab), which the daemon sees through the hook. The learner's terminal, focus and drawer are untouched; the Probe tab gets a dot. \"Running…\" (ignored) until the daemon picks the run up, and while the band is Running / Verifying. RunProbe itself is sent only when that shell can't open a PTY", Wired(&["msg: ClientMsg::RunProbe", "self.action(band.run", "ClientMsg::RunProbe => this.run_probe(window, cx)", "self.send(ClientMsg::RunProbe)", "TerminalView::new(root, env, false", "self.drawer.arrived(DrawerTab::Probe, PROBE_KEY)", "self.probe.busy("])),
+    e("ClientMsg.RunProbe", "Status band", "\"Run probe\" button on the band's first line: runs the probe in the Probe session (a second shell with the same zsh hooks, spawned on first use, shown in the drawer's Probe tab), which the daemon sees through the hook. The learner's terminal, focus and drawer are untouched; the Probe tab gets a dot. \"Running…\" (ignored) until the daemon picks the run up, and while the band is Running / Verifying. RunProbe itself is sent only when that shell can't open a PTY, or for a model-written lesson (the daemon sandboxes it)", Wired(&["msg: ClientMsg::RunProbe", "self.action(band.run", "ClientMsg::RunProbe => this.run_probe(window, cx)", "self.send(ClientMsg::RunProbe)", "TerminalView::new(root, env, false", "self.drawer.arrived(DrawerTab::Probe, PROBE_KEY)", "self.probe.busy("])),
     // ── Task ──
     e("UiMsg.SetTasks", "Task", "Status band and task under it (replace the picker)", Wired(&["UiMsg::SetTasks(t)"])),
     e("TasksView.capstone", "Task", "Quiet \"Part N · name · capstone\" line", Wired(&["t.ring + 1, t.ring_name, t.capstone"])),

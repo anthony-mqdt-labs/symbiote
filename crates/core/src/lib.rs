@@ -9,6 +9,7 @@ pub mod graph;
 pub mod home;
 pub mod llm;
 pub mod model;
+pub mod sandbox;
 pub mod shell;
 pub mod srs;
 pub mod store;
