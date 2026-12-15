@@ -5,7 +5,8 @@
 //! environment (it can hold API keys).
 //!
 //! The shared toolchain caches stay read-only and the project's `.git` and `.symbiote` are never
-//! writable: either would let a test plant code that later runs outside the sandbox.
+//! writable: either would let a test plant code that later runs outside the sandbox. Nor can a
+//! test leave a link in the project: the daemon, which is not sandboxed, would follow it.
 //!
 //! Fails closed: without `sandbox-exec` (deprecated by Apple, present in macOS 27) nothing runs.
 
@@ -34,16 +35,19 @@ const PROFILE: &str = r#"(version 1)
 (allow file-read-metadata (subpath (param "HOME")))
 (allow file-read*
   (subpath (param "CWD")) (subpath (param "TMP")) (subpath (param "GOCACHE"))
-  (subpath (string-append (param "HOME") "/.cargo"))
+  (subpath (string-append (param "HOME") "/.cargo/bin"))
+  (subpath (string-append (param "HOME") "/.cargo/registry"))
+  (subpath (string-append (param "HOME") "/.cargo/git"))
   (subpath (string-append (param "HOME") "/.rustup"))
-  (subpath (string-append (param "HOME") "/go"))
+  (subpath (string-append (param "HOME") "/go/bin"))
+  (subpath (string-append (param "HOME") "/go/pkg/mod"))
   (subpath (string-append (param "HOME") "/.bun")))
-(deny file-read* (regex #"/\.cargo/credentials(\.toml)?$"))
 (deny file-write*)
 (allow file-write*
   (subpath (param "TMP")) (subpath (param "GOCACHE"))
   (subpath (string-append (param "CWD") "/target"))
   (literal (string-append (param "CWD") "/Cargo.lock")))
+(deny file-write-create (require-all (subpath (param "CWD")) (vnode-type SYMLINK)))
 (allow file-write*
   (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/tty")
   (literal "/dev/dtracehelper") (subpath "/dev/fd"))
@@ -82,6 +86,13 @@ fn shell_in(home: &Path, cmd: &str, cwd: &Path, path: &str) -> Result<Sandboxed,
         fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
     let (tmp, cache) = (real(&tmp)?, real(&cache)?);
+    // Cargo's home is a fresh one with only the downloaded packages linked in: the real one's
+    // config and credentials can hold registry tokens.
+    let cargo_home = tmp.join("cargo-home");
+    fs::create_dir(&cargo_home).map_err(|e| e.to_string())?;
+    for d in ["registry", "git"] {
+        std::os::unix::fs::symlink(home.join(".cargo").join(d), cargo_home.join(d)).map_err(|e| e.to_string())?;
+    }
     if cwd.join("Cargo.toml").is_file() {
         // Cargo makes `target` through a sibling temp dir, which the profile denies. A `target`
         // that is a link would move the writable area, so only a real directory is used.
@@ -110,9 +121,12 @@ fn shell_in(home: &Path, cmd: &str, cwd: &Path, path: &str) -> Result<Sandboxed,
         .env("LANG", "en_US.UTF-8")
         // Offline: use what is installed, and say so at once instead of timing out.
         .env("GOCACHE", &cache)
+        .env("GOENV", "off")
         .env("GOPROXY", "off")
         .env("GOTOOLCHAIN", "local")
         .env("GOTELEMETRY", "off")
+        .env("CARGO_HOME", &cargo_home)
+        .env("RUSTUP_HOME", home.join(".rustup"))
         .env("CARGO_NET_OFFLINE", "true");
     Ok(Sandboxed { command: c, tmp })
 }
@@ -128,7 +142,7 @@ mod tests {
         for d in [".ssh", ".cargo", "Symbiote/custom/.git/hooks", "Symbiote/custom/.symbiote/shell", "Symbiote/other"] {
             fs::create_dir_all(home.join(d)).unwrap();
         }
-        for f in [".ssh/id", ".cargo/credentials.toml", "Symbiote/other/notes"] {
+        for f in [".ssh/id", ".cargo/credentials.toml", ".cargo/config.toml", "Symbiote/other/notes"] {
             fs::write(home.join(f), "CANARY").unwrap();
         }
         fs::write(cwd.join("a.txt"), "project").unwrap();
@@ -148,6 +162,7 @@ mod tests {
         for cmd in [
             "cat ~/.ssh/id",
             "cat ~/.cargo/credentials.toml",
+            "cat ~/.cargo/config.toml",
             "cat ../other/notes",
             "ln -s ~/.ssh/id $TMPDIR/l && cat $TMPDIR/l",
             "ln ~/.ssh/id $TMPDIR/h && cat $TMPDIR/h",
@@ -168,6 +183,23 @@ mod tests {
             assert!(!ok, "{f}: {out}");
             assert!(!fs::read_to_string(cwd.join(f)).unwrap_or_default().contains("pwned"), "{f}");
         }
+        // Links the daemon (or a later write) would follow out of the writable area.
+        fs::write(cwd.join(".git/hooks/post-commit"), "mine").unwrap();
+        for cmd in [
+            "rm -f Cargo.lock; ln -s ~/.ssh/id Cargo.lock",
+            "ln -s ~/.ssh target/l",
+            "ln -s ~/.ssh/id $TMPDIR/l; rm -f Cargo.lock; mv $TMPDIR/l Cargo.lock",
+            "ln a.txt target/h && echo pwned > target/h",
+            "ln .git/hooks/post-commit target/g && echo pwned > target/g",
+        ] {
+            let (ok, out) = run(&h, &cwd, cmd);
+            assert!(!ok, "{cmd}: {out}");
+            for p in ["Cargo.lock", "target/l"] {
+                assert!(!fs::symlink_metadata(cwd.join(p)).is_ok_and(|m| m.is_symlink()), "{cmd} left a link at {p}");
+            }
+        }
+        assert_eq!(fs::read_to_string(cwd.join("a.txt")).unwrap(), "project");
+        assert_eq!(fs::read_to_string(cwd.join(".git/hooks/post-commit")).unwrap(), "mine");
         fs::remove_dir_all(cwd.join("target")).unwrap();
         std::os::unix::fs::symlink(h.join(".ssh"), cwd.join("target")).unwrap();
         assert!(shell_in(&h, "true", &cwd, "/bin").is_err(), "a linked target must not widen the writable area");

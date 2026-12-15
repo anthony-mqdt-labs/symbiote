@@ -232,7 +232,13 @@ pub fn isolate(root: &Path, id: &str) -> Result<Isolated, String> {
                 continue;
             }
             let (from, to) = (root.join(&rel), path.join(&rel));
-            if from.is_file() {
+            if let Ok(dest) = fs::read_link(&from) {
+                // Keep a link a link: copying what it points at would bring files from outside
+                // the project into a folder sandboxed code can read.
+                fs::create_dir_all(to.parent().unwrap_or(&path)).map_err(|e| e.to_string())?;
+                let _ = fs::remove_file(&to);
+                std::os::unix::fs::symlink(dest, &to).map_err(|e| e.to_string())?;
+            } else if from.is_file() {
                 fs::create_dir_all(to.parent().unwrap_or(&path)).map_err(|e| e.to_string())?;
                 fs::copy(&from, &to).map_err(|e| e.to_string())?;
             } else {

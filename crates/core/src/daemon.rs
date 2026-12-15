@@ -2069,6 +2069,10 @@ mod tests {
         assert_eq!(finder_fallback(Path::new("/"), Some(Path::new(""))), None, "empty HOME is not a home");
     }
 
+        // Hidden files configure tools that run outside the sandbox (.git/hooks, .cargo/config.toml).
+        if p.split('/').any(|c| c.starts_with('.') && c != ".gitignore") {
+            return Err(format!("{p}: hidden files are not allowed"));
+        }
     use super::*;
 
     fn check(status: &str, out: &str) -> CheckStatus {
@@ -2099,3 +2103,14 @@ mod tests {
         assert_ne!(a, review_key(&[check("fail", "queue/other.go")]), "a different failure is reviewed");
     }
 }
+    #[test]
+    fn a_generated_lesson_may_not_ship_hidden_files() {
+        let dir = std::env::temp_dir().join(format!("sym-jit-hidden-{}", std::process::id()));
+        for p in [".git/hooks/pre-commit", ".cargo/config.toml", "a/.envrc", ".symbiote/shell/.zshrc"] {
+            assert!(write_files(&dir, &json!({p: "x"})).is_err(), "{p}");
+            assert!(!dir.join(p).exists());
+        }
+        assert!(write_files(&dir, &json!({".gitignore": "target", "queue/a.go": "x"})).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
