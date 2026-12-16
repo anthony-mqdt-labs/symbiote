@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="street" x1="0" y1="0" x2=".15" y2="1">
+      <stop offset="0" stop-color="#04050A"/>
+      <stop offset=".6" stop-color="#06080D"/>
+      <stop offset="1" stop-color="#0A0E13"/>
+    </linearGradient>
+    <radialGradient id="smoke" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#0D333D" stop-opacity=".85"/>
+      <stop offset=".5" stop-color="#0B2430" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#0B2430" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="haze" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FF9947" stop-opacity=".12"/>
+      <stop offset=".5" stop-color="#FF9947" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#FF9947" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sign" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FF544D" stop-opacity=".16"/>
+      <stop offset=".6" stop-color="#FF544D" stop-opacity=".14"/>
+      <stop offset=".88" stop-color="#FF7C76" stop-opacity=".50"/>
+      <stop offset="1" stop-color="#FF7C76" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lampWarm" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FFB060" stop-opacity=".18"/>
+      <stop offset=".6" stop-color="#FFB060" stop-opacity=".16"/>
+      <stop offset=".88" stop-color="#FFD3A0" stop-opacity=".50"/>
+      <stop offset="1" stop-color="#FFD3A0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lampCool" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#CFE4FF" stop-opacity=".12"/>
+      <stop offset=".6" stop-color="#CFE4FF" stop-opacity=".12"/>
+      <stop offset=".88" stop-color="#EAF4FF" stop-opacity=".44"/>
+      <stop offset="1" stop-color="#EAF4FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="beam" gradientUnits="userSpaceOnUse" x1="80" y1="80" x2="960" y2="940">
+      <stop offset="0" stop-color="#FFBE80" stop-opacity=".50"/>
+      <stop offset=".35" stop-color="#FFA55C" stop-opacity=".24"/>
+      <stop offset=".8" stop-color="#FF9947" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#FF9947" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="frame" x1="0" y1="0" x2=".3" y2="1">
+      <stop offset="0" stop-color="#F3F1EA"/>
+      <stop offset="1" stop-color="#DADAD4"/>
+    </linearGradient>
+    <filter id="blurS" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="blurM" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter>
+    <filter id="blurL" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="20"/></filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#street)"/>
+  <ellipse cx="330" cy="900" rx="560" ry="240" fill="url(#haze)"/>
+  <ellipse cx="880" cy="800" rx="380" ry="300" fill="url(#smoke)"/>
+
+  <!-- the street, seen through the panes -->
+  <g filter="url(#blurS)">
+    <circle cx="650" cy="300" r="86" fill="url(#sign)"/>
+    <circle cx="650" cy="300" r="86" fill="none" stroke="#FF7C76" stroke-opacity=".46" stroke-width="12"/>
+    <circle cx="290" cy="700" r="118" fill="url(#lampWarm)"/>
+    <circle cx="290" cy="700" r="118" fill="none" stroke="#FFC489" stroke-opacity=".40" stroke-width="13"/>
+    <circle cx="720" cy="720" r="64" fill="url(#lampCool)" opacity=".8"/>
+    <circle cx="720" cy="720" r="64" fill="none" stroke="#DCEBFF" stroke-opacity=".28" stroke-width="9"/>
+  </g>
+
+  <!-- the sunbeam in the alley -->
+  <g transform="rotate(41 512 512)">
+    <g filter="url(#blurL)">
+      <rect x="-360" y="300" width="1760" height="130" fill="url(#beam)" opacity=".5"/>
+    </g>
+    <g filter="url(#blurM)">
+      <rect x="-360" y="352" width="1760" height="22" fill="url(#beam)"/>
+      <rect x="-360" y="440" width="1760" height="9" fill="url(#beam)" opacity=".6"/>
+    </g>
+  </g>
+
+  <!-- the window: a flat frame and one hard mullion -->
+  <g fill="none" stroke-linejoin="round">
+    <rect x="120" y="120" width="800" height="800" rx="16" stroke="#5E6462" stroke-width="48" transform="translate(5 6)" opacity=".45"/>
+    <rect x="120" y="120" width="800" height="800" rx="16" stroke="#FFF3DE" stroke-width="52" transform="translate(-5 -6)"/>
+    <rect x="120" y="120" width="800" height="800" rx="16" stroke="url(#frame)" stroke-width="48"/>
+    <rect x="493" y="120" width="38" height="800" stroke="url(#frame)" stroke-width="38" stroke-linejoin="miter"/>
+  </g>
+
+  <!-- the terminal, as a neon tube behind the glass -->
+  <g>
+    <circle cx="290" cy="330" r="96" fill="#73FF9E" opacity=".14" filter="url(#blurM)"/>
+    <g filter="url(#blurS)" fill="none" stroke="#73FF9E" stroke-width="30" stroke-linecap="square" stroke-linejoin="miter" opacity=".8">
+      <path d="M 228 286 L 300 330 L 228 374"/>
+      <path d="M 320 374 L 400 374"/>
+    </g>
+    <g fill="none" stroke-linecap="square" stroke-linejoin="miter">
+      <path d="M 228 286 L 300 330 L 228 374" stroke="#A8F5C2" stroke-width="16"/>
+      <path d="M 320 374 L 400 374" stroke="#A8F5C2" stroke-width="16"/>
+      <path d="M 228 286 L 300 330 L 228 374" stroke="#EEFFF3" stroke-width="5"/>
+      <path d="M 320 374 L 400 374" stroke="#EEFFF3" stroke-width="5"/>
+    </g>
+  </g>
+</svg>

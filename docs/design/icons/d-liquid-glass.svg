@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- teal -> orange, the Café Window pair: smoke and sun -->
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0FA3B0"/>
+      <stop offset=".34" stop-color="#0C6C7A"/>
+      <stop offset=".58" stop-color="#14303C"/>
+      <stop offset=".78" stop-color="#8A4520"/>
+      <stop offset="1" stop-color="#FF9A3D"/>
+    </linearGradient>
+    <radialGradient id="tealGlow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#5BE8F0" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#5BE8F0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orangeGlow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FFC078" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#FFC078" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sign" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FF544D" stop-opacity=".30"/>
+      <stop offset=".6" stop-color="#FF544D" stop-opacity=".26"/>
+      <stop offset=".88" stop-color="#FF8A85" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#FF8A85" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glassFill" x1="0" y1="0" x2=".35" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".88"/>
+      <stop offset=".45" stop-color="#FFFFFF" stop-opacity=".70"/>
+      <stop offset="1" stop-color="#FFF7EC" stop-opacity=".56"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2=".7" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".98"/>
+      <stop offset=".45" stop-color="#FFFFFF" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity=".10"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".85"/>
+      <stop offset=".5" stop-color="#FFFFFF" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bodyRim" x1="0" y1="0" x2=".5" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".85"/>
+      <stop offset=".35" stop-color="#FFFFFF" stop-opacity=".18"/>
+      <stop offset=".7" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity=".25"/>
+    </linearGradient>
+    <radialGradient id="neonSpill" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#73FF9E" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#73FF9E" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="blurL" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="26"/></filter>
+    <filter id="blurM" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
+    <filter id="blurS" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="16"/></filter>
+
+    <g id="mark">
+      <path d="M 693 149 L 720 157 L 739 181 L 741 365 L 720 392 L 696 392 L 352 304 L 291 304 L 264 333 L 264 541 L 272 557 L 285 571 L 320 587 L 539 659 L 547 672 L 533 680 L 456 696 L 256 627 L 240 611 L 227 581 L 227 323 L 240 293 L 256 277 Z"/>
+      <path d="M 731 437 L 768 443 L 784 456 L 795 477 L 795 720 L 771 757 L 344 875 L 315 872 L 291 853 L 280 824 L 280 776 L 296 749 L 581 688 L 597 672 L 592 643 L 571 624 L 392 565 L 387 547 Z"/>
+    </g>
+    <clipPath id="markClip">
+      <path d="M 693 149 L 720 157 L 739 181 L 741 365 L 720 392 L 696 392 L 352 304 L 291 304 L 264 333 L 264 541 L 272 557 L 285 571 L 320 587 L 539 659 L 547 672 L 533 680 L 456 696 L 256 627 L 240 611 L 227 581 L 227 323 L 240 293 L 256 277 Z"/>
+      <path d="M 731 437 L 768 443 L 784 456 L 795 477 L 795 720 L 771 757 L 344 875 L 315 872 L 291 853 L 280 824 L 280 776 L 296 749 L 581 688 L 597 672 L 592 643 L 571 624 L 392 565 L 387 547 Z"/>
+    </clipPath>
+    <clipPath id="bodyClip">
+      <rect x="100" y="100" width="824" height="824" rx="185.4"/>
+    </clipPath>
+  </defs>
+
+  <!-- the Liquid Glass tile: teal to orange, lit like a lens -->
+  <g clip-path="url(#bodyClip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#sky)"/>
+    <ellipse cx="260" cy="230" rx="420" ry="360" fill="url(#tealGlow)"/>
+    <ellipse cx="800" cy="830" rx="420" ry="360" fill="url(#orangeGlow)"/>
+    <!-- a broad specular sheen over the tile -->
+    <polygon points="60,560 900,140 980,330 140,750" fill="url(#sheen)" opacity=".12" filter="url(#blurL)"/>
+  </g>
+
+  <!-- the rim light of the glass tile -->
+  <rect x="103" y="103" width="818" height="818" rx="182.4" fill="none" stroke="url(#bodyRim)" stroke-width="5"/>
+
+  <!-- the mark as two slabs of Liquid Glass -->
+  <g transform="translate(71.7 71.7) scale(0.86)">
+    <!-- lift -->
+    <use href="#mark" fill="#0A1A22" stroke="#0A1A22" stroke-width="12" stroke-linejoin="round" filter="url(#shadow)" transform="translate(0 22)" opacity=".45"/>
+    <!-- glow from the glass -->
+    <use href="#mark" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="10" filter="url(#blurL)" opacity=".22"/>
+    <!-- body: translucent white frost over the gradient -->
+    <use href="#mark" fill="url(#glassFill)" stroke="url(#glassFill)" stroke-width="12" stroke-linejoin="round"/>
+    <!-- inner thickness: shade under the far edges, clipped inside -->
+    <g clip-path="url(#markClip)">
+      <use href="#mark" fill="#123A46" stroke="#123A46" stroke-width="18" transform="translate(7 9)" opacity=".22"/>
+      <use href="#mark" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="20" transform="translate(-9 -11)" opacity=".55"/>
+    </g>
+    <!-- the refraction seam between the two slabs: the gradient itself, glowing -->
+    <g clip-path="url(#markClip)" opacity=".5">
+      <path d="M 330 560 L 620 650" stroke="#FFC078" stroke-width="16" fill="none" filter="url(#blurM)" transform="translate(0 38)"/>
+    </g>
+    <!-- a specular sheen sweeping across the glass -->
+    <g clip-path="url(#markClip)">
+      <polygon points="180,420 620,110 760,180 320,560" fill="#FFFFFF" opacity=".62" filter="url(#blurM)" transform="rotate(-6 512 512)"/>
+      <polygon points="420,620 820,360 880,430 480,690" fill="#FFFFFF" opacity=".30" filter="url(#blurM)" transform="rotate(-6 512 512)"/>
+    </g>
+    <!-- crisp specular rim on the lit edges -->
+    <use href="#mark" fill="none" stroke="url(#rim)" stroke-width="6" stroke-linejoin="round"/>
+    <!-- a second, thinner highlight just inside the top-left edges -->
+    <use href="#mark" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linejoin="round" transform="translate(-4 -5)" opacity=".55"/>
+    <!-- the terminal, a neon tube in the opening -->
+    <g>
+      <circle cx="352" cy="356" r="52" fill="url(#neonSpill)" filter="url(#blurM)" opacity=".5"/>
+      <g filter="url(#blurS)" fill="none" stroke="#73FF9E" stroke-width="21" stroke-linecap="square" stroke-linejoin="miter" opacity=".9">
+        <path d="M 306 334 L 358 360 L 306 386"/>
+        <path d="M 380 386 L 432 386"/>
+      </g>
+      <g fill="none" stroke-linecap="square" stroke-linejoin="miter">
+        <path d="M 306 334 L 358 360 L 306 386" stroke="#A8F5C2" stroke-width="11"/>
+        <path d="M 380 386 L 432 386" stroke="#A8F5C2" stroke-width="11"/>
+        <path d="M 306 334 L 358 360 L 306 386" stroke="#EEFFF3" stroke-width="4.5"/>
+        <path d="M 380 386 L 432 386" stroke="#EEFFF3" stroke-width="4.5"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- one small glint where the light hits the top slab -->
+  <g transform="translate(236 236)" opacity=".85">
+    <path d="M 0 -26 L 5 -5 L 26 0 L 5 5 L 0 26 L -5 5 L -26 0 L -5 -5 Z" fill="#FFFFFF" filter="url(#blurS)"/>
+    <path d="M 0 -24 L 4 -4 L 24 0 L 4 4 L 0 24 L -4 4 L -24 0 L -4 -4 Z" fill="#FFFFFF"/>
+  </g>
+</svg>

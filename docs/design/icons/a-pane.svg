@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="street" x1="0" y1="0" x2=".15" y2="1">
+      <stop offset="0" stop-color="#04050A"/>
+      <stop offset=".6" stop-color="#06080D"/>
+      <stop offset="1" stop-color="#0A0E13"/>
+    </linearGradient>
+    <radialGradient id="haze" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FF9947" stop-opacity=".10"/>
+      <stop offset=".5" stop-color="#FF9947" stop-opacity=".03"/>
+      <stop offset="1" stop-color="#FF9947" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sign" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FF544D" stop-opacity=".16"/>
+      <stop offset=".6" stop-color="#FF544D" stop-opacity=".14"/>
+      <stop offset=".88" stop-color="#FF7C76" stop-opacity=".50"/>
+      <stop offset="1" stop-color="#FF7C76" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lampWarm" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FFB060" stop-opacity=".14"/>
+      <stop offset=".6" stop-color="#FFB060" stop-opacity=".12"/>
+      <stop offset=".88" stop-color="#FFD3A0" stop-opacity=".44"/>
+      <stop offset="1" stop-color="#FFD3A0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lampCool" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#CFE4FF" stop-opacity=".10"/>
+      <stop offset=".6" stop-color="#CFE4FF" stop-opacity=".10"/>
+      <stop offset=".88" stop-color="#EAF4FF" stop-opacity=".40"/>
+      <stop offset="1" stop-color="#EAF4FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="slab" x1="0" y1="0" x2=".25" y2="1">
+      <stop offset="0" stop-color="#F3F1EA"/>
+      <stop offset=".55" stop-color="#E8E7E0"/>
+      <stop offset="1" stop-color="#DCDCD6"/>
+    </linearGradient>
+    <!-- the street seen through the gutter: sodium above, teal smoke below -->
+    <linearGradient id="gutter" x1=".1" y1="0" x2=".9" y2="1">
+      <stop offset="0" stop-color="#FFC489" stop-opacity=".74"/>
+      <stop offset=".3" stop-color="#FF9947" stop-opacity=".44"/>
+      <stop offset=".65" stop-color="#1C6B78" stop-opacity=".40"/>
+      <stop offset="1" stop-color="#0D333D" stop-opacity=".22"/>
+    </linearGradient>
+    <radialGradient id="neonSpill" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#73FF9E" stop-opacity=".40"/>
+      <stop offset="1" stop-color="#73FF9E" stop-opacity="0"/>
+    </radialGradient>
+
+    <filter id="blurL" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+    <filter id="blurM" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <filter id="blurS" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4"/></filter>
+
+    <clipPath id="gutterBand">
+      <polygon points="196,556 620,668 760,700 736,772 596,740 172,628" transform="rotate(0)"/>
+    </clipPath>
+    <g id="mark">
+      <path d="M 693 149 L 720 157 L 739 181 L 741 365 L 720 392 L 696 392 L 352 304 L 291 304 L 264 333 L 264 541 L 272 557 L 285 571 L 320 587 L 539 659 L 547 672 L 533 680 L 456 696 L 256 627 L 240 611 L 227 581 L 227 323 L 240 293 L 256 277 Z"/>
+      <path d="M 731 437 L 768 443 L 784 456 L 795 477 L 795 720 L 771 757 L 344 875 L 315 872 L 291 853 L 280 824 L 280 776 L 296 749 L 581 688 L 597 672 L 592 643 L 571 624 L 392 565 L 387 547 Z"/>
+    </g>
+  </defs>
+
+  <!-- 1. the street at night -->
+  <rect width="1024" height="1024" fill="url(#street)"/>
+  <ellipse cx="300" cy="960" rx="640" ry="260" fill="url(#haze)"/>
+
+  <!-- 2. out-of-focus lights: one sodium lamp, one cool white, the red sign -->
+  <g filter="url(#blurS)">
+    <circle cx="148" cy="836" r="64" fill="url(#lampWarm)" opacity=".9"/>
+    <circle cx="148" cy="836" r="64" fill="none" stroke="#FFC489" stroke-opacity=".40" stroke-width="7"/>
+    <circle cx="884" cy="196" r="48" fill="url(#sign)"/>
+    <circle cx="884" cy="196" r="48" fill="none" stroke="#FF7C76" stroke-opacity=".46" stroke-width="7"/>
+    <circle cx="934" cy="640" r="34" fill="url(#lampCool)" opacity=".8"/>
+    <circle cx="934" cy="640" r="34" fill="none" stroke="#DCEBFF" stroke-opacity=".28" stroke-width="6"/>
+  </g>
+  <!-- two more, deep behind the glass: what a frosted slab lets through -->
+  <g filter="url(#blurL)">
+    <circle cx="330" cy="770" r="150" fill="#FFB060" opacity=".16"/>
+    <circle cx="720" cy="250" r="120" fill="#FF544D" opacity=".10"/>
+    <circle cx="250" cy="470" r="110" fill="#8FD6D4" opacity=".07"/>
+  </g>
+
+  <!-- 3. the street, at full strength, in the gutter between the slabs (spec §5b) -->
+  <g filter="url(#blurM)">
+    <ellipse cx="478" cy="634" rx="140" ry="20" fill="url(#gutter)" transform="rotate(14 478 634)"/>
+  </g>
+
+  <!-- 4. two flat slabs: shade on the far edges, a cut face on the near ones -->
+  <g stroke-linejoin="round" fill="none">
+    <use href="#mark" fill="#5E6462" stroke="#5E6462" stroke-width="7" transform="translate(4 5)" opacity=".40"/>
+    <use href="#mark" fill="#FFF3DE" stroke="#FFF3DE" stroke-width="12" transform="translate(-5 -6)"/>
+    <use href="#mark" fill="url(#slab)" stroke="url(#slab)" stroke-width="12" opacity=".93"/>
+  </g>
+
+  <!-- 5. the terminal, as a neon tube behind the glass -->
+  <g>
+    <circle cx="352" cy="356" r="64" fill="url(#neonSpill)" filter="url(#blurM)" opacity=".30"/>
+    <g filter="url(#blurS)" fill="none" stroke="#73FF9E" stroke-width="20" stroke-linecap="square" stroke-linejoin="miter" opacity=".8">
+      <path d="M 306 334 L 358 360 L 306 386"/>
+      <path d="M 380 386 L 432 386"/>
+    </g>
+    <g fill="none" stroke-linecap="square" stroke-linejoin="miter">
+      <path d="M 306 334 L 358 360 L 306 386" stroke="#A8F5C2" stroke-width="11"/>
+      <path d="M 380 386 L 432 386" stroke="#A8F5C2" stroke-width="11"/>
+      <path d="M 306 334 L 358 360 L 306 386" stroke="#EEFFF3" stroke-width="4"/>
+      <path d="M 380 386 L 432 386" stroke="#EEFFF3" stroke-width="4"/>
+    </g>
+  </g>
+</svg>
