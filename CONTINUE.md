@@ -10,7 +10,7 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 
 ## Where things stand
 
-- **Capstone board and the Go MCP course** (2026-12-15, branch `capstone-board`, **not committed**):
+- **Capstone board and the Go MCP course** (2026-12-15, after v0.12.0, not released):
   - `CAPSTONE.md` in the project is the board: steps, checks, messages between the learner, the
     assistant and any agent. Core `capstone.rs`, app `board.rs`, CLI `symbiote capstone`. All four
     tracks have one; a custom course gets a general one.
@@ -20,7 +20,7 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
   - Lesson text now shows in the Help tab with an assistant connected too (was offline only).
   - Fixed: the daemon dropped a UI client that paused, without a log line (8 KB socket buffer).
   - Seen on screen 2026-12-15 at 1440×900 and the minimum size (offline; the assistant's answer
-    only in tests). The operator has not judged the look, and no learner has done the course.
+    only in tests). The operator accepted the look for now ("we can improve it later"); no learner has done the course.
 
 - **v0.12.0 released** (2026-12-14, tag at `a1376bf`, GitHub Release "Symbiote 0.12.0"): the
   Café Window (spec `docs/superpowers/specs/2026-12-13-design-language-design.md`). A street at dusk
