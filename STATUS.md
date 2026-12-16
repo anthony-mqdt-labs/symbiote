@@ -1,17 +1,16 @@
-# Symbiote — Status (2026-11-29)
+# Symbiote — Status (2026-12-15, v0.13.0)
 
 Phase 1 is **feature-complete against the spec** and heavily tested. It is a working developer
-preview, **not yet a consumer product**: the hard technical core exists, but distribution,
-onboarding, settings, content depth, and support surface are still missing.
+preview, **not yet a consumer product**: see the gaps below.
 
-All work listed here is committed on local main (aaac335, 2026-11-29).
+Releases: GitHub, `v0.1.0` to `v0.13.0`.
 
 ## Verification evidence
 
 | Check | Result |
 | :--- | :--- |
-| `cargo test --workspace` | 12 app unit + 19 core unit + 5 end-to-end tests passed, 0 failed |
-| `symbiote verify-track all --git` | 18/18 slices red→green verified (Go, Rust, TypeScript) |
+| `cargo test --workspace` | 287 passed, 0 failed, 2 ignored (opt-in) |
+| `symbiote verify-track all --git` | 43/43 slices red→green verified (Go, Go MCP, Rust, TypeScript) |
 | `git diff --check` | clean |
 | Stray daemon processes after tests | 0 |
 
@@ -40,19 +39,15 @@ All work listed here is committed on local main (aaac335, 2026-11-29).
 
 ## Productization gaps
 
-1. **Distribution**: no `.app` bundle, signing/notarization, installer, or CI/release pipeline.
-   Running requires `xcodebuild -downloadComponent MetalToolchain`, `cargo build`, and launching
-   `symbiote-app <project-dir>` from a terminal.
+1. **Distribution**: `Symbiote.app` is built and released by CI, but only ad-hoc signed: not
+   notarized, no installer.
 2. **Tier 1 dependency**: the app defaults to `spark` at `http://127.0.0.1:8095/v1`, which is not
    bundled. Without it the app silently degrades to Tier 0 and the headline chat/persona
    features are unavailable.
-3. **No settings or onboarding UI**: LLM URL/model/key, font, and log dir are environment
-   variables only; the only guided flow is the track picker.
-4. **Content depth**: 6 slices per track and 3 tracks; Ring 4 has no materialized slices.
-   Phase 2 diff review cards and the broader interactive diagram family remain deferred; the three
+3. **Onboarding**: Settings exist; the only guided flow is the track picker.
+4. **Content depth**: 4 tracks, 43 lessons; no learner has finished one. Phase 2 diff review cards and the broader interactive diagram family remain deferred; the three
    generative-UI features accepted on 2026-11-30 are the exception.
-5. **Support surface**: no update mechanism, persisted preferences, accessibility pass,
-   crash reporting/privacy consent, troubleshooting guide, or user-facing install docs.
+5. **Support surface**: no update mechanism, accessibility pass, or crash reporting/privacy consent.
 
 ## Open decisions
 

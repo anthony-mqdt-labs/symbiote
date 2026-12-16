@@ -10,7 +10,7 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 
 ## Where things stand
 
-- **Capstone board and the Go MCP course** (2026-12-15, after v0.12.0, not released):
+- **Capstone board and the Go MCP course** (2026-12-15, **released in v0.13.0**):
   - `CAPSTONE.md` in the project is the board: steps, checks, messages between the learner, the
     assistant and any agent. Core `capstone.rs`, app `board.rs`, CLI `symbiote capstone`. All four
     tracks have one; a custom course gets a general one.
@@ -65,14 +65,15 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 
 ## Next, in order
 
-0. **Push** everything after `9b3b68c` when the operator says (HTTPS as the repo's account; the
-   active `gh` account is a different one: `gh auth token --user anthony-mqdt-labs`).
+0. **Try the board with a model connected** (Ask assistant has only run in tests), and take the Go
+   MCP course. Pushing: HTTPS as the repo's account; the active `gh` account is a different one
+   (`gh auth token --user anthony-mqdt-labs`).
 1. **Look at** the Topic buttons (after finishing a slice) and Settings ▸ Features ▸ Run probe on
-   save. Then 0.12.1 or 0.13.0, if the operator wants one.
+   save.
 2. **Custom course end to end** with Tier 1 (`spark run openai`): New course → its folder →
    generation. Built, never run against a real model.
 3. **Phase 5 user testing** ([docs/USER-TESTING.md](docs/USER-TESTING.md), `user-testing` skill)
-   on 0.12.0.
+   on 0.13.0.
 4. Done: small windows (above).
 5. **Phase 4 visual pass** waits on reference images the operator agrees to first.
 6. Known gap: the session opened in the home before any track existed stays alive with no row to return to (operator: fine).
@@ -83,8 +84,6 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 
 | Branch | State |
 | :--- | :--- |
-| `track-switching` | Merged into `main` and released in 0.11.0; delete when convenient |
-| `neon-banners` | Local. The older tube glow around the band and notice; superseded by the neon word |
 | `ui-modernize-glass` | Local. Rejected on 2026-12-08; don't take ideas from it |
 | `heavy-render-probe` | Local, blocked on the token scope (item 7) |
 | `ux-direction-a` | GitHub only (`b28b751`), kept until Phase 5 confirms direction C |
@@ -102,7 +101,6 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
   `ssh-add --apple-use-keychain <key>`. HTTPS works without it (`gh` is git's credential helper):
   `git push https://github.com/anthony-mqdt-labs/symbiote.git <ref>`.
 - Background computer use can't send ⌘ keys or drag while the operator is in a full-screen Space.
-- Worktree builds need `CARGO_TARGET_DIR` pointed at the main checkout's `target/` (no Metal
-  Toolchain here).
+- Worktree builds are quicker with `CARGO_TARGET_DIR` pointed at the main checkout's `target/`.
 - Tier 1 for testing: `cd ~/Repos/vibes/spark && spark run openai` (`:8102`). Prove it with one
   tiny chat completion: `/health` answers even after the sign-in has expired.
