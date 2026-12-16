@@ -1,0 +1,62 @@
+track = "go-mcp"
+title = "Go MCP · Agent Tool Server"
+capstone = "agent-tool-server"
+capstone_goal = "An MCP server an AI agent can really use: bounded, cached, safe to expose, and yours to defend in an interview."
+
+[[rings]]
+ring = 0
+slug = "anchor"
+goal = "Verify go and make one red→green edit"
+slices = ["00-tool-name"]
+
+[[rings]]
+ring = 1
+slug = "go-for-ts-devs"
+goal = "Pointers and interfaces, starting from what TypeScript taught you"
+slices = [
+    "01-call-stats",
+    "02-tool-registry",
+]
+
+[[rings]]
+ring = 2
+slug = "run-tools"
+goal = "Run tools with a limit, a deadline, and no way to crash the server"
+slices = [
+    "03-bounded-runner",
+    "04-safe-calls",
+]
+
+[[rings]]
+ring = 3
+slug = "speak-mcp"
+goal = "Serve the tools over MCP, in memory first, then over stateless HTTP"
+slices = [
+    "05-mcp-server",
+    "06-http-server",
+]
+
+[[rings]]
+ring = 4
+slug = "remember"
+goal = "Cache results and keep conversations without leaking either"
+slices = [
+    "07-result-cache",
+    "08-cache-key-bug",
+    "09-session-store",
+]
+
+[[rings]]
+ring = 5
+slug = "defend"
+goal = "A tool that fetches URLs must not reach your own network"
+slices = ["10-fetch-guard"]
+
+[[rings]]
+ring = 6
+slug = "connect"
+goal = "Replay events without double counting, then put the whole call path together"
+slices = [
+    "11-event-consumer",
+    "12-tool-caller",
+]

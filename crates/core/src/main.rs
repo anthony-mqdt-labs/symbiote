@@ -7,7 +7,7 @@ use std::process::{Command, ExitCode, Stdio};
 use symbiote_core::daemon::{self, resolve_root, send_once};
 use symbiote_core::model::{ClientMsg, ControlOp, UiMsg};
 use symbiote_core::util::{init_log, log, now_ms};
-use symbiote_core::{track, verify};
+use symbiote_core::{capstone, track, verify};
 
 const USAGE: &str = "usage:
   symbiote daemon [--root DIR]
@@ -15,6 +15,10 @@ const USAGE: &str = "usage:
   symbiote run -- CMD...            run through a pipe, report output to the daemon
   symbiote tracks                   list bundled tracks
   symbiote verify-track <id|all> [--git] [--keep]
+  symbiote capstone [--json]        show the board (CAPSTONE.md): steps, checks, messages
+  symbiote capstone say <text> --as NAME [--on STEP]
+  symbiote capstone set <step> todo|doing|review --as NAME
+  symbiote capstone wait [--as NAME] [--timeout SECONDS]   print what the learner wrote since NAME's last message, or wait for it (default 600)
   symbiote control get|reload [--root DIR]
   symbiote control set <key> <json-value> [--root DIR]
   symbiote control inject-aid <json-file> [--root DIR]   (debug builds only)";
@@ -38,7 +42,9 @@ fn main() -> ExitCode {
     init_log(component);
     let started = std::time::Instant::now();
     if sub != "emit" {
-        log("info", "process_start", json!({"exe": args[0], "args": args[1..].iter().take(4).collect::<Vec<_>>(), "ppid": unsafe { libc::getppid() }, "cwd": std::env::current_dir().ok()}));
+        // The text of a board message is the user's: log the subcommand only.
+        let shown = if sub == "capstone" { 2 } else { 4 };
+        log("info", "process_start", json!({"exe": args[0], "args": args[1..].iter().take(shown).collect::<Vec<_>>(), "ppid": unsafe { libc::getppid() }, "cwd": std::env::current_dir().ok()}));
     }
     let code = match sub {
         "daemon" => match daemon::run(resolve_root(flag(&args, "--root").map(PathBuf::from))) {
@@ -58,6 +64,7 @@ fn main() -> ExitCode {
             0
         }
         "verify-track" => verify_tracks(&args),
+        "capstone" => capstone_cmd(&args),
         "control" => control(&args),
         _ => {
             eprintln!("{USAGE}");
@@ -83,6 +90,87 @@ fn emit(args: &[String]) -> u8 {
         log("warn", "emit_failed", json!({"message": e.to_string()}));
     }
     0
+}
+
+/// `symbiote capstone …`: how an agent (or the learner) reads and writes the board. Works on the
+/// file itself, so it does not need the app to be open; an open app sees the change and redraws.
+fn capstone_cmd(args: &[String]) -> u8 {
+    let root = resolve_root(flag(args, "--root").map(PathBuf::from));
+    let mut pos: Vec<&str> = vec![];
+    let mut it = args[2..].iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--root" | "--as" | "--on" | "--timeout" => {
+                it.next();
+            }
+            "--json" => {}
+            _ => pos.push(a),
+        }
+    }
+    let by = flag(args, "--as").unwrap_or_default();
+    // Only the app speaks for the learner.
+    let named = || match by.trim().to_lowercase().as_str() {
+        "" => Err("say who you are: --as NAME".to_string()),
+        capstone::YOU | capstone::ASSISTANT => Err(format!("--as {by} is taken: use your own name")),
+        _ => Ok(()),
+    };
+    let load = || capstone::load(&root).and_then(|v| v.ok_or(format!("there is no {} in {}", capstone::FILE, root.display())));
+    let r = match pos.as_slice() {
+        [] => load().map(|v| {
+            if args.iter().any(|a| a == "--json") {
+                println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+            } else {
+                print_board(&v);
+            }
+        }),
+        ["say", text] => named().and_then(|()| capstone::say(&root, &by, flag(args, "--on").as_deref(), text)),
+        ["set", step, state] => named().and_then(|()| capstone::set_state(&root, step, state, &by)),
+        ["wait"] => load().and_then(|v| {
+            let secs = flag(args, "--timeout").and_then(|s| s.parse().ok()).unwrap_or(600);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+            let last = |v: &symbiote_core::model::CapstoneView, who: &str| v.messages.iter().filter(|m| m.by == who).map(|m| m.ts.clone()).max();
+            let mine = |v: &symbiote_core::model::CapstoneView| last(v, capstone::YOU).unwrap_or_default();
+            // With a name, "new" is anything since that agent last wrote, so a message that
+            // arrived while it was working is not missed. Without one, anything from now on.
+            let seen = if by.is_empty() { mine(&v) } else { last(&v, &by.trim().to_lowercase()).unwrap_or_default() };
+            loop {
+                // An editor may be halfway through a save: an error here only means look again.
+                if let Some(v) = load().ok().filter(|v| mine(v) > seen) {
+                    v.messages.iter().filter(|m| m.by == capstone::YOU && m.ts > seen).for_each(print_msg);
+                    return Ok(());
+                }
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            Err(format!("no new message from the learner in {secs}s"))
+        }),
+        _ => {
+            eprintln!("{USAGE}");
+            return 2;
+        }
+    };
+    match r {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("symbiote capstone: {e}");
+            1
+        }
+    }
+}
+
+fn print_msg(m: &symbiote_core::model::CapMsg) {
+    println!("{} · {}{}: {}", m.by, m.ts, m.on.as_ref().map(|s| format!(" · {s}")).unwrap_or_default(), m.text);
+}
+
+fn print_board(v: &symbiote_core::model::CapstoneView) {
+    println!("{}\n{}\n", v.title, v.goal);
+    for s in &v.steps {
+        println!("[{}] {}: {}{}", s.state, s.id, s.title, s.checked.as_ref().map(|c| format!("  (check {c})")).unwrap_or_default());
+    }
+    println!();
+    v.messages.iter().rev().take(10).rev().for_each(print_msg);
 }
 
 /// `symbiote control …`: one typed request over the daemon socket; never spawns a daemon.

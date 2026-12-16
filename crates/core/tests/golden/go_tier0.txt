@@ -1,5 +1,5 @@
 ## step 0: connect
-  received: config_changed×1, mode×1, push_quiz×1, set_focus×1, track_picker×1, upsert_glossary×1
+  received: capstone×1, config_changed×1, mode×1, push_quiz×1, set_focus×1, track_picker×1, upsert_glossary×1
   mode.label = "No assistant connected — drills and probes still work. Connect one in Settings ⚙"
   mode.llm_mode = "tier0_offline"
   mode.offline = true
@@ -13,14 +13,18 @@
   track_picker.tracks[0].id = "go"
   track_picker.tracks[0].recommended = true
   track_picker.tracks[0].title = "Go · Durable Job Queue"
-  track_picker.tracks[1].capstone_goal = "A crash-safe, append-only key-value log: panic-free framing, borrowed reads, recovery from torn writes."
-  track_picker.tracks[1].id = "rust"
+  track_picker.tracks[1].capstone_goal = "An MCP server an AI agent can really use: bounded, cached, safe to expose, and yours to defend in an interview."
+  track_picker.tracks[1].id = "go-mcp"
   track_picker.tracks[1].recommended = false
-  track_picker.tracks[1].title = "Rust · kvlog (log-structured KV store)"
-  track_picker.tracks[2].capstone_goal = "An event-sourced money ledger where the type system rejects invalid states and untrusted input is parsed, not trusted."
-  track_picker.tracks[2].id = "ts"
+  track_picker.tracks[1].title = "Go MCP · Agent Tool Server"
+  track_picker.tracks[2].capstone_goal = "A crash-safe, append-only key-value log: panic-free framing, borrowed reads, recovery from torn writes."
+  track_picker.tracks[2].id = "rust"
   track_picker.tracks[2].recommended = false
-  track_picker.tracks[2].title = "TypeScript · Typed Event Ledger"
+  track_picker.tracks[2].title = "Rust · kvlog (log-structured KV store)"
+  track_picker.tracks[3].capstone_goal = "An event-sourced money ledger where the type system rejects invalid states and untrusted input is parsed, not trusted."
+  track_picker.tracks[3].id = "ts"
+  track_picker.tracks[3].recommended = false
+  track_picker.tracks[3].title = "TypeScript · Typed Event Ledger"
   quiz = null
   quiz_result = null
   glossary.say_this_not_that = []
@@ -33,9 +37,9 @@
   flags.education = true
   flags.generative_aids = true
   flags.probe_on_save = false
-  other = {}
+  other.capstone.board = null
 ## step 1: start_track go
-  received: push_quiz×1, set_tasks×2, upsert_glossary×1
+  received: capstone×1, push_quiz×1, set_tasks×2, upsert_glossary×1
   tasks.anchor = null
   tasks.capstone = "A job queue with bounded backpressure, race-free shutdown, retries, and hardened input."
   tasks.due_items = 0
@@ -68,6 +72,67 @@
   glossary.say_this_not_that[0].avoid = "it checks if the string is bad"
   glossary.say_this_not_that[0].say = "Validate returns the ErrMissingID sentinel, so callers branch with errors.Is instead of string matching"
   glossary.trigger_words = ["sentinel error","errors.Is","input validation"]
+  other.capstone.board.error = null
+  other.capstone.board.exists = true
+  other.capstone.board.goal = "Turn the queue package into a service that loses no accepted job, then show what happens when you kill it."
+  other.capstone.board.messages = []
+  other.capstone.board.pending = false
+  other.capstone.board.steps[0].after = "09-graceful-drain"
+  other.capstone.board.steps[0].check = "go vet ./cmd/queued ./..."
+  other.capstone.board.steps[0].checked = null
+  other.capstone.board.steps[0].group = "Make it run"
+  other.capstone.board.steps[0].how = ["Create `cmd/queued/main.go`: POST /jobs decodes with DecodeJob, appends to the job log, then enqueues. Listen on 127.0.0.1.","Answer 202 only after the job is on disk, and 503 when the queue is full.","On SIGTERM, stop accepting and drain with a deadline."]
+  other.capstone.board.steps[0].id = "main-binary"
+  other.capstone.board.steps[0].proof = "You post a job with curl and see it handled in the log."
+  other.capstone.board.steps[0].ready = false
+  other.capstone.board.steps[0].state = "todo"
+  other.capstone.board.steps[0].title = "Write the service yourself"
+  other.capstone.board.steps[0].why = "The lessons gave you stubs. Here you decide the layout, as you would at work."
+  other.capstone.board.steps[1].after = "09-graceful-drain"
+  other.capstone.board.steps[1].check = null
+  other.capstone.board.steps[1].checked = null
+  other.capstone.board.steps[1].group = "Make it run"
+  other.capstone.board.steps[1].how = ["Post 100 jobs from a script that records every 202. Send `kill -9` halfway, and start the service again.","Compare the accepted ids with the handled ones. Explain every job that ran twice."]
+  other.capstone.board.steps[1].id = "kill-it"
+  other.capstone.board.steps[1].proof = "No accepted job is missing, and you can say why a repeat is possible and harmless."
+  other.capstone.board.steps[1].ready = false
+  other.capstone.board.steps[1].state = "todo"
+  other.capstone.board.steps[1].title = "Kill it while it works, and lose nothing"
+  other.capstone.board.steps[1].why = "\"Durable\" is a claim until you have pulled the plug."
+  other.capstone.board.steps[2].after = "09-graceful-drain"
+  other.capstone.board.steps[2].check = "go test -race ./..."
+  other.capstone.board.steps[2].checked = null
+  other.capstone.board.steps[2].group = "Make it run"
+  other.capstone.board.steps[2].how = ["Send more jobs than the workers can take, and watch memory, the <t> and the time each job waits."]
+  other.capstone.board.steps[2].id = "load"
+  other.capstone.board.steps[2].proof = "Memory stays flat and callers are told to slow down."
+  other.capstone.board.steps[2].ready = false
+  other.capstone.board.steps[2].state = "todo"
+  other.capstone.board.steps[2].title = "Show the backpressure"
+  other.capstone.board.steps[2].why = "Every queue has a limit. Good ones say so."
+  other.capstone.board.steps[3].after = "09-graceful-drain"
+  other.capstone.board.steps[3].check = null
+  other.capstone.board.steps[3].checked = null
+  other.capstone.board.steps[3].group = "Show it"
+  other.capstone.board.steps[3].how = ["One diagram, the commands, the trade-offs, and what breaks first at scale. Claim nothing you have not measured.","Demo: post, full queue, `kill -9`, restart, nothing lost. Time it twice."]
+  other.capstone.board.steps[3].id = "show-it"
+  other.capstone.board.steps[3].proof = "A stranger gets it running from a clean checkout, and the demo ends inside five minutes."
+  other.capstone.board.steps[3].ready = false
+  other.capstone.board.steps[3].state = "todo"
+  other.capstone.board.steps[3].title = "README and a five-minute demo"
+  other.capstone.board.steps[3].why = "Most people read the README and nothing else."
+  other.capstone.board.steps[4].after = "09-graceful-drain"
+  other.capstone.board.steps[4].check = null
+  other.capstone.board.steps[4].checked = null
+  other.capstone.board.steps[4].group = "Show it"
+  other.capstone.board.steps[4].how = ["Answer aloud, without notes: where can a job run twice? Why fsync before the 202? What if two copies of the service run? When would you use a ready-made queue instead?"]
+  other.capstone.board.steps[4].id = "explain-it"
+  other.capstone.board.steps[4].proof = "You can draw the life of one job on paper, including every crash point."
+  other.capstone.board.steps[4].ready = false
+  other.capstone.board.steps[4].state = "todo"
+  other.capstone.board.steps[4].title = "Explain it without looking"
+  other.capstone.board.steps[4].why = "The code gets you the interview. This gets you the job."
+  other.capstone.board.title = "Durable job queue"
 ## step 2: run_probe
   received: set_tasks×2
   tasks.stderr_pointer = "validate_test.go:21: Validate(\"\") = <nil>, want job: missing id\n--- FAIL: TestValidate (<t>)\n--- FAIL: TestValidate/empty (<t>)\n--- FAIL: TestValidate/whitespace (<t>)"

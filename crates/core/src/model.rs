@@ -257,6 +257,19 @@ pub enum ClientMsg {
     /// "Practice" button / `/drill [topic]` (only while `flags.education`): a practice-only drill
     /// aid. Answering it never reaches the daemon.
     Practice { topic: Option<String> },
+    /// The learner's own action on the capstone board (`capstone.rs`). Agents use the file or
+    /// `symbiote capstone`, never this.
+    Capstone { op: CapstoneOp },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum CapstoneOp {
+    /// Create `CAPSTONE.md` from the track's template.
+    Start,
+    SetState { id: String, state: String },
+    /// `ask`: also have the connected assistant answer on the board.
+    Say { on: Option<String>, text: String, ask: bool },
 }
 
 // ── config + control (ARCHITECTURE-NEXT §1–2) ──────────────────────────────
@@ -427,6 +440,51 @@ pub enum UiMsg {
     ControlResult { req_id: String, ok: bool, error: Option<String>, config: Option<Config> },
     /// Pin an ephemeral aid. The daemon gates each source on its flag: assistant/injected → generative_aids, map → architecture_map, practice → education.
     PushAid { aid: Aid },
+    /// The capstone board after any change to it; `None` without a track.
+    Capstone { board: Option<CapstoneView> },
+}
+
+/// `CAPSTONE.md` as the app shows it (capstone.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct CapstoneView {
+    /// `false`: the project has no board yet (the app offers to create it).
+    pub exists: bool,
+    pub title: String,
+    pub goal: String,
+    pub steps: Vec<CapStep>,
+    /// Oldest first.
+    pub messages: Vec<CapMsg>,
+    /// The assistant is writing an answer.
+    pub pending: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct CapStep {
+    pub id: String,
+    pub group: String,
+    pub title: String,
+    /// `todo | doing | review | done`
+    pub state: String,
+    /// Lesson this step waits for, if any.
+    pub after: Option<String>,
+    /// That lesson passed (or there is none).
+    pub ready: bool,
+    pub why: Option<String>,
+    pub how: Vec<String>,
+    pub check: Option<String>,
+    /// How the check last ended, and when.
+    pub checked: Option<String>,
+    pub proof: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CapMsg {
+    pub by: String,
+    pub ts: String,
+    /// The step it is about; `None` = the whole project.
+    pub on: Option<String>,
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

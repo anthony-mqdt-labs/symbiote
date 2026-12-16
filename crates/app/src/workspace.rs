@@ -24,24 +24,24 @@ use symbiote_core::model::*;
 
 // Neutral graphite; colour only for state (docs/UX-BRIEF.md "Visual system").
 const PANEL: u32 = 0x1c1d21;
-const RULE: u32 = 0x2a2c31;
-const CODE: u32 = 0x161719;
-const HOVER: u32 = 0x34363c;
-const TEXT: u32 = 0xe6e4df;
-const DIM: u32 = 0x9a9890;
-const RED: u32 = 0xe5484d;
+pub(crate) const RULE: u32 = 0x2a2c31;
+pub(crate) const CODE: u32 = 0x161719;
+pub(crate) const HOVER: u32 = 0x34363c;
+pub(crate) const TEXT: u32 = 0xe6e4df;
+pub(crate) const DIM: u32 = 0x9a9890;
+pub(crate) const RED: u32 = 0xe5484d;
 const BAND_RED: u32 = 0xb4232a;
 /// Darker than GREEN so white mono text on the band passes 4.5:1.
 const BAND_GREEN: u32 = 0x1f7a4d;
-const GREEN: u32 = 0x30a46c;
-const AMBER: u32 = 0xf0b429;
+pub(crate) const GREEN: u32 = 0x30a46c;
+pub(crate) const AMBER: u32 = 0xf0b429;
 const ASSISTANT: u32 = 0x7c8cff;
 const WHITE: u32 = 0xffffff;
-const MONO: &str = "Menlo";
+pub(crate) const MONO: &str = "Menlo";
 /// The three UI text sizes.
 const SM: f32 = 13.0;
-const MD: f32 = 15.0;
-const LG: f32 = 20.0;
+pub(crate) const MD: f32 = 15.0;
+pub(crate) const LG: f32 = 20.0;
 /// Right pane width; the terminal and its drawer take the rest of the window.
 pub const PANE_W: f32 = 520.0;
 /// Drawer tab bar height (plus its 1 px top rule): always shown, so always taken from the terminal.
@@ -49,7 +49,7 @@ pub const DRAWER_BAR_H: f32 = 32.0;
 /// Drawer body height when expanded; the tab bar above it is always shown.
 pub const DRAWER_BODY_H: f32 = 340.0;
 
-fn hex(t: Tone) -> u32 {
+pub(crate) fn hex(t: Tone) -> u32 {
     match t {
         Tone::Text => TEXT,
         Tone::Dim => DIM,
@@ -119,7 +119,7 @@ pub struct WorkspaceView {
     /// The Probe session: `None` until the first Run probe; dropped with the window.
     probe: Option<Entity<TerminalView>>,
     /// What the daemon has sent; the `view_*` fns turn it into what the painters below draw.
-    s: UiState,
+    pub(crate) s: UiState,
     input: String,
     input_focus: FocusHandle,
     /// The open modal and when it opened (for the fade-in); `None` = the working view.
@@ -150,6 +150,10 @@ pub struct WorkspaceView {
     sizzle: Option<gpui::Task<()>>,
     /// The Courses window's one text field: the new course's brief, or a course being renamed.
     course_edit: Option<(CourseEdit, String)>,
+    /// The message being typed on the capstone board; kept when its window closes.
+    pub(crate) board_input: String,
+    /// What the last button on the board did, when the board itself can't show it.
+    pub(crate) board_note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -158,14 +162,14 @@ enum CourseEdit {
     Rename(String),
 }
 
-enum LineKey {
+pub(crate) enum LineKey {
     Enter,
     Edited,
     Pass,
 }
 
 /// One-line text editing shared by the Focus input and the Courses fields.
-fn line_key(buf: &mut String, k: &gpui::Keystroke, cx: &mut Context<WorkspaceView>) -> LineKey {
+pub(crate) fn line_key(buf: &mut String, k: &gpui::Keystroke, cx: &mut Context<WorkspaceView>) -> LineKey {
     match k.key.as_str() {
         "enter" => return LineKey::Enter,
         "backspace" if k.modifiers.alt || k.modifiers.platform => buf.clear(),
@@ -204,6 +208,8 @@ pub enum Modal {
     Tracks,
     /// Custom courses: create, open, rename, show in Finder, start over, archive / restore.
     Courses,
+    /// The capstone board, `CAPSTONE.md` (board.rs).
+    Capstone,
     About,
     /// The glossary, on this page of earned terms.
     Glossary(usize),
@@ -251,7 +257,7 @@ pub(crate) fn seed() -> u64 {
 }
 
 /// Sentence case, no eyebrows: regions are told apart by position and rules.
-fn card_title(title: &str) -> Div {
+pub(crate) fn card_title(title: &str) -> Div {
     div().text_color(rgb(DIM)).font_weight(FontWeight::BOLD).child(title.to_string())
 }
 
@@ -261,11 +267,11 @@ fn card_shell() -> Div {
 
 /// A label + wrapping text row. Flex children default to min-width:auto, which stops
 /// text from wrapping; min_w_0 lets the text column shrink and wrap.
-fn row(lead: impl IntoElement, text: impl IntoElement) -> Div {
+pub(crate) fn row(lead: impl IntoElement, text: impl IntoElement) -> Div {
     div().flex().gap_2().child(div().flex_shrink_0().child(lead)).child(div().flex_1().min_w_0().child(text))
 }
 
-fn pill(text: impl Into<SharedString>, color: u32) -> Div {
+pub(crate) fn pill(text: impl Into<SharedString>, color: u32) -> Div {
     div().px_2().py(px(1.0)).rounded_md().border_1().border_color(rgb(color)).text_color(rgb(color)).font_weight(FontWeight::BOLD).child(text.into())
 }
 
@@ -302,7 +308,7 @@ pub(crate) fn edge_color(kind: &str) -> u32 {
 }
 
 /// The one action style: every action is one of these, with a verb label.
-fn button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, color: u32) -> Stateful<Div> {
+pub(crate) fn button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, color: u32) -> Stateful<Div> {
     div().id(id.into()).flex_shrink_0().px_2().py_1().rounded_md().bg(rgb(RULE)).text_color(rgb(color)).cursor_pointer().hover(|s| s.bg(rgb(HOVER))).child(label.into())
 }
 
@@ -415,6 +421,8 @@ impl WorkspaceView {
             track_label: None,
             courses: vec![],
             course_edit: None,
+            board_input: String::new(),
+            board_note: None,
             sizzle: None,
         }
     }
@@ -453,6 +461,9 @@ impl WorkspaceView {
     }
 
     fn on_course_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.modal, Some((Modal::Capstone, _))) {
+            return self.on_board_key(ev, cx);
+        }
         let Some((edit, mut buf)) = self.course_edit.take() else { return };
         let key = line_key(&mut buf, &ev.keystroke, cx);
         match key {
@@ -523,7 +534,7 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn send(&self, m: ClientMsg) {
+    pub(crate) fn send(&self, m: ClientMsg) {
         self.client.send(m);
     }
 
@@ -631,6 +642,13 @@ impl WorkspaceView {
             return self.send(ClientMsg::RunProbe);
         }
         let Some(cmd) = self.s.tasks.as_ref().map(|t| t.probe_cmd.clone()).filter(|c| !c.is_empty()) else { return };
+        if !self.run_in_probe(&cmd, window, cx) {
+            self.send(ClientMsg::RunProbe);
+        }
+    }
+
+    /// Types `cmd` into the Probe session, spawning it on first use. `false`: it has no PTY.
+    pub(crate) fn run_in_probe(&mut self, cmd: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let probe = match &self.probe {
             Some(p) => p.clone(),
             None => {
@@ -642,9 +660,12 @@ impl WorkspaceView {
                 p
             }
         };
-        if !probe.update(cx, |t, cx| t.run_in_background(&cmd, cx)) {
-            self.send(ClientMsg::RunProbe);
-        }
+        probe.update(cx, |t, cx| t.run_in_background(cmd, cx))
+    }
+
+    /// The project this pane shows.
+    pub(crate) fn root(&self) -> &std::path::Path {
+        &self.probe_env.0
     }
 
     fn header(&self, short: bool, cx: &mut Context<Self>) -> Div {
@@ -657,7 +678,7 @@ impl WorkspaceView {
             .px_3()
             .when(short, |d| d.py_1())
             .when(!short, |d| d.py_2())
-            .child(div().flex().items_center().gap_2().child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)))
+            .child(div().flex().items_center().gap_2().child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)).children(self.board_link(cx)))
             .child(gear)
     }
 
@@ -791,6 +812,10 @@ impl WorkspaceView {
         }
         // The Courses field takes typing only while its window is open.
         self.course_edit = (m == Modal::Courses).then(|| (CourseEdit::New, String::new()));
+        if m == Modal::Capstone {
+            self.board_note = None;
+            self.s.board_step = self.s.board_next();
+        }
         if m == Modal::Courses {
             self.courses = self.home.as_deref().map(symbiote_core::home::courses).unwrap_or_default();
         }
@@ -827,6 +852,7 @@ impl WorkspaceView {
             Modal::Settings(section) => ("Settings", self.settings_body(section, cx).into_any_element()),
             Modal::Tracks => ("Choose a track", self.picker_card(cx)),
             Modal::Courses => ("Courses", self.courses_body(cx).into_any_element()),
+            Modal::Capstone => ("Capstone", self.board_body(cx).into_any_element()),
             Modal::Glossary(page) => ("Glossary", self.glossary_body(page, cx).into_any_element()),
             Modal::Quiz => (self.s.view_quiz().map_or("Quiz", |q| q.title), self.quiz_body(cx).into_any_element()),
             Modal::About => (
@@ -834,12 +860,18 @@ impl WorkspaceView {
                 div().flex().flex_col().gap_2().child(div().child(concat!("Version ", env!("CARGO_PKG_VERSION")))).child(div().text_color(rgb(DIM)).child("A terminal-first coding tutor: one real project per track, each slice a failing probe you turn green.")).into_any_element(),
             ),
         };
-        let done = button("modal-done", "Done", TEXT).on_click(cx.listener(|this, _, window, cx| this.close_modal(window, cx)));
+        let done = button("modal-done", if m == Modal::Capstone { "Close" } else { "Done" }, TEXT).on_click(cx.listener(|this, _, window, cx| this.close_modal(window, cx)));
+        let (w, h) = if m == Modal::Capstone {
+            let v = window.viewport_size();
+            (crate::board::BOARD_W.min(f32::from(v.width) - 48.0), crate::board::BOARD_H.min(f32::from(v.height) - 84.0))
+        } else {
+            (MODAL_W, MODAL_H)
+        };
         let card = div()
             .id("modal-card")
             .relative()
-            .w(px(MODAL_W))
-            .h(px(MODAL_H))
+            .w(px(w))
+            .h(px(h))
             .rounded(px(4.0))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(if effects::is_cafe(cx) { effects::kind_glass(effects::GlassKind::Frost, px(4.0), fade) } else { effects::glass(px(4.0), effects::modal_glass(PANEL, fade)) })

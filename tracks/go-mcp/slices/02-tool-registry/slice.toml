@@ -1,0 +1,89 @@
+id = "02-tool-registry"
+ring = 1
+goal = "Build the registry: add, look up, and list tools in the same order every time"
+target_files = [
+    "tool/registry.go",
+    "tool/registry_test.go",
+]
+probe_cmd = "go test -race -run TestRegistry ./tool/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "Add: ValidateName, then the comma-ok lookup for ErrDuplicate, then make the map if nil and store. Get: t, ok := r.tools[name]. List: append every Spec to a slice, then slices.SortFunc(specs, func(a, b Spec) int { return strings.Compare(a.Name, b.Name) })."
+lesson = """
+TypeScript: class Search implements Tool
+Go: no `implements`. A type with the right methods is a Tool already.
+
+    type Greeter interface{ Greet() string }
+
+    type English struct{}
+    func (English) Greet() string { return "hello" }
+
+    var g Greeter = English{}     // checked by the compiler, here
+
+Looking up a map key gives two results; ok says if it was there:
+
+    v, ok := m[key]
+
+A JS Map keeps insertion order. Go's map order changes on purpose,
+so sort before showing a list to anyone.
+To add context to an error: fmt.Errorf("%w: %q", ErrThing, name)
+"""
+trigger_words = [
+    "interface",
+    "implicit satisfaction",
+    "deterministic order",
+]
+story_template = "The server must not know its tools by name. I put them behind a two-method interface and a registry, so a new tool changes no routing code, and tools/list is sorted because clients and prompt caches depend on a stable order."
+concepts = [
+    "interfaces",
+]
+requires = [
+    "01-call-stats",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "the class implements the interface"
+say = "the type satisfies the interface, and the consumer defines it"
+
+[[glossary]]
+term = "Interface"
+definition = "A set of methods. Any type that has them satisfies it, without saying so."
+avoid = [
+    "abstract class",
+    "implements",
+]
+
+[[glossary]]
+term = "Error wrapping"
+definition = "Adding context with %w so errors.Is still finds the original error."
+avoid = [
+    "rethrow",
+]
+
+[tier0_drill]
+prompt = "In Add, change %w to %v and run the probe. The message looks the same. Which test fails, and why? Restore it."
+
+[tier0_drill.quiz]
+question = "What makes fake(\"search\") usable as a Tool?"
+options = [
+    "It was passed to Registry.Add, which converts it",
+    "Its type is declared in the same package as Tool",
+    "A comment marks it as a Tool",
+    "Its type has every method Tool lists, with the same signatures",
+]
+answer_index = 3
+explanation = "Satisfaction is structural and checked at compile time, much like a TypeScript structural type, but for methods."
+
+[practice]
+question = "Why should tools/list come back in the same order each time?"
+options = [
+    "MCP clients reject unsorted lists",
+    "Go maps can only be read in sorted order",
+    "Clients can cache it, and a model's prompt cache keeps matching",
+    "It makes lookups by name faster",
+]
+answer_index = 2
+explanation = "The MCP spec asks for a deterministic order for exactly this: the tool list goes into prompts, and a changed order defeats caching."

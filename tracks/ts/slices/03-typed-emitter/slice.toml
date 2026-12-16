@@ -7,14 +7,15 @@ target_files = [
 ]
 probe_cmd = "bun test src/emitter.test.ts"
 static_checks = ["tsc -p ."]
-hint = "Store listeners as a Map<keyof M, Set<(p: never) => void>> or a per-key object. on() adds and returns () => set.delete(fn). emit() iterates over a copy ([...set]) so unsubscribing mid-emit can't skip a listener."
+hint = "Store listeners as a Map<keyof M, Set<(p: never) => void>> or a per-key object. on() adds and returns () => set.delete(fn). emit() iterates over a copy ([...set]) so a listener added mid-emit waits for the next emit."
 lesson = """
 Generic key + indexed access ties name and payload together:
   emit<K extends keyof M>(name: K, payload: M[K]): void
 bus.emit("deposit", { cents: 5 })  // ok
 bus.emit("deposit", { reason: "" }) // compile error
-Iterating a live Set while callbacks mutate it is a classic bug;
-iterate a snapshot: for (const fn of [...set]) fn(payload)
+A for...of over a live Set also visits what callbacks add on the way, so
+a listener that subscribes again can run in the same emit, even forever.
+Iterate a snapshot: for (const fn of [...set]) fn(payload)
 """
 trigger_words = [
     "generics",
@@ -54,12 +55,12 @@ prompt = "In emit, iterate the live Set instead of a copy and run the probe. Rea
 question = "Why does emit iterate over [...listeners] instead of the Set itself?"
 options = [
     "Sets can't be iterated with for...of",
-    "A listener that unsubscribes during emit mutates the Set mid-iteration, which can skip or repeat callbacks",
+    "A listener that subscribes another one during emit would have it called in the same emit, possibly without end",
     "Spreading is faster than iterating",
     "TypeScript requires arrays in generic functions",
 ]
 answer_index = 1
-explanation = "Iterating a snapshot decouples this emit's delivery list from mutations made by the callbacks."
+explanation = "A Set's iterator also visits values added while it runs. A snapshot fixes the delivery list when emit starts."
 
 [practice]
 question = 'M is { deposit: { cents: number } }. What happens with bus.emit("depost", { cents: 5 })?'

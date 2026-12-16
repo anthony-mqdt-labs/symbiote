@@ -1,0 +1,91 @@
+id = "12-tool-caller"
+ring = 6
+goal = "Join the parts: cache, then runner, then event, for every tool call"
+target_files = [
+    "app/caller.go",
+    "app/caller_test.go",
+]
+probe_cmd = "go test -race -run TestCaller ./app/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "spec := t.Spec(); key := cache.Key(cache.Request{User, Tool, Version, Args: string(args)}). If spec.ReadOnly and the cache has it: record tool.cached and return. Run. On error: record tool.failed, return the error. If spec.ReadOnly: Cache.Set. Record tool.completed. record is a small method that calls Events.Append and slog.Error's a failure."
+lesson = """
+No new Go here: this is the design question an interviewer asks.
+"Walk me through one request."
+
+    Get tool → cached? → wait for a slot → run → cache it → record it
+
+Decide, and be able to say why:
+  · look in the cache before or after waiting for a slot?
+  · which results may be cached? Think of a tool that sends mail.
+  · the tool worked but the event could not be written. Does the
+    caller get an error, and what would a model do with that error?
+
+A helper method keeps the main path readable:
+
+    func (c *Caller) record(kind, name string) { ... }
+
+slog.Error("what_happened", "tool", name, "error", err) writes a
+structured log line. Never log args: they are the user's data.
+"""
+trigger_words = [
+    "request path",
+    "failure isolation",
+    "side effects",
+]
+story_template = "I put the request path in one small function: cache, bounded run, event. Three rules carry it: hits use no slot, only successful read-only calls are cached, and a lost event is logged but never turns a finished action into an error that the model would retry."
+concepts = [
+    "request-path",
+    "failure-isolation",
+]
+requires = [
+    "04-safe-calls",
+    "08-cache-key-bug",
+    "11-event-consumer",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "it checks the cache and runs the tool"
+say = "a hit skips the queue, only read-only successes are cached, and a failed audit write never fails the call"
+
+[[glossary]]
+term = "Failure isolation"
+definition = "A fault in a side system does not break the main result."
+avoid = [
+    "ignoring errors",
+]
+
+[[glossary]]
+term = "Side effect"
+definition = "A change outside the function, such as a sent mail. It must not be skipped or repeated by accident."
+avoid = [
+    "output",
+]
+
+[tier0_drill]
+prompt = "Return the event log's error from Call when the append fails, and run the probe. Now imagine the tool sent an email: what does a model do when it sees that error? Restore it."
+
+[tier0_drill.quiz]
+question = "A tool that sends mail succeeded, but the event could not be written. Why not return an error?"
+options = [
+    "Errors are slower than results",
+    "The caller would likely retry, and the mail would go out twice",
+    "The event log retries by itself",
+    "MCP does not allow errors after a success",
+]
+answer_index = 1
+explanation = "The action happened. Reporting failure invites a repeat. Log it loudly and return the truth; if the audit record is required by law, write it before acting instead."
+
+[practice]
+question = "Two identical read-only calls arrive at the same moment with an empty cache. What does this design do?"
+options = [
+    "Runs the tool twice and caches the result twice",
+    "Runs it once; the second call waits for the first",
+    "Returns an error to the second call",
+    "Deadlocks on the cache mutex",
+]
+answer_index = 0
+explanation = "Both miss before either has finished. That is correct, only wasteful. Joining them (golang.org/x/sync/singleflight) is worth it once measurements show it happens."

@@ -25,6 +25,7 @@ const rejects: [string, unknown, string][] = [
   ["negative", { kind: "deposit", cents: -5 }, "cents"],
   ["zero", { kind: "withdraw", cents: 0 }, "cents"],
   ["fractional", { kind: "deposit", cents: 1.5 }, "cents"],
+  ["too big to be exact", { kind: "deposit", cents: 2 ** 53 }, "cents"],
   ["NaN", { kind: "deposit", cents: Number.NaN }, "cents"],
   ["fee without reason", { kind: "fee", cents: 2 }, "reason"],
   ["fee blank reason", { kind: "fee", cents: 2, reason: "  " }, "reason"],

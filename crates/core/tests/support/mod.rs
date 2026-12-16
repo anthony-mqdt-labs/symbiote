@@ -132,7 +132,7 @@ pub fn toolchain(track: &str) -> bool {
     // Every tool the track's probe AND static checks run: the gate also runs the static checks
     // (the TS track needs `tsc`, not just `bun` — release run 46698092218).
     let tools: &[(&str, &str)] = match track {
-        "go" => &[("go", "version")],
+        "go" | "go-mcp" => &[("go", "version")],
         "ts" => &[("bun", "--version"), ("tsc", "--version")],
         "rust" => &[("cargo", "--version")],
         // Unknown names must not silently pass: a guard on the wrong track ran a TS test on a

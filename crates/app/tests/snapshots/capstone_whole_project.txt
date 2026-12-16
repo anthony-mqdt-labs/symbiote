@@ -1,0 +1,83 @@
+(
+    Some(
+        (
+            "Capstone 1/4 · 1 to review · 2 new",
+            Amber,
+        ),
+    ),
+    Some(
+        "client",
+    ),
+    Some(
+        BoardView {
+            title: "Capstone: server",
+            goal: "Make it real.",
+            error: None,
+            create: None,
+            groups: [
+                (
+                    "First demo",
+                    [
+                        BoardRow {
+                            id: "main",
+                            mark: "✓",
+                            tone: Green,
+                            title: "Title of main",
+                            waits: false,
+                            selected: false,
+                        },
+                        BoardRow {
+                            id: "client",
+                            mark: "?",
+                            tone: Amber,
+                            title: "Title of client",
+                            waits: false,
+                            selected: false,
+                        },
+                    ],
+                ),
+                (
+                    "Real system",
+                    [
+                        BoardRow {
+                            id: "tools",
+                            mark: "●",
+                            tone: Text,
+                            title: "Title of tools",
+                            waits: false,
+                            selected: false,
+                        },
+                        BoardRow {
+                            id: "split",
+                            mark: "○",
+                            tone: Dim,
+                            title: "Title of split",
+                            waits: true,
+                            selected: false,
+                        },
+                    ],
+                ),
+            ],
+            step: None,
+            messages: [
+                BoardMsg {
+                    head: "assistant · 2 days ago",
+                    tone: Assistant,
+                    text: "Welcome.",
+                },
+                BoardMsg {
+                    head: "codex · 1 min ago · tools",
+                    tone: Assistant,
+                    text: "Line one.\nLine two.",
+                },
+                BoardMsg {
+                    head: "You · 2 h ago · tools",
+                    tone: Text,
+                    text: "Is this right?",
+                },
+            ],
+            answering: false,
+            can_ask: true,
+        },
+    ),
+)

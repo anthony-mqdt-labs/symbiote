@@ -23,6 +23,19 @@ Screen {
                     current: false,
                 },
                 TrackRow {
+                    title: "Go MCP · Agent Tool Server",
+                    goal: "An MCP server an AI agent can really use: bounded, cached, safe to expose, and yours to defend in an interview.",
+                    recommended: false,
+                    folder: "go-mcp",
+                    start: Some(
+                        StartTrack {
+                            track: "go-mcp",
+                        },
+                    ),
+                    progress: None,
+                    current: false,
+                },
+                TrackRow {
                     title: "Rust · kvlog (log-structured KV store)",
                     goal: "A crash-safe, append-only key-value log: panic-free framing, borrowed reads, recovery from torn writes.",
                     recommended: false,

@@ -1,0 +1,91 @@
+id = "06-http-server"
+ring = 3
+goal = "Serve MCP over HTTP so that any copy of the server can answer any request"
+target_files = [
+    "mcpsrv/http.go",
+    "mcpsrv/http_test.go",
+]
+probe_cmd = "go test -race -run TestHTTP ./mcpsrv/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "mux.HandleFunc(\"GET /healthz\", ...) answers 200. h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: MaxBody}). mux.Handle(\"/mcp\", http.NewCrossOriginProtection().Handler(h))."
+lesson = """
+Express: app.get("/healthz", (req, res) => res.send("ok"))
+Go's standard library has the router:
+
+    mux := http.NewServeMux()
+    mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
+        fmt.Fprint(w, "hi")
+    })
+
+Middleware is a function that takes a handler and returns a handler:
+
+    mux.Handle("/x", protect(handler))
+
+Older MCP began with `initialize` and kept a session id, so requests
+had to reach the same process. Since 2026-07-28 every request carries
+what it needs. Ask yourself: if two copies of this server take turns,
+does the second one know enough to answer?
+
+A server on localhost is reachable from every website you have open.
+The browser says where a request came from; refuse other sites.
+"""
+trigger_words = [
+    "stateless server",
+    "horizontal scaling",
+    "cross-origin protection",
+]
+story_template = "I serve MCP statelessly: no session in memory, so replicas need no sticky routing. The test puts two separate servers behind one address and alternates. The same handler caps the body size and refuses requests from other websites."
+concepts = [
+    "stateless-http",
+    "request-limits",
+]
+requires = [
+    "05-mcp-server",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "I use sticky sessions"
+say = "every request is self-contained, so any replica can answer and a restart loses nothing"
+
+[[glossary]]
+term = "Stateless"
+definition = "The server keeps nothing between requests that a later request needs."
+avoid = [
+    "no database",
+]
+
+[[glossary]]
+term = "Cross-origin request"
+definition = "A request a browser sends to your server on behalf of another website."
+avoid = [
+    "CORS error",
+]
+
+[tier0_drill]
+prompt = "Set Stateless to false and run the probe. Does it even get as far as a tool call? Say what the second copy does not know. Restore it."
+
+[tier0_drill.quiz]
+question = "A stateful MCP server runs as two copies behind a round-robin load balancer. What goes wrong?"
+options = [
+    "Nothing: the load balancer copies memory between them",
+    "Requests arrive at a copy that has never seen the session",
+    "Both copies answer every request",
+    "tools/list returns every tool twice",
+]
+answer_index = 1
+explanation = "The session lives in one process. Either the balancer must pin clients to it, or the server must stop keeping sessions."
+
+[practice]
+question = "Why refuse cross-origin requests on a server that listens only on 127.0.0.1?"
+options = [
+    "Browsers cannot reach 127.0.0.1 anyway",
+    "It makes responses smaller",
+    "A web page you visit can make your own browser send requests to it",
+    "TLS needs it",
+]
+answer_index = 2
+explanation = "Listening on localhost keeps other machines out, not other websites: the request comes from your browser, on your machine."

@@ -95,7 +95,7 @@ Screen {
                 label: "Help",
                 open: false,
                 unread: true,
-                count: 1,
+                count: 2,
             },
             TabView {
                 tab: Practice,

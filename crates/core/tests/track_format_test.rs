@@ -15,7 +15,7 @@ fn tmp(tag: &str) -> PathBuf {
 }
 
 fn bundled() -> Vec<PathBuf> {
-    ["go", "rust", "ts"].iter().map(|id| track::find_bundled(id).expect("bundled track")).collect()
+    ["go", "go-mcp", "rust", "ts"].iter().map(|id| track::find_bundled(id).expect("bundled track")).collect()
 }
 
 /// Slice/TrackDef have no PartialEq; compare their serde form.

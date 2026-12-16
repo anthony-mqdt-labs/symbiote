@@ -1,0 +1,92 @@
+id = "04-safe-calls"
+ring = 2
+goal = "Change your runner: give every call a deadline, and turn a panic into an error"
+target_files = [
+    "run/runner.go",
+    "run/safe_test.go",
+]
+probe_cmd = "go test -race -run TestSafe ./run/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "Name the results: (out string, err error). After taking the slot: defer func() { if p := recover(); p != nil { out, err = \"\", fmt.Errorf(\"%w: %v\", ErrPanic, p) } }(). If r.Timeout > 0: ctx, cancel = context.WithTimeout(ctx, r.Timeout); defer cancel()."
+lesson = """
+This lesson adds only a test. You change the runner you wrote.
+
+TypeScript: AbortSignal.timeout(50) makes a signal; fetch obeys it.
+Go: the same idea, passed down as ctx:
+
+    ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+    defer cancel()          // always: it frees the timer
+
+Neither can stop code that never looks at the signal.
+
+An uncaught error in a request handler costs you one request. A panic
+in any goroutine ends the whole Go program, unless a deferred function
+recovers it. With named results, that function can set the error:
+
+    func safe() (err error) {
+        defer func() {
+            if p := recover(); p != nil {
+                err = fmt.Errorf("stopped: %v", p)
+            }
+        }()
+"""
+trigger_words = [
+    "deadline",
+    "panic recovery",
+    "cooperative cancellation",
+]
+story_template = "A tool is code I may not have written, so the runner contains it: a per-call deadline through the context, and a recover at the one place every call passes. The test proves the slot comes back after a panic."
+concepts = [
+    "context-deadlines",
+    "panic-recovery",
+]
+requires = [
+    "03-bounded-runner",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "I kill the tool after 30 seconds"
+say = "each call gets a deadline through its context; a tool that ignores the context still holds its slot"
+
+[[glossary]]
+term = "Deadline"
+definition = "A time after which a context is done and ctx.Err() is context.DeadlineExceeded."
+avoid = [
+    "kill timer",
+]
+
+[[glossary]]
+term = "Recover"
+definition = "Stops a panic inside a deferred function, so the caller gets an error instead."
+avoid = [
+    "catch",
+]
+
+[tier0_drill]
+prompt = "Write a Func that sleeps 200ms and never looks at ctx, with Timeout at 20ms. How long does Do take, and what would it cost to return earlier?"
+
+[tier0_drill.quiz]
+question = "A tool ignores its ctx and loops for a minute. Timeout is one second. When does Do return?"
+options = [
+    "After one second, and the tool is stopped",
+    "After one second, and the tool carries on in the background",
+    "When the tool returns: cancellation is a request, not a kill",
+    "Never: the runner deadlocks",
+]
+answer_index = 2
+explanation = "Go has no way to kill a goroutine. Returning early would leave the work running and uncounted, so the limit would no longer be true."
+
+[practice]
+question = "Where must recover() be called to stop a panic in fn?"
+options = [
+    "Anywhere later in the program",
+    "In a deferred function of a function that is still running on that goroutine",
+    "In main, once, for every goroutine",
+    "In another goroutine that watches this one",
+]
+answer_index = 1
+explanation = "A panic unwinds its own goroutine and runs the deferred functions on the way. No other goroutine can catch it."

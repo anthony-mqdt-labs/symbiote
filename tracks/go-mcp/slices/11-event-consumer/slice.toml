@@ -1,0 +1,90 @@
+id = "11-event-consumer"
+ring = 6
+goal = "Count events correctly when some arrive twice and the server restarts"
+target_files = [
+    "events/counts.go",
+    "events/counts_test.go",
+    "events/log.go",
+]
+probe_cmd = "go test -race -run TestCounts ./events/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "Apply: if e.Offset < c.Next return nil (counted already); if e.Offset > c.Next return ErrGap; otherwise count and c.Next++. CatchUp: loop: batch, err := l.ReadFrom(c.Next, 100); stop on err or an empty batch; Apply each."
+lesson = """
+Read events/log.go first. It is written for you: an append-only file
+where each event has a position, its offset.
+
+You know this from SSE: the browser sends Last-Event-ID after a
+reconnect, and the server goes on from there. Here the reader keeps
+its own position.
+
+A reader does two things: count the event, and remember its place. If
+it stops between them, it either misses an event or sees one twice.
+Systems choose "twice" (at least once), and the reader makes a repeat
+harmless:
+
+    offset <  next    seen it: do nothing, no error
+    offset == next    count it, move on
+    offset >  next    something is missing: stop
+
+Reading in a loop until it is done is plain `for { ... }` in Go.
+"""
+trigger_words = [
+    "offset",
+    "at-least-once delivery",
+    "idempotent consumer",
+]
+story_template = "My dashboard counted events twice after a reconnect. I kept at-least-once delivery and made the consumer idempotent: the position is stored with the counts, repeats are ignored, and a gap is an error. The test delivers twice and restarts in the middle of a write."
+concepts = [
+    "offsets",
+    "idempotent-consumer",
+]
+requires = [
+    "10-fetch-guard",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "each event is delivered exactly once"
+say = "delivery is at least once, and the consumer is idempotent, so the effect happens once"
+
+[[glossary]]
+term = "Offset"
+definition = "An event's position in a log. A reader stores the next one it needs."
+avoid = [
+    "timestamp",
+]
+
+[[glossary]]
+term = "Idempotent"
+definition = "Doing it twice has the same effect as doing it once."
+avoid = [
+    "exactly once",
+]
+
+[tier0_drill]
+prompt = "Remove the check for an offset that was counted already, and run the probe. Then think: the counts are saved to one file and Next to another, and the server crashes between the two. What breaks?"
+
+[tier0_drill.quiz]
+question = "Counts and Next are saved together in one write. Why?"
+options = [
+    "One file is faster to read",
+    "After a crash they always describe the same moment, so nothing is counted twice or missed",
+    "JSON cannot be split over two files",
+    "Offsets are only valid inside one file",
+]
+answer_index = 1
+explanation = "If they could be saved separately, a crash between the writes would leave numbers that do not match the position."
+
+[practice]
+question = "Why not promise exactly-once delivery instead?"
+options = [
+    "It needs a faster disk",
+    "Go has no library for it",
+    "After a lost reply, the sender cannot know whether to send again",
+    "Events would no longer be in order",
+]
+answer_index = 2
+explanation = "No reply means either the message or the answer was lost. Sending again risks a repeat, not sending risks a loss. An idempotent reader makes the repeat safe."

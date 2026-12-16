@@ -1,0 +1,75 @@
+id = "00-tool-name"
+ring = 0
+goal = "Make ValidateName refuse the tool names MCP clients may refuse"
+target_files = [
+    "tool/name.go",
+    "tool/name_test.go",
+]
+probe_cmd = "go test -race -run TestValidateName ./tool/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "Return ErrBadName when name is empty or len(name) > MaxNameLen. Then `for _, r := range name` with a switch: allowed characters do nothing, `default:` returns ErrBadName. Return nil at the end."
+lesson = """
+TypeScript: a function throws, and the caller may forget to catch.
+Go: an error is an ordinary return value, so the caller sees it.
+
+    func check(age int) error {
+        if age < 0 {
+            return ErrNegative   // like `throw`, but visible in the signature
+        }
+        return nil               // nil means "no error"
+    }
+
+`for _, r := range s` walks the characters of a string. r is a number,
+so 'a' <= r && r <= 'z' is a normal comparison. len(s) counts bytes.
+"""
+trigger_words = [
+    "sentinel error",
+    "errors are values",
+    "input validation",
+]
+story_template = "Tool names reach other people's clients, so a bad one fails far away from its cause. I refuse them where a tool is registered, with a sentinel error and a table of edge cases: empty, too long, spaces, non-ASCII."
+concepts = [
+    "sentinel-errors",
+]
+requires = []
+wire = []
+
+[[say_this_not_that]]
+avoid = "it throws if the name is wrong"
+say = "it returns a sentinel error the caller can match with errors.Is"
+
+[[glossary]]
+term = "Sentinel error"
+definition = "A package-level error value that callers compare with errors.Is."
+avoid = [
+    "error code",
+    "exception",
+]
+
+[tier0_drill]
+prompt = "Return errors.New(\"tool: bad name\") from ValidateName instead of ErrBadName and run the probe. The text is identical, so why is it red? Restore it."
+
+[tier0_drill.quiz]
+question = "Why does errors.Is(err, ErrBadName) fail for a second error made with the same text?"
+options = [
+    "errors.Is compares the messages byte by byte and one has a newline",
+    "Each errors.New call makes a distinct value, and errors.Is looks for that exact value",
+    "errors.Is only works on errors from the standard library",
+    "It does not fail: equal text means equal errors",
+]
+answer_index = 1
+explanation = "errors.New returns a pointer to a new value every time. Matching is by identity, so callers never depend on the wording of a message."
+
+[practice]
+question = "What does `name, err := load()` followed by using name without checking err risk in Go?"
+options = [
+    "Nothing: the program stops by itself when err is set",
+    "A compile error for the unused err in every case",
+    "The code carries on with a value that may be empty or meaningless",
+    "The error is thrown again at the end of the function",
+]
+answer_index = 2
+explanation = "Go never jumps out of a function for you. If err is not nil, the other result is usually the zero value, so check err first."

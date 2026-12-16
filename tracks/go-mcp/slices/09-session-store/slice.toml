@@ -1,0 +1,88 @@
+id = "09-session-store"
+ring = 4
+goal = "Keep conversations across restarts, and only for the user who owns them"
+target_files = [
+    "session/store.go",
+    "session/store_test.go",
+]
+probe_cmd = "go test -race -run TestSession ./session/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "Lock in all three. Create: id := rand.Text(); s.all[id] = conversation{User: user}; save. Append: old, ok := s.all[id]; if !ok || old.User != user return ErrNotFound; store a conversation with append(slices.Clone(old.Messages), message); if save fails put old back. History: the same check, then return slices.Clone(c.Messages)."
+lesson = """
+Why not put sessions in the cache? A cache may drop anything at any
+time, and stays correct. A conversation that disappears is data loss.
+
+MCP no longer has sessions, so the id is an ordinary tool argument.
+That means a model writes it, and it can be wrong or somebody else's.
+Knowing an id is not permission: check the owner every time, and give
+the same answer for "not yours" and "does not exist".
+
+    id := rand.Text()     // crypto/rand, like crypto.randomUUID()
+
+A slice is a view of an array, so returning yours lets the caller
+write into it, as returning this.items does in JS:
+
+    return slices.Clone(items)     // like [...items]
+
+Order matters: save first, then say it worked.
+"""
+trigger_words = [
+    "authorization",
+    "durable state",
+    "defensive copy",
+]
+story_template = "Sessions left the protocol, so my server hands out an id and the model passes it back. I treat that id as untrusted: every access checks the owner, and a wrong owner looks the same as a missing id. State is saved before the reply, in a store that never evicts."
+concepts = [
+    "object-level-authorization",
+    "durable-state",
+]
+requires = [
+    "08-cache-key-bug",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "the session id is secret, so it is safe"
+say = "the id is unguessable and I still check the owner on every call"
+
+[[glossary]]
+term = "Server-minted handle"
+definition = "An id the server creates and the client passes back, instead of hidden session state."
+avoid = [
+    "cookie",
+]
+
+[[glossary]]
+term = "Broken object-level authorization"
+definition = "Serving an object because its id is known, without checking who asks."
+avoid = [
+    "IDOR bug",
+]
+
+[tier0_drill]
+prompt = "In Append, return ErrNotFound for a missing id and a new error \"not yours\" for a wrong owner. What can a stranger now find out by trying ids? Restore it."
+
+[tier0_drill.quiz]
+question = "Why is this store separate from the result cache?"
+options = [
+    "Maps cannot hold two kinds of value",
+    "Evicting a cached result costs time; evicting a conversation loses data",
+    "The cache is not safe for concurrent use",
+    "Conversations are too long to cache",
+]
+answer_index = 1
+explanation = "The difference is what losing an entry means. Anything you cannot recompute needs a store that never drops it by itself."
+
+[practice]
+question = "save writes a temporary file and renames it. What does that protect against?"
+options = [
+    "Two servers using the same file",
+    "A power cut losing the newest message",
+    "A crash in the middle of writing leaving half a file",
+    "Other users reading the file",
+]
+answer_index = 2
+explanation = "A rename replaces the file in one step, so a reader finds the old or the new one. Surviving a power cut needs an fsync as well, and two servers need a database."

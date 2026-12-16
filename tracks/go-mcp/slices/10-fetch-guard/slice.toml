@@ -1,0 +1,86 @@
+id = "10-fetch-guard"
+ring = 5
+goal = "Stop the fetch tool from reaching your own machine and network"
+target_files = [
+    "fetch/guard.go",
+    "fetch/guard_test.go",
+]
+probe_cmd = "go test -race -run TestPublic ./fetch/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "addr = addr.Unmap() first. Then refuse !addr.IsGlobalUnicast() (covers loopback, link-local, multicast and unspecified) and addr.IsPrivate(), then every prefix in reserved with p.Contains(addr)."
+lesson = """
+In a browser, fetch runs on the user's machine, behind its rules.
+Your tool runs on your server, inside your network, and the URL comes
+from a model that may have read it on a hostile web page. So "fetch
+http://169.254.169.254/" can hand your cloud credentials to a stranger.
+That is SSRF: server-side request forgery.
+
+The client given here already checks at the right moment: when it
+connects, after DNS, for every redirect. You write the rule.
+
+    addr.IsLoopback()   addr.IsPrivate()   addr.IsGlobalUnicast()
+    prefix.Contains(addr)
+
+Careful: 10.0.0.1 counts as global unicast. And ::ffff:100.64.0.1 is
+an IPv4 address in IPv6 spelling. The Is… methods see through that,
+Contains does not; addr.Unmap() gives the plain form.
+"""
+trigger_words = [
+    "SSRF",
+    "DNS rebinding",
+    "allow by rule",
+]
+story_template = "A fetch tool lets a model choose where my server connects. I check the resolved address in the dialer, so DNS tricks and redirects are covered too, and I refuse everything that is not public, including cloud metadata and IPv4 hidden in IPv6."
+concepts = [
+    "ssrf-defense",
+]
+requires = [
+    "09-session-store",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "I block localhost URLs"
+say = "I check the address at connect time, after DNS and on every redirect, and allow only public ones"
+
+[[glossary]]
+term = "SSRF"
+definition = "Making a server send a request the attacker could not send themselves, often into its own network."
+avoid = [
+    "bad URL",
+]
+
+[[glossary]]
+term = "DNS rebinding"
+definition = "A name that resolves to a safe address when checked and to an internal one when used."
+avoid = [
+    "DNS cache",
+]
+
+[tier0_drill]
+prompt = "Delete the Unmap line and run the probe. Which row fails, and why do the other ::ffff: rows still pass? Restore it."
+
+[tier0_drill.quiz]
+question = "Why check the address in the dialer instead of parsing the URL first?"
+options = [
+    "Parsing a URL is slow",
+    "URLs cannot contain IP addresses",
+    "The name can resolve to another address by the time you connect, and redirects bring new hosts",
+    "The dialer is the only place that sees the port",
+]
+answer_index = 2
+explanation = "Checked early, the answer can change before it is used. In the dialer, the address you check is the one you connect to."
+
+[practice]
+question = "The guard is in place. What can a fetched page still do?"
+options = [
+    "Nothing: the guard made it safe",
+    "Contain text that tries to instruct the model that reads it",
+    "Open a connection back into your network by itself",
+    "Change the server's cache keys",
+]
+answer_index = 1
+explanation = "That is prompt injection. The guard limits where the server connects, not what the content says, so treat fetched text as data and keep powerful tools behind a person's approval."

@@ -1,0 +1,101 @@
+Some(
+    BoardView {
+        title: "Capstone: server",
+        goal: "Make it real.",
+        error: None,
+        create: None,
+        groups: [
+            (
+                "First demo",
+                [
+                    BoardRow {
+                        id: "main",
+                        mark: "✓",
+                        tone: Green,
+                        title: "Title of main",
+                        waits: false,
+                        selected: false,
+                    },
+                    BoardRow {
+                        id: "client",
+                        mark: "?",
+                        tone: Amber,
+                        title: "Title of client",
+                        waits: false,
+                        selected: false,
+                    },
+                ],
+            ),
+            (
+                "Real system",
+                [
+                    BoardRow {
+                        id: "tools",
+                        mark: "●",
+                        tone: Text,
+                        title: "Title of tools",
+                        waits: false,
+                        selected: false,
+                    },
+                    BoardRow {
+                        id: "split",
+                        mark: "○",
+                        tone: Dim,
+                        title: "Title of split",
+                        waits: true,
+                        selected: true,
+                    },
+                ],
+            ),
+        ],
+        step: Some(
+            BoardStep {
+                title: "Title of split",
+                states: [
+                    (
+                        "To do",
+                        true,
+                        SetState {
+                            id: "split",
+                            state: "todo",
+                        },
+                    ),
+                    (
+                        "Doing",
+                        false,
+                        SetState {
+                            id: "split",
+                            state: "doing",
+                        },
+                    ),
+                    (
+                        "For review",
+                        false,
+                        SetState {
+                            id: "split",
+                            state: "review",
+                        },
+                    ),
+                    (
+                        "Done",
+                        false,
+                        SetState {
+                            id: "split",
+                            state: "done",
+                        },
+                    ),
+                ],
+                waits: Some(
+                    "Comes after the lesson 12-tool-caller. You can read ahead.",
+                ),
+                why: None,
+                how: [],
+                check: None,
+                proof: None,
+            },
+        ),
+        messages: [],
+        answering: false,
+        can_ask: true,
+    },
+)

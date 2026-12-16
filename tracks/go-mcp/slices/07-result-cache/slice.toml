@@ -1,0 +1,92 @@
+id = "07-result-cache"
+ring = 4
+goal = "Write the result cache: values expire, and the least recently used one goes first"
+target_files = [
+    "cache/cache.go",
+    "cache/cache_test.go",
+]
+probe_cmd = "go test -race -run TestCache ./cache/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "Both methods start with c.mu.Lock(); defer c.mu.Unlock(). Get: el, ok := c.items[key]; e := el.Value.(*entry); if !c.now().Before(e.expires) remove it from both; else c.order.MoveToFront(el). Set: remove an old one, c.items[key] = c.order.PushFront(&entry{...}), then while c.order.Len() > c.max remove c.order.Back()."
+lesson = """
+JavaScript: one thread, so a Map is safe without thinking.
+Go: two goroutines writing one map is a data race, and can crash the
+program. A mutex lets one in at a time:
+
+    c.mu.Lock()
+    defer c.mu.Unlock()
+
+In JS you can build an LRU from a Map, because it remembers insertion
+order. A Go map does not, so the order lives in a linked list, and the
+map points into it:
+
+    el := order.PushFront(&entry{...})   // newest at the front
+    order.MoveToFront(el)                // just used
+    oldest := order.Back()               // next to go
+
+A list holds values of any type. Say which one you expect:
+
+    e := el.Value.(*entry)     // like `as Entry`, but checked when run
+
+The two must always agree: remove from the map and the list together.
+"""
+trigger_words = [
+    "LRU eviction",
+    "TTL",
+    "data race",
+]
+story_template = "Repeated tool calls were slow and cost money upstream. I built a cache with two limits: a TTL for how stale an answer may be, and LRU eviction for how much memory it may use. A fake clock tests expiry without sleeping, and -race tests the lock."
+concepts = [
+    "lru-cache",
+    "mutex",
+]
+requires = [
+    "06-http-server",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "I cached it in a map"
+say = "a bounded LRU with a TTL behind a mutex: the bound protects memory, the TTL limits how stale an answer can be"
+
+[[glossary]]
+term = "LRU"
+definition = "Least recently used: when the cache is full, the value nobody has read for longest goes."
+avoid = [
+    "oldest first",
+]
+
+[[glossary]]
+term = "Data race"
+definition = "Two goroutines use the same memory at once, at least one writes, and nothing orders them."
+avoid = [
+    "race condition",
+]
+
+[tier0_drill]
+prompt = "Delete the lock from Get only, and run the probe. Get mostly reads, so what does -race report it writing? Restore it."
+
+[tier0_drill.quiz]
+question = "Why does this Get need the full lock, and not a shared read lock?"
+options = [
+    "RWMutex does not work with maps",
+    "It moves the entry to the front, so reading changes the list",
+    "Read locks are always slower",
+    "It does not: an RLock would be safe here",
+]
+answer_index = 1
+explanation = "In an LRU every hit is a write to the order. Two Gets under a read lock would race on the list."
+
+[practice]
+question = "What do you gain by passing the clock in as `now` instead of calling time.Now()?"
+options = [
+    "More precise expiry",
+    "The cache works across time zones",
+    "The test can move time forward at once instead of sleeping",
+    "The race detector ignores it",
+]
+answer_index = 2
+explanation = "A test that sleeps is slow, and fails on a busy machine. A clock you control makes expiry exact."

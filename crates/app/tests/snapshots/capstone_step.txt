@@ -1,0 +1,62 @@
+Some(
+    BoardStep {
+        title: "Title of tools",
+        states: [
+            (
+                "To do",
+                false,
+                SetState {
+                    id: "tools",
+                    state: "todo",
+                },
+            ),
+            (
+                "Doing",
+                true,
+                SetState {
+                    id: "tools",
+                    state: "doing",
+                },
+            ),
+            (
+                "For review",
+                false,
+                SetState {
+                    id: "tools",
+                    state: "review",
+                },
+            ),
+            (
+                "Done",
+                false,
+                SetState {
+                    id: "tools",
+                    state: "done",
+                },
+            ),
+        ],
+        waits: None,
+        why: Some(
+            "Because.",
+        ),
+        how: [
+            "Do this.",
+            "Then that.",
+        ],
+        check: Some(
+            BoardCheck {
+                cmd: "go test ./...",
+                running: false,
+                result: Some(
+                    (
+                        "Last run failed (exit 1) 5 min ago",
+                        Red,
+                    ),
+                ),
+            },
+        ),
+        proof: Some(
+            "You saw it work.",
+        ),
+    },
+)

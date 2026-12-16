@@ -1,0 +1,91 @@
+id = "05-mcp-server"
+ring = 3
+goal = "Offer your registry over MCP: tools/list and tools/call, with tool failures the model can read"
+target_files = [
+    "mcpsrv/server.go",
+    "mcpsrv/server_test.go",
+]
+probe_cmd = "go test -race -run TestMCPServer ./mcpsrv/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "for _, spec := range reg.List() { s.AddTool(&mcp.Tool{Name, Description, InputSchema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: spec.ReadOnly}}, func(ctx, req) { out, err := call(ctx, spec.Name, req.Params.Arguments); return a CallToolResult with one TextContent, IsError: err != nil, and a nil error }) }"
+lesson = """
+MCP is JSON-RPC: the client sends a method name and JSON, like a typed
+fetch. tools/list says what exists; tools/call runs one. The SDK
+handles the messages, you give it tools:
+
+    s.AddTool(&mcp.Tool{Name: "hi", InputSchema: schema},
+        func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+            return &mcp.CallToolResult{
+                Content: []mcp.Content{&mcp.TextContent{Text: "hi"}},
+            }, nil
+        })
+
+Two kinds of failure, and the difference matters:
+  a Go error     protocol error: the client's problem, the model may
+                 never see it
+  IsError: true  the tool failed: the model reads the text and can try
+                 something else
+
+The first run downloads the SDK, so be online. A func created in a
+loop keeps that round's variable, like `let` in a JS for loop.
+"""
+trigger_words = [
+    "tools/list and tools/call",
+    "protocol error vs tool error",
+    "closure",
+]
+story_template = "My MCP server is a thin edge: it lists the registry and forwards calls. The decision that matters is error handling. A failed tool returns isError with the reason, because a model can only correct what it can see."
+concepts = [
+    "mcp-tools",
+    "mcp-tool-errors",
+]
+requires = [
+    "04-safe-calls",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "if the tool fails, the server returns an error"
+say = "a tool failure is a successful response with isError set, so the model can read it and recover"
+
+[[glossary]]
+term = "MCP"
+definition = "Model Context Protocol: JSON-RPC messages by which an AI client lists and calls a server's tools."
+avoid = [
+    "plugin API",
+]
+
+[[glossary]]
+term = "Tool error"
+definition = "A normal tools/call result with isError true. The model sees its text."
+avoid = [
+    "HTTP 500",
+]
+
+[tier0_drill]
+prompt = "Return the tool's error as the handler's Go error instead and run the probe. Read what the client gets now. What could a model do with it? Restore it."
+
+[tier0_drill.quiz]
+question = "A tool's upstream API answers 503. What should tools/call return?"
+options = [
+    "A JSON-RPC protocol error with code 503",
+    "A result with isError true and text saying the upstream is unavailable",
+    "An empty result, so the model moves on",
+    "Nothing: close the connection so the client retries",
+]
+answer_index = 1
+explanation = "The call itself worked; the tool did not. Put the reason in the result so the model can wait, retry, or choose another tool."
+
+[practice]
+question = "Why pass the server a Call function instead of the runner itself?"
+options = [
+    "Functions are faster than method calls in Go",
+    "The SDK accepts only functions",
+    "The server stays the same when calls become cached or move to another machine",
+    "It avoids importing the context package",
+]
+answer_index = 2
+explanation = "The server depends on the one thing it needs. Lesson 12 and the capstone change what is behind it without touching this package."

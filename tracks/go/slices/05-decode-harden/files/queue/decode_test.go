@@ -42,6 +42,17 @@ func TestDecodeRejects(t *testing.T) {
 }
 
 func TestDecodeTooLarge(t *testing.T) {
+	// A job of exactly MaxJobBytes is fine. With one more byte the input is too large, even
+	// though the first MaxJobBytes are a complete job.
+	full := `{"id":"a","payload":"`
+	full += strings.Repeat("x", MaxJobBytes-len(full)-2) + `"}`
+	if _, err := DecodeJob(strings.NewReader(full)); err != nil {
+		t.Fatalf("%d bytes: err = %v, want nil", len(full), err)
+	}
+	if _, err := DecodeJob(strings.NewReader(full + "x")); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("%d bytes: err = %v, want ErrTooLarge", len(full)+1, err)
+	}
+
 	huge := `{"id":"a","payload":"` + strings.Repeat("x", 4*MaxJobBytes) + `"}`
 	cr := &countingReader{r: strings.NewReader(huge)}
 	_, err := DecodeJob(cr)

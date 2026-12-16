@@ -20,7 +20,8 @@ Control-click → Open no longer works on Sequoia.
 ## Prerequisites
 
 - macOS 13 or later on Apple Silicon.
-- The toolchain for the track you pick must be on your `PATH`: Go (1.22+) for the Go track,
+- The toolchain for the track you pick must be on your `PATH`: Go (1.22+) for the Go track
+  (1.26+ for Go MCP, which also downloads the MCP SDK the first time, in lesson 05),
   Rust via rustup for the Rust track, or Bun plus the TypeScript compiler (`tsc`, e.g.
   `bun add -g typescript`) for the TypeScript track.
 - `git` (install the Xcode Command Line Tools with `xcode-select --install`).
@@ -35,7 +36,7 @@ Launch it with the project directory you want to work in:
 ```
 
 Opening the app from Finder or the Dock (no directory given) uses `~/Symbiote`. That folder holds
-one project folder per track: `~/Symbiote/go/`, `~/Symbiote/rust/`, `~/Symbiote/ts/` (a course
+one project folder per track: `~/Symbiote/go/`, `~/Symbiote/go-mcp/`, `~/Symbiote/rust/`, `~/Symbiote/ts/` (a course
 you describe yourself gets a folder named after your description). Symbiote writes its
 `.symbiote/` control folder and the slice files into the track's folder; it does not touch your
 dotfiles. Pick a track when asked — Go is recommended.
@@ -186,6 +187,36 @@ the exception: it never opens the drawer or moves your keyboard focus.
   story on the left, the terms you've earned on the right (newest first, a page at a time).
 - **Ask:** questions to the assistant (Tier 1). Type `/` to see the commands. A long answer comes
   in pages: **‹ Back** and **Next ›** under it.
+
+## Capstone board
+
+Some work can't be checked by a lesson's test: writing the program itself, connecting a real client,
+killing it to see what happens, showing it to someone. That work is on the board. Open it with
+**Capstone 0/12** beside the track's name, or **View ▸ Capstone…**. It never opens by itself.
+
+- **Steps** are on the left; the selected one shows why it matters, what to do, and when it is done.
+  A dim step comes after a lesson you haven't passed, but you can read ahead.
+- **Run check** runs the step's command in the Probe tab and shows the result on the step. Running it
+  in your own terminal works too, once the step is started. A passed check never finishes a step:
+  you do, with **Done**.
+- **Messages** are per step (all of them under *Whole project*). **Ask assistant** gets an answer from
+  the connected assistant on the board.
+- The link in the header turns amber when something waits for you: "1 to review · 2 new".
+
+The board is `CAPSTONE.md` in your project, so you can edit it in any editor, and any agent can use it.
+**Copy brief for an agent** copies a prompt that tells an agent where the board is and how to write on
+it. Agents use these commands (`$SYMBIOTE_BIN` is set in Symbiote's terminal):
+
+```sh
+"$SYMBIOTE_BIN" capstone                                      # show the board
+"$SYMBIOTE_BIN" capstone say "Look at main.go" --as codex --on main-binary
+"$SYMBIOTE_BIN" capstone set main-binary review --as codex    # ask you to check it
+"$SYMBIOTE_BIN" capstone wait --as codex                      # wait for your answer
+```
+
+With these commands an agent can't mark a step done or write as you. Anyone who can edit the file can,
+so read a check's command before you run it. A project started before this version has no board until
+you press **Create CAPSTONE.md**.
 
 ## Architecture map, practice and experimental features
 

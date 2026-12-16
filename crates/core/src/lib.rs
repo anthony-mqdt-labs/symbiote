@@ -2,6 +2,7 @@
 //! No UI code lives here; the GPUI app is a socket client of `daemon`.
 
 pub mod aid_emit;
+pub mod capstone;
 pub mod config;
 pub mod control;
 pub mod daemon;

@@ -33,7 +33,7 @@ All work listed here is committed on local main (aaac335, 2026-11-29).
   (`crates/core/src/home.rs`), a one-time move of a single-track `~/Symbiote`, one live session
   (shell, pane, daemon) per track, Choose Track with progress, and a Courses window for custom
   courses. See docs/UX-ROADMAP-MODES.md "Track switching".
-- **Content**: 3 bundled tracks (Go, Rust, TS: 10 slices each incl. Ring 4) in TOML; every slice has a practice-only quiz for offline Practice.
+- **Content**: 4 bundled tracks (Go, Rust, TS: 10 slices each incl. Ring 4; Go MCP: 13) in TOML, each with a capstone board; every slice has a practice-only quiz for offline Practice.
 - **Recent hardening**: outbound message queueing on socket loss, quiz-answer replay dedupe,
   static-check convergence on greens/saves, real JIT cancel flag, raw-path socket keys,
   graceful startup/PTY failures, 90-second cold-return warmup bound.

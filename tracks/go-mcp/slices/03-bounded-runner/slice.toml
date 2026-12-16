@@ -1,0 +1,92 @@
+id = "03-bounded-runner"
+ring = 2
+goal = "Run at most N tools at once, and let a waiting caller give up"
+target_files = [
+    "run/runner.go",
+    "run/runner_test.go",
+]
+probe_cmd = "go test -race -run TestRunner ./run/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "select { case r.slots <- struct{}{}: case <-ctx.Done(): return \"\", ctx.Err() }, then defer func() { <-r.slots }(), then return fn(ctx)."
+lesson = """
+TypeScript: one thread. Promise.all starts everything at once.
+Go: `go f()` runs f at the same time as you, on another core if there
+is one. A goroutine is not a Promise: it returns nothing to await.
+
+A channel is a typed queue between goroutines. With room for 3 values
+it is also a counter: the 4th send waits until someone receives.
+
+    seats := make(chan struct{}, 3)
+    seats <- struct{}{}    // sit down, or wait for a seat
+    <-seats                // stand up
+
+`select` waits for whichever comes first:
+
+    select {
+    case seats <- struct{}{}:
+    case <-ctx.Done():      // the caller gave up; ctx.Err() says why
+    }
+
+`defer f()` runs f when the function returns, however it returns.
+"""
+trigger_words = [
+    "backpressure",
+    "semaphore",
+    "context cancellation",
+]
+story_template = "One busy agent could start unlimited tool runs. I capped them with a buffered channel as a semaphore. Waiting is the backpressure, and a caller whose context ends leaves the queue without ever running. The test measures the peak under -race."
+concepts = [
+    "bounded-concurrency",
+    "backpressure",
+]
+requires = [
+    "02-tool-registry",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "I limit it with a counter"
+say = "a buffered channel is the semaphore: a send takes a slot, and waiting callers give up with their context"
+
+[[glossary]]
+term = "Goroutine"
+definition = "A function running concurrently, started with go. It has no result and no handle."
+avoid = [
+    "thread",
+    "promise",
+]
+
+[[glossary]]
+term = "Backpressure"
+definition = "Making callers wait or fail when the system is full, instead of piling up work."
+avoid = [
+    "throttling",
+]
+
+[tier0_drill]
+prompt = "Delete the line that frees the slot and run the probe. How many of the 20 calls ran, and what were the others waiting for? Restore it."
+
+[tier0_drill.quiz]
+question = "The runner has 3 slots, all taken. A fourth caller's context is cancelled. What happens?"
+options = [
+    "Its select takes the ctx.Done() case and Do returns ctx.Err()",
+    "It keeps waiting until a slot is free, then returns",
+    "One of the three running calls is stopped for it",
+    "The channel send panics",
+]
+answer_index = 0
+explanation = "select proceeds with whichever case is ready. ctx.Done() is closed on cancel, so the caller leaves without running anything."
+
+[practice]
+question = "Why is an unbounded `go handle(job)` per request a risk?"
+options = [
+    "Goroutines run one at a time, so it is slow",
+    "Nothing limits memory, connections or load on what the jobs call",
+    "Go stops at 1,000 goroutines",
+    "Each goroutine needs its own process",
+]
+answer_index = 1
+explanation = "Goroutines are cheap, what they use is not. A limit turns overload into waiting, which callers can see and give up on."

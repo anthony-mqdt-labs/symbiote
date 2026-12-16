@@ -11,8 +11,11 @@
 
 use crate::aid::{aid_tab, assistant_written, diagram_lines, is_practice, Aids, Drawer, DrawerTab, PinnedAid, PracticeButton, ASSISTANT_NOTE, PRACTICE_NOTE, TABS};
 use crate::workspace::{check_label, quiz_pointer, review_line, seed, shuffled, task_buttons};
+use std::path::Path;
 use std::time::Instant;
+use symbiote_core::capstone::YOU;
 use symbiote_core::model::*;
+use symbiote_core::util::parse_iso;
 
 /// Colour by name; workspace.rs maps each to its rgb. Colour means state; `Assistant` marks what
 /// the model wrote.
@@ -61,6 +64,14 @@ pub struct UiState {
     pub config: Config,
     /// The band's Run probe and the Probe session it types into.
     pub probe: ProbeRun,
+    /// The capstone board; `None` without a track.
+    pub board: Option<CapstoneView>,
+    /// The step the board shows; `None` = the whole project.
+    pub board_step: Option<String>,
+    /// Time of the newest message the learner has had on screen.
+    pub board_seen: String,
+    /// The step whose check was started from the board, until its result arrives.
+    pub board_check: Option<(String, Instant)>,
 }
 
 /// How long Run probe stays busy if the daemon never picks the run up (no zsh hook report): as
@@ -122,8 +133,91 @@ impl Default for UiState {
             flags: Flags::default(),
             config: Config::default(),
             probe: ProbeRun::default(),
+            board: None,
+            board_step: None,
+            board_seen: String::new(),
+            board_check: None,
         }
     }
+}
+
+/// The capstone board's window (`CAPSTONE.md`, capstone.rs in core).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoardView {
+    pub title: String,
+    pub goal: String,
+    pub error: Option<String>,
+    /// There is no board yet: the button that makes it.
+    pub create: Option<CapstoneOp>,
+    pub groups: Vec<(String, Vec<BoardRow>)>,
+    /// `None`: the whole project is selected.
+    pub step: Option<BoardStep>,
+    /// Newest first; only the selected step's, unless the whole project is selected.
+    pub messages: Vec<BoardMsg>,
+    pub answering: bool,
+    pub can_ask: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoardRow {
+    pub id: String,
+    pub mark: &'static str,
+    pub tone: Tone,
+    pub title: String,
+    /// Its lesson has not passed yet: shown dim, still readable.
+    pub waits: bool,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoardStep {
+    pub title: String,
+    /// (label, current, what a click sends)
+    pub states: [(&'static str, bool, CapstoneOp); 4],
+    pub waits: Option<String>,
+    pub why: Option<String>,
+    pub how: Vec<String>,
+    pub check: Option<BoardCheck>,
+    pub proof: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoardCheck {
+    pub cmd: String,
+    pub running: bool,
+    pub result: Option<(String, Tone)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoardMsg {
+    pub head: String,
+    pub tone: Tone,
+    pub text: String,
+}
+
+const STATE_LABELS: [(&str, &str); 4] = [("todo", "To do"), ("doing", "Doing"), ("review", "For review"), ("done", "Done")];
+
+/// "just now", "5 min ago", "3 h ago", "2 days ago"; empty for a time we can't read.
+fn ago(ts: &str, now_ms: i64) -> String {
+    let Some(t) = parse_iso(ts) else { return String::new() };
+    match (now_ms - t).max(0) / 60_000 {
+        0 => "just now".into(),
+        m @ 1..=59 => format!("{m} min ago"),
+        m @ 60..=1439 => format!("{} h ago", m / 60),
+        m => format!("{} day{} ago", m / 1440, if m < 2880 { "" } else { "s" }),
+    }
+}
+
+/// What the learner pastes to any agent so that it finds the board and the rules.
+pub fn agent_brief(root: &Path, bin: &Path, step: Option<&str>) -> String {
+    let q = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "'\\''"));
+    let cmd = format!("{} capstone --root {}", q(bin), q(root));
+    let about = step.map_or("Read the whole board and tell me what you would do next.".to_string(), |s| format!("Help me with the step \"{s}\"."));
+    let on = step.map(|s| format!(" --on {s}")).unwrap_or_default();
+    format!(
+        "Work with me on the project in {root}. Read CAPSTONE.md there (our shared board), and AGENTS.md if there is one. {about}\n\nThis is a learning project: I write the code. Plan, review and explain; write code only if I ask. Only I mark a step done.\n\nTalk to me on the board (use your own name for NAME):\n  {cmd} say \"your message\" --as NAME{on}\n  {cmd} wait --as NAME        # waits for my answer\n  {cmd} set STEP review --as NAME   # when you think a step is ready for me to check",
+        root = q(root)
+    )
 }
 
 /// A clickable action that talks to the daemon. Disabled ones are dim, with no click handler.
@@ -464,7 +558,7 @@ fn result_line(correct: bool) -> (&'static str, Tone) {
 
 const HINT_KEY: &str = "task:hint";
 const LESSON_KEY: &str = "task:lesson";
-const PROBE_KEY: &str = "probe:run";
+pub const PROBE_KEY: &str = "probe:run";
 
 /// The tab a trigger button opens.
 fn button_tab(m: &ClientMsg) -> Option<DrawerTab> {
@@ -578,6 +672,17 @@ impl UiState {
                     self.drawer.arrived(tab, &key);
                 }
             }
+            UiMsg::Capstone { board } => {
+                let checked = |b: &Option<CapstoneView>, id: &str| b.as_ref().and_then(|b| b.steps.iter().find(|s| s.id == id)).and_then(|s| s.checked.clone());
+                if self.board_check.as_ref().is_some_and(|(id, _)| checked(&self.board, id) != checked(&board, id)) {
+                    self.board_check = None;
+                }
+                self.board = board;
+                // The file can change under the app: never keep showing a step that is gone.
+                if self.board_step.as_ref().is_some_and(|id| !self.board.iter().flat_map(|b| &b.steps).any(|s| s.id == *id)) {
+                    self.board_step = None;
+                }
+            }
             UiMsg::ControlResult { .. } => {}
         }
     }
@@ -614,6 +719,90 @@ impl UiState {
             Some("/drill") => self.drawer.open(DrawerTab::Practice),
             _ => {}
         }
+    }
+
+    /// The board is on screen: its messages count as read.
+    pub fn board_read(&mut self) {
+        if let Some(m) = self.board.as_ref().and_then(|b| b.messages.last()) {
+            self.board_seen = m.ts.clone();
+        }
+    }
+
+    /// Where to look first: what waits for the learner's review, else what they are doing, else
+    /// the next step whose lesson is done.
+    pub fn board_next(&self) -> Option<String> {
+        let steps = &self.board.as_ref()?.steps;
+        let find = |f: fn(&CapStep) -> bool| steps.iter().find(|s| f(s)).map(|s| s.id.clone());
+        find(|s| s.state == "review").or_else(|| find(|s| s.state == "doing")).or_else(|| find(|s| s.state == "todo" && s.ready))
+    }
+
+    /// The header's link to the board: progress, then what is waiting for the learner.
+    pub fn view_board_link(&self) -> Option<(String, Tone)> {
+        let b = self.board.as_ref()?;
+        if !b.exists || b.steps.is_empty() {
+            return Some(("Capstone".into(), if b.error.is_some() { Tone::Amber } else { Tone::Dim }));
+        }
+        let count = |st: &str| b.steps.iter().filter(|s| s.state == st).count();
+        let label = format!("Capstone {}/{}", count("done"), b.steps.len());
+        let unread = b.messages.iter().filter(|m| m.by != YOU && m.ts > self.board_seen).count();
+        let waiting: Vec<String> = [(count("review"), "to review"), (unread, "new")].into_iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
+        Some(if waiting.is_empty() { (label, Tone::Dim) } else { (format!("{label} · {}", waiting.join(" · ")), Tone::Amber) })
+    }
+
+    pub fn view_board(&self, now: Instant, now_ms: i64) -> Option<BoardView> {
+        let b = self.board.as_ref()?;
+        let sel = self.board_step.as_deref();
+        let mut groups: Vec<(String, Vec<BoardRow>)> = vec![];
+        for s in &b.steps {
+            let (mark, tone) = match s.state.as_str() {
+                "done" => ("✓", Tone::Green),
+                "review" => ("?", Tone::Amber),
+                "doing" => ("●", Tone::Text),
+                _ => ("○", Tone::Dim),
+            };
+            let row = BoardRow { id: s.id.clone(), mark, tone, title: s.title.clone(), waits: !s.ready, selected: sel == Some(&s.id) };
+            match groups.last_mut().filter(|(g, _)| *g == s.group) {
+                Some((_, rows)) => rows.push(row),
+                None => groups.push((s.group.clone(), vec![row])),
+            }
+        }
+        let step = b.steps.iter().find(|s| Some(s.id.as_str()) == sel).map(|s| {
+            let running = self.board_check.as_ref().is_some_and(|(id, t)| *id == s.id && now.duration_since(*t) < PROBE_WAIT);
+            BoardStep {
+                title: s.title.clone(),
+                states: STATE_LABELS.map(|(state, label)| (label, s.state == state, CapstoneOp::SetState { id: s.id.clone(), state: state.into() })),
+                waits: s.after.as_ref().filter(|_| !s.ready).map(|a| format!("Comes after the lesson {a}. You can read ahead.")),
+                why: s.why.clone(),
+                how: s.how.clone(),
+                check: s.check.clone().map(|cmd| BoardCheck {
+                    result: s.checked.as_ref().filter(|_| !running).map(|c| {
+                        let (what, ts) = c.rsplit_once(" · ").unwrap_or((c, ""));
+                        (format!("Last run {what} {}", ago(ts, now_ms)).trim().to_string(), if what == "passed" { Tone::Green } else { Tone::Red })
+                    }),
+                    running,
+                    cmd,
+                }),
+                proof: s.proof.clone(),
+            }
+        });
+        let messages = b.messages.iter().rev().filter(|m| sel.is_none() || m.on.as_deref() == sel);
+        Some(BoardView {
+            title: if b.title.is_empty() { "Capstone".into() } else { b.title.clone() },
+            goal: b.goal.clone(),
+            error: b.error.clone(),
+            create: (!b.exists).then_some(CapstoneOp::Start),
+            groups,
+            step,
+            messages: messages
+                .map(|m| BoardMsg {
+                    head: [Some(if m.by == YOU { "You".to_string() } else { m.by.clone() }), Some(ago(&m.ts, now_ms)), m.on.clone().filter(|_| sel.is_none())].into_iter().flatten().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "),
+                    tone: if m.by == YOU { Tone::Text } else { Tone::Assistant },
+                    text: m.text.clone(),
+                })
+                .collect(),
+            answering: b.pending,
+            can_ask: !self.offline && !b.pending,
+        })
     }
 
     pub fn view_header(&self) -> HeaderView {
@@ -964,6 +1153,36 @@ mod tests {
         assert_eq!(s.view_glossary_detail(0).page, (0, 1));
     }
 
+    /// Reading clears "new" but not "to review"; a check stops running when its result arrives,
+    /// not when someone else's message does; a step that left the file is no longer selected.
+    #[test]
+    fn board_follows_the_file() {
+        let step = |checked: Option<&str>| CapStep { id: "a".into(), state: "review".into(), checked: checked.map(Into::into), ..Default::default() };
+        let msg = |ts: &str| CapMsg { by: "codex".into(), ts: ts.into(), on: None, text: String::new() };
+        let send = |s: &mut UiState, steps: Vec<CapStep>, messages: Vec<CapMsg>| s.apply(UiMsg::Capstone { board: Some(CapstoneView { exists: true, steps, messages, ..Default::default() }) });
+        let mut s = UiState::default();
+        send(&mut s, vec![step(None)], vec![msg("1")]);
+        assert_eq!(s.view_board_link().unwrap().0, "Capstone 0/1 · 1 to review · 1 new");
+        s.board_read();
+        assert_eq!(s.view_board_link().unwrap().0, "Capstone 0/1 · 1 to review");
+        s.board_step = Some("a".into());
+        s.board_check = Some(("a".into(), Instant::now()));
+        send(&mut s, vec![step(None)], vec![msg("1"), msg("2")]);
+        assert!(s.board_check.is_some() && s.view_board_link().unwrap().0.ends_with("1 new"));
+        send(&mut s, vec![step(Some("passed · x"))], vec![msg("1")]);
+        assert!(s.board_check.is_none());
+        send(&mut s, vec![], vec![]);
+        assert_eq!(s.board_step, None);
+    }
+
+    /// The pasted brief must work in a shell from any folder, whatever the path looks like.
+    #[test]
+    fn the_brief_quotes_its_paths() {
+        let b = agent_brief(Path::new("/tmp/it's here"), Path::new("/Apps/My App/symbiote"), Some("a"));
+        assert!(b.contains(r"'/Apps/My App/symbiote' capstone --root '/tmp/it'\''s here' say"), "{b}");
+        assert!(b.contains("--on a"));
+    }
+
     #[test]
     fn short_replies_are_one_page_and_long_ones_split_between_blocks() {
         assert_eq!(super::reply_pages(""), vec![String::new()]);
@@ -1163,6 +1382,40 @@ mod tests {
         // "/" lists every command; more letters narrow it.
         case("focus_slash_all", dbg(busy.view_focus("/", true)));
         case("focus_slash_narrowed", dbg(busy.view_focus("/d", true)));
+
+        // Capstone board: 1 done, 1 for review, 1 being done with a failed check, 1 that waits.
+        let step = |id: &str, group: &str, state: &str| CapStep { id: id.into(), group: group.into(), title: format!("Title of {id}"), state: state.into(), ready: true, ..Default::default() };
+        let msg = |by: &str, ts: &str, on: Option<&str>, text: &str| CapMsg { by: by.into(), ts: ts.into(), on: on.map(Into::into), text: text.into() };
+        let board = CapstoneView {
+            exists: true,
+            title: "Capstone: server".into(),
+            goal: "Make it real.".into(),
+            steps: vec![
+                step("main", "First demo", "done"),
+                step("client", "First demo", "review"),
+                CapStep {
+                    why: Some("Because.".into()),
+                    how: vec!["Do this.".into(), "Then that.".into()],
+                    check: Some("go test ./...".into()),
+                    checked: Some("failed (exit 1) · 2026-12-15T11:55:00.000Z".into()),
+                    proof: Some("You saw it work.".into()),
+                    ..step("tools", "Real system", "doing")
+                },
+                CapStep { after: Some("12-tool-caller".into()), ready: false, ..step("split", "Real system", "todo") },
+            ],
+            messages: vec![msg("you", "2026-12-15T10:00:00.000Z", Some("tools"), "Is this right?"), msg("codex", "2026-12-15T11:59:00.000Z", Some("tools"), "Line one.\nLine two."), msg("assistant", "2026-12-13T12:00:00.000Z", None, "Welcome.")],
+            pending: false,
+            error: None,
+        };
+        let at = parse_iso("2026-12-15T12:00:00.000Z").unwrap();
+        let mut b = state(vec![online(), UiMsg::Capstone { board: Some(board.clone()) }]);
+        case("capstone_whole_project", dbg((b.view_board_link(), b.board_next(), b.view_board(now, at))));
+        b.board_step = Some("tools".into());
+        case("capstone_step", dbg(b.view_board(now, at).unwrap().step));
+        b.board_step = Some("split".into());
+        case("capstone_step_waits", dbg(b.view_board(now, at)));
+        let none = state(vec![UiMsg::Capstone { board: Some(CapstoneView { goal: "Make it real.".into(), ..Default::default() }) }]);
+        case("capstone_not_created", dbg((none.view_board_link(), none.view_board(now, at))));
 
         // Track picker.
         let track = |id: &str, rec| TrackInfo { id: id.into(), title: format!("{id} track"), capstone_goal: format!("{id} capstone"), recommended: rec };

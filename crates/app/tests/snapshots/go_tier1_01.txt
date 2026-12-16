@@ -103,8 +103,8 @@ Screen {
                 tab: Help,
                 label: "Help",
                 open: false,
-                unread: false,
-                count: 0,
+                unread: true,
+                count: 1,
             },
             TabView {
                 tab: Practice,

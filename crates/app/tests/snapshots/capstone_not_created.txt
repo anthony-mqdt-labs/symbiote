@@ -1,0 +1,23 @@
+(
+    Some(
+        (
+            "Capstone",
+            Dim,
+        ),
+    ),
+    Some(
+        BoardView {
+            title: "Capstone",
+            goal: "Make it real.",
+            error: None,
+            create: Some(
+                Start,
+            ),
+            groups: [],
+            step: None,
+            messages: [],
+            answering: false,
+            can_ask: false,
+        },
+    ),
+)

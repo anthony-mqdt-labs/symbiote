@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! track.toml
+//! capstone.md               the board CAPSTONE.md starts from (optional; capstone.rs)
 //! scaffold/                 project skeleton written once at track start
 //! slices/NN-slug/slice.toml
 //! slices/NN-slug/files/     red stub + failing test, written into the workspace
@@ -243,6 +244,10 @@ pub fn jit_path_ok(p: &str) -> Result<PathBuf, String> {
     if rel.iter().next().is_some_and(|c| c.eq_ignore_ascii_case("target")) {
         return Err(format!("{p}: target/ is for build output"));
     }
+    // Files that direct agents working outside the sandbox, or offer commands to run there.
+    if rel.file_name().is_some_and(|n| ["CAPSTONE.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"].iter().any(|x| n.eq_ignore_ascii_case(x))) {
+        return Err(format!("{p}: a lesson may not write agent or capstone instructions"));
+    }
     Ok(rel)
 }
 
@@ -353,6 +358,32 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn lessons_cannot_write_instructions_for_agents() {
+        for p in ["CAPSTONE.md", "AGENTS.md", "docs/claude.md"] {
+            assert!(super::jit_path_ok(p).is_err(), "{p}");
+        }
+        assert!(super::jit_path_ok("README.md").is_ok());
+    }
+
+    /// Every bundled track has a board whose steps wait only for lessons that exist, and whose
+    /// checks the app is willing to run.
+    #[test]
+    fn bundled_capstones_are_well_formed() {
+        for t in super::list_tracks() {
+            let dir = super::find_bundled(&t.id).unwrap();
+            let track = super::load(&dir).unwrap();
+            let text = std::fs::read_to_string(dir.join("capstone.md")).unwrap_or_else(|_| panic!("{}: no capstone.md", t.id));
+            let v = crate::capstone::parse(&text);
+            assert!(!v.title.is_empty() && !v.goal.is_empty() && v.steps.len() >= 3, "{}", t.id);
+            assert_eq!(v.steps.iter().filter(|s| s.check.is_some()).count(), text.matches("\n  Check: ").count(), "{}: a check was refused", t.id);
+            for s in &v.steps {
+                assert!(s.why.is_some() && s.proof.is_some() && !s.how.is_empty(), "{}/{}", t.id, s.id);
+                assert!(s.after.as_ref().is_none_or(|a| track.slice(a).is_some()), "{}/{}: unknown lesson", t.id, s.id);
+            }
+        }
+    }
 
     #[test]
     fn jit_commands_are_allowlisted() {

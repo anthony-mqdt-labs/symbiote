@@ -28,7 +28,7 @@ fn tier0_terminal_event_to_ui_objects() {
     assert_eq!(mode["label"], OFFLINE_LABEL);
     let picker = ui.until(5, "track picker", |v| v["type"] == "track_picker");
     let ids: Vec<&str> = picker["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["go", "rust", "ts"], "recommended track first");
+    assert_eq!(ids, ["go", "go-mcp", "rust", "ts"], "recommended track first");
     assert_eq!(picker["allow_custom"], false, "no free-form brief while offline");
 
     // An unknown track while offline fails fast with the spec's exact message.
@@ -176,7 +176,7 @@ fn tier1_focus_then_mid_session_fallback() {
 
     ui.send(r#"{"type":"start_track","track":"ts"}"#);
     let red = ui.until(TOOLCHAIN_WAIT_S, "slice red", |v| tasks(v) && v["probe_status"] == "red");
-    assert!(red["lesson"].is_null(), "Tier 1 teaches in the Focus Region, not the Tier 0 lesson");
+    assert!(red["lesson"].as_str().is_some_and(|l| !l.is_empty()), "the lesson text (Help tab) is there with an assistant too");
 
     // Hint ladder (user test #1): in Tier 1 the first /hint is the assistant's nudge only; the
     // authored hint (often the whole fix) appears on the second /hint.
@@ -985,5 +985,65 @@ fn probe_on_save_and_practice_topics() {
         ui.send(&format!(r#"{{"type":"practice","topic":"{t}"}}"#));
         let p = ui.until(10, "that topic's question", |v| v["type"] == "push_aid" && v["aid"]["id"] == "practice");
         assert_eq!((p["aid"]["kind"].as_str(), p["aid"]["title"].as_str()), (Some("drill"), Some(format!("Practice: {t}").as_str())));
+    }
+}
+
+/// The capstone board end to end: the learner (app), an agent (CLI) and the assistant (daemon)
+/// meet in one CAPSTONE.md, and nobody but the learner can close a step.
+#[test]
+fn capstone_board_connects_learner_agent_and_assistant() {
+    if !toolchain("go") {
+        return;
+    }
+    let (_d, mut ui, _, root) = go_tier1_edu("capstone");
+    let cli = |args: &[&str]| {
+        let o = std::process::Command::new(BIN).arg("capstone").args(args).args(["--root", root.to_str().unwrap()]).env("SYMBIOTE_LOG_DIR", root.join("logs")).output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr))
+    };
+    let board = |v: &Value| v["type"] == "capstone" && v["board"]["exists"] == true;
+    let step = |v: &Value, id: &str| v["board"]["steps"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap().clone();
+    assert!(root.join("CAPSTONE.md").is_file() && root.join("AGENTS.md").is_file());
+
+    // Learner → file and app.
+    ui.send(r#"{"type":"capstone","op":{"op":"set_state","id":"main-binary","state":"doing"}}"#);
+    let v = ui.until(10, "doing", |v| board(v) && step(v, "main-binary")["state"] == "doing");
+    assert_eq!(step(&v, "main-binary")["ready"], false, "its lesson has not passed");
+
+    // Agent → app, through the file. The learner's name and the last word stay the learner's.
+    assert!(cli(&["say", "secret-words: look at main.go", "--as", "codex", "--on", "main-binary"]).0);
+    ui.until(10, "agent message", |v| board(v) && v["board"]["messages"].as_array().unwrap().iter().any(|m| m["by"] == "codex" && m["on"] == "main-binary"));
+    assert!(cli(&["set", "main-binary", "review", "--as", "codex"]).0);
+    ui.until(10, "review", |v| board(v) && step(v, "main-binary")["state"] == "review");
+    assert!(!cli(&["set", "main-binary", "done", "--as", "codex"]).0, "an agent closed a step");
+    assert!(!cli(&["say", "hi", "--as", "you"]).0, "an agent spoke as the learner");
+
+    // Learner → agent: `wait` returns what came after the agent's own last message.
+    ui.send(r#"{"type":"capstone","op":{"op":"say","on":"main-binary","text":"which layout?","ask":false}}"#);
+    ui.until(10, "my message", |v| board(v) && v["board"]["messages"].as_array().unwrap().iter().any(|m| m["text"] == "which layout?"));
+    let (ok, out) = cli(&["wait", "--as", "codex", "--timeout", "5"]);
+    assert!(ok && out.contains("which layout?"), "{out}");
+
+    // Assistant: answers on the board, and the Focus reply stays as it was.
+    ui.send(r#"{"type":"capstone","op":{"op":"say","on":"main-binary","text":"and you?","ask":true}}"#);
+    ui.until(20, "assistant answer", |v| {
+        assert_ne!(v["type"], "set_focus", "a board answer touched the Focus reply");
+        board(v) && v["board"]["pending"] == false && v["board"]["messages"].as_array().unwrap().iter().any(|m| m["by"] == "assistant")
+    });
+
+    // A check run in any hooked shell lands on its step, and closes nothing.
+    emit(&root, "go vet ./cmd/queued ./...", 1);
+    let v = ui.until(10, "check result", |v| board(v) && !step(v, "main-binary")["checked"].is_null());
+    assert!(step(&v, "main-binary")["checked"].as_str().unwrap().starts_with("failed"));
+    assert_eq!(step(&v, "main-binary")["state"], "review");
+
+    // The app opened again gets the board though nothing changed.
+    let mut again = Ui::connect(&root);
+    again.until(10, "board on reconnect", |v| board(v) && step(v, "main-binary")["state"] == "review");
+
+    for dir in std::fs::read_dir(root.join("logs")).unwrap().flatten() {
+        for f in std::fs::read_dir(dir.path()).unwrap().flatten() {
+            let text = std::fs::read_to_string(f.path()).unwrap();
+            assert!(!text.contains("secret-words") && !text.contains("which layout"), "{}: message text was logged", f.path().display());
+        }
     }
 }

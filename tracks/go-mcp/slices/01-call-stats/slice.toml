@@ -1,0 +1,84 @@
+id = "01-call-stats"
+ring = 1
+goal = "Make Record change the caller's Stats, not a copy of it"
+target_files = [
+    "tool/stats.go",
+    "tool/stats_test.go",
+]
+probe_cmd = "go test -race -run TestStats ./tool/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "Make the receiver a pointer: func (s *Stats) Record(...). When failed is true: if s.Failed == nil { s.Failed = make(map[string]int) }, then s.Failed[name]++."
+lesson = """
+TypeScript: objects are always shared. f(user) can change user.
+Go: passing a struct copies it. Share it on purpose, with a pointer.
+
+    func (c Counter) Add()  { c.n++ }   // changes a copy, then drops it
+    func (c *Counter) Add() { c.n++ }   // changes the caller's Counter
+
+    var c Counter
+    c.Add()          // Go takes the address for you: (&c).Add()
+
+A map that was never made is nil. Reading a nil map gives the zero
+value; writing to it panics. Make it before the first write:
+
+    if m == nil { m = make(map[string]int) }
+"""
+trigger_words = [
+    "pointer receiver",
+    "value semantics",
+    "zero value",
+]
+story_template = "My call counter stayed at zero with no error anywhere: the method had a value receiver, so it counted on a copy. I switched to a pointer receiver and kept the zero value usable by making the map on first write."
+concepts = [
+    "pointer-receivers",
+]
+requires = [
+    "00-tool-name",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "Go passes objects by reference"
+say = "structs are copied; a pointer receiver lets the method change the caller's value"
+
+[[glossary]]
+term = "Pointer receiver"
+definition = "A method receiver written *T: the method works on the caller's value instead of a copy."
+avoid = [
+    "reference object",
+]
+
+[[glossary]]
+term = "Zero value"
+definition = "What a variable holds before you set it: 0, \"\", nil, or a struct of those."
+avoid = [
+    "undefined",
+]
+
+[tier0_drill]
+prompt = "Remove the line that makes the map and run the probe. Read the panic message and the line it names, then restore it."
+
+[tier0_drill.quiz]
+question = "A method has the receiver (s Stats) and does s.Total++. What does the caller see?"
+options = [
+    "Total goes up by one",
+    "A compile error: fields of a value receiver are read-only",
+    "No change: the method increased a copy",
+    "A panic, because s is nil",
+]
+answer_index = 2
+explanation = "A value receiver is a copy of the struct. The copy changes and is thrown away when the method returns."
+
+[practice]
+question = "m is declared with `var m map[string]int`. Which line panics?"
+options = [
+    "n := m[\"a\"]",
+    "m[\"a\"] = 1",
+    "len(m)",
+    "for k := range m {}",
+]
+answer_index = 1
+explanation = "A nil map reads as an empty one, so lookups, len and range are fine. Writing needs a real map from make or a literal."

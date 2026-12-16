@@ -1,0 +1,84 @@
+id = "08-cache-key-bug"
+ring = 4
+goal = "TestKey is red: ben is shown ana's messages. Find what the key forgets and fix it in one line"
+target_files = [
+    "cache/key.go",
+    "cache/key_test.go",
+]
+probe_cmd = "go test -race -run TestKey ./cache/"
+static_checks = [
+    "go vet ./...",
+    'test -z "$(gofmt -l . | tee /dev/stderr)"',
+]
+hint = "The test names which requests share a key. Compare the fields of Request with the parts that go into the hash: r.User is missing."
+lesson = """
+The whole cache rests on one promise:
+
+    same key  ⇒  the same result is right for both requests
+
+React Query has the same rule: everything the answer depends on
+belongs in the queryKey. Forget the user id there and you show one
+person another person's data.
+
+Read Request's fields, then read what Key hashes. The red test names
+the requests that were mixed up.
+
+Why not join the parts with ":"? Because a part may contain ":" too.
+Writing each length first keeps the parts apart.
+"""
+trigger_words = [
+    "cache key",
+    "tenant isolation",
+    "cache invalidation",
+]
+story_template = "A cache key of tool name and arguments looked right and leaked one user's results to another. I made the key cover everything the result depends on: user, tool, tool version and arguments, length-prefixed so that parts cannot run together."
+concepts = [
+    "cache-keys",
+]
+requires = [
+    "07-result-cache",
+]
+wire = []
+
+[[say_this_not_that]]
+avoid = "the cache had a bug"
+say = "the key left out something the result depends on, so two users shared an entry"
+
+[[glossary]]
+term = "Cache key"
+definition = "The identity of a cached result. It must cover everything the result depends on."
+avoid = [
+    "id",
+]
+
+[[glossary]]
+term = "Tenant isolation"
+definition = "One customer's data can never be served to another."
+avoid = [
+    "login check",
+]
+
+[tier0_drill]
+prompt = "Replace the \"%d:%s\" format with \"%s\" (and drop len(part)), and run the probe. Which two different requests now collide? Restore it."
+
+[tier0_drill.quiz]
+question = "A tool returns public weather data, the same for everyone. What does having the user in the key cost?"
+options = [
+    "Nothing at all",
+    "Wrong results for some users",
+    "Fewer hits: each user fills the cache for themselves",
+    "The cache can no longer expire",
+]
+answer_index = 2
+explanation = "It is the safe default, at the price of hits. Sharing between users should be a choice someone makes for one tool, not what happens when a field is forgotten."
+
+[practice]
+question = "You release a new version of a tool with corrected output. The key has no version. What do callers get?"
+options = [
+    "Corrected results at once",
+    "The old results, until they expire",
+    "An error for every cached key",
+    "A mixture inside one response",
+]
+answer_index = 1
+explanation = "The key is unchanged, so old entries still match. A version in the key makes them unreachable the moment you deploy."

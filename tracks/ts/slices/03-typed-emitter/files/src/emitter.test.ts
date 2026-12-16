@@ -43,6 +43,20 @@ test("unsubscribing during emit does not skip the next listener", () => {
   expect(seen).toEqual(["a", "b"]);
 });
 
+test("a listener added during emit waits for the next emit", () => {
+  const bus = new Emitter<Events>();
+  const seen: string[] = [];
+  const off = bus.on("deposit", () => {
+    seen.push("first");
+    off();
+    bus.on("deposit", () => seen.push("late"));
+  });
+  bus.emit("deposit", { cents: 1 });
+  expect(seen).toEqual(["first"]);
+  bus.emit("deposit", { cents: 1 });
+  expect(seen).toEqual(["first", "late"]);
+});
+
 test("emit with no listeners is a no-op", () => {
   expect(() => new Emitter<Events>().emit("closed", { reason: "x" })).not.toThrow();
 });
