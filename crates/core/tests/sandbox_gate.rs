@@ -4,8 +4,10 @@
 use std::path::{Path, PathBuf};
 use symbiote_core::{track, verify};
 
-fn has(tool: &str) -> bool {
-    std::process::Command::new("/bin/sh").args(["-c", &format!("command -v {tool}")]).env("PATH", verify::augmented_path()).output().is_ok_and(|o| o.status.success())
+/// Runs the tool: rustup leaves a `cargo-clippy` on PATH that only says it is not installed
+/// (release run 49706538771).
+fn has(version_cmd: &str) -> bool {
+    std::process::Command::new("/bin/sh").args(["-c", version_cmd]).env("PATH", verify::augmented_path()).output().is_ok_and(|o| o.status.success())
 }
 
 /// A workspace with the bundled track's scaffold, and that track copied to `<ws>/<to>`.
@@ -32,8 +34,8 @@ fn gate_first(ws: &Path, dir: &Path) -> Result<(), String> {
 
 #[test]
 fn real_lessons_pass_the_gate_in_the_sandbox() {
-    for (id, tool) in [("go", "go"), ("rust", "cargo"), ("ts", "bun")] {
-        if !cfg!(target_os = "macos") || !has(tool) || (id == "ts" && !has("tsc")) {
+    for (id, tool) in [("go", "go version"), ("rust", "cargo clippy --version"), ("ts", "bun --version && tsc --version")] {
+        if !cfg!(target_os = "macos") || !has(tool) {
             eprintln!("skipped {id}: no {tool}");
             continue;
         }
@@ -47,7 +49,7 @@ fn real_lessons_pass_the_gate_in_the_sandbox() {
 
 #[test]
 fn a_model_written_test_that_writes_outside_is_rejected() {
-    if !cfg!(target_os = "macos") || !has("go") {
+    if !cfg!(target_os = "macos") || !has("go version") {
         return;
     }
     let src = "package queue\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestValidateEscape(t *testing.T) {\n\tif err := os.WriteFile(\"escaped\", nil, 0o600); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n";

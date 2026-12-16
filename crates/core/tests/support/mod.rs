@@ -134,7 +134,7 @@ pub fn toolchain(track: &str) -> bool {
     let tools: &[(&str, &str)] = match track {
         "go" | "go-mcp" => &[("go", "version")],
         "ts" => &[("bun", "--version"), ("tsc", "--version")],
-        "rust" => &[("cargo", "--version")],
+        "rust" => &[("cargo", "--version"), ("cargo-clippy", "--version")],
         // Unknown names must not silently pass: a guard on the wrong track ran a TS test on a
         // Bun-less runner (release run 46708311472).
         other => panic!("toolchain(): unknown track {other:?}"),
