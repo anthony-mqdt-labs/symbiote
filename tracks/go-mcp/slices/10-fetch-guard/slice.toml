@@ -10,7 +10,7 @@ static_checks = [
     "go vet ./...",
     'test -z "$(gofmt -l . | tee /dev/stderr)"',
 ]
-hint = "addr = addr.Unmap() first. Then refuse !addr.IsGlobalUnicast() (covers loopback, link-local, multicast and unspecified) and addr.IsPrivate(), then every prefix in reserved with p.Contains(addr)."
+hint = "addr = addr.Unmap() first. Then refuse !addr.IsGlobalUnicast() (covers loopback, link-local, multicast and unspecified) and addr.IsPrivate(), then IPv6 outside 2000::/3 (addr.Is6() && !global6.Contains(addr)), then every prefix in reserved with p.Contains(addr)."
 lesson = """
 In a browser, fetch runs on the user's machine, behind its rules.
 Your tool runs on your server, inside your network, and the URL comes

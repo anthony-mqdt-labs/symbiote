@@ -6,14 +6,15 @@ Turn the ledger modules into a small service that moves money, and show that it 
 - [ ] service: Write the service yourself
   After: 09-expected-version
   Why: The lessons gave you stubs. Here you decide the layout, as you would at work.
-  Do: Create `src/server.ts` with `Bun.serve` on 127.0.0.1: post an event, read a balance, import a file. No framework.
+  Do: Create `src/server.ts` that default-exports `{ hostname: "127.0.0.1", port, fetch(req) }`: Bun serves it when you run the file. Post an event, read a balance, import a file. No framework.
   Do: Every body goes through your parser first. Turn each typed error into one HTTP status.
   Do: A repeated request with the same idempotency key gets the first answer again.
-  Check: `tsc -p .`
+  Check: `test -f src/server.ts && tsc -p .`
   Proof: You post with curl, repeat the same request, and the balance changes once.
 - [ ] persist: Keep the events when it restarts
   After: 09-expected-version
   Why: A ledger in memory is a demo. The events are the truth, balances can be rebuilt.
+  Do: `tsc` needs types for file access: add `@types/bun` as a dev dependency with an exact version, and `"bun"` to `types` in tsconfig.json.
   Do: Append each accepted event to a file and sync it before you answer. Replay the file at start.
   Do: Stop the server in the middle of a write and start it again.
   Check: `bun test`

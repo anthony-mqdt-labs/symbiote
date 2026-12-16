@@ -4,3 +4,7 @@ logs/
 .claude/worktrees/
 dist/
 .superpowers/
+
+# The operator's own drop folder, and macOS clutter
+inbox/
+.DS_Store

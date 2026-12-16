@@ -107,9 +107,9 @@ fn capstone_cmd(args: &[String]) -> u8 {
             _ => pos.push(a),
         }
     }
-    let by = flag(args, "--as").unwrap_or_default();
+    let by = capstone::writer(&flag(args, "--as").unwrap_or_default());
     // Only the app speaks for the learner.
-    let named = || match by.trim().to_lowercase().as_str() {
+    let named = || match by.as_str() {
         "" => Err("say who you are: --as NAME".to_string()),
         capstone::YOU | capstone::ASSISTANT => Err(format!("--as {by} is taken: use your own name")),
         _ => Ok(()),
@@ -132,7 +132,7 @@ fn capstone_cmd(args: &[String]) -> u8 {
             let mine = |v: &symbiote_core::model::CapstoneView| last(v, capstone::YOU).unwrap_or_default();
             // With a name, "new" is anything since that agent last wrote, so a message that
             // arrived while it was working is not missed. Without one, anything from now on.
-            let seen = if by.is_empty() { mine(&v) } else { last(&v, &by.trim().to_lowercase()).unwrap_or_default() };
+            let seen = if by.is_empty() { mine(&v) } else { last(&v, &by).unwrap_or_default() };
             loop {
                 // An editor may be halfway through a save: an error here only means look again.
                 if let Some(v) = load().ok().filter(|v| mine(v) > seen) {

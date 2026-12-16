@@ -14,6 +14,9 @@ import (
 // ErrBlocked reports an address that is not on the public internet.
 var ErrBlocked = errors.New("fetch: address not allowed")
 
+// global6 is the only part of IPv6 in use on the public internet.
+var global6 = netip.MustParsePrefix("2000::/3")
+
 // reserved are ranges that netip's own methods do not cover.
 var reserved = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
@@ -21,14 +24,19 @@ var reserved = []netip.Prefix{
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b::/96"), // IPv4 addresses in IPv6 clothes
-	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"), // IPv4 addresses in IPv6 clothes
+	netip.MustParsePrefix("3fff::/20"),
 }
 
 // Public reports whether addr is on the public internet, so a tool may connect to it.
 func Public(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
+		return false
+	}
+	if addr.Is6() && !global6.Contains(addr) {
 		return false
 	}
 	for _, p := range reserved {

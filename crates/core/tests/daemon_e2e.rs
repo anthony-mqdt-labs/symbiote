@@ -1015,7 +1015,9 @@ fn capstone_board_connects_learner_agent_and_assistant() {
     assert!(cli(&["set", "main-binary", "review", "--as", "codex"]).0);
     ui.until(10, "review", |v| board(v) && step(v, "main-binary")["state"] == "review");
     assert!(!cli(&["set", "main-binary", "done", "--as", "codex"]).0, "an agent closed a step");
-    assert!(!cli(&["say", "hi", "--as", "you"]).0, "an agent spoke as the learner");
+    for name in ["you", "You!", "*you*", "assistant?"] {
+        assert!(!cli(&["say", "hi", "--as", name]).0, "an agent spoke as {name}");
+    }
 
     // Learner → agent: `wait` returns what came after the agent's own last message.
     ui.send(r#"{"type":"capstone","op":{"op":"say","on":"main-binary","text":"which layout?","ask":false}}"#);

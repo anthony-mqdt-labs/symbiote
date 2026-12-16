@@ -30,6 +30,10 @@ func TestPublic(t *testing.T) {
 		{"::ffff:169.254.169.254", false, "metadata, IPv4 written as IPv6"},
 		{"::ffff:100.100.100.200", false, "reserved, IPv4 written as IPv6"},
 		{"64:ff9b::a9fe:a9fe", false, "metadata, through NAT64"},
+		{"64:ff9b:1::a9fe:a9fe", false, "metadata, through a local NAT64"},
+		{"2002:a9fe:a9fe::1", false, "metadata, through 6to4"},
+		{"::7f00:1", false, "this machine, in an old IPv4 form"},
+		{"fec0::1", false, "private IPv6 network, old form"},
 	}
 	for _, tt := range tests {
 		if got := Public(netip.MustParseAddr(tt.addr)); got != tt.want {
