@@ -35,16 +35,8 @@ the assistant writes to check a problem run in the macOS sandbox.
 
 ## Review it (about 20 minutes)
 
-**Open the right app.** `/Applications/Symbiote.app` is still the old build (0.13.0). Quit
-Symbiote, wait a minute so its background process ends, then from the repo:
-
-```sh
-open dist/Symbiote.app
-```
-
-The new build says 0.14.0 in Symbiote ▸ About Symbiote. To install it instead, drag
-`dist/Symbiote.app` to Applications and replace the old one. If `dist/` is gone:
-`cargo build --release && scripts/bundle-macos.sh`.
+Open Symbiote from Applications: 0.14.0 was installed there on 2026-12-22. **Symbiote ▸ About
+Symbiote** shows the version. To rebuild it: `cargo build --release && scripts/bundle-macos.sh`.
 
 ### 1. The window
 - [ ] **Challenges** in the header, and View ▸ Challenges…, open the window. Esc closes it.
