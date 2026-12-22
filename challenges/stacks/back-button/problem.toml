@@ -1,0 +1,84 @@
+title = "Back button"
+level = "easy"
+statement = """
+A browser tab starts on the page `home`. Follow its commands and say where it ends.
+
+- `visit x` opens page `x`
+- `back` and `forward` do what the buttons do; at either end of the history they do nothing"""
+input = """
+Line 1: `n` (1 ≤ n ≤ 100,000).
+Then `n` lines, one command each. Page names are one word."""
+output = "The page the tab shows at the end."
+hint = "What happens to the forward button when you visit a new page?"
+approach = "Two stacks. `visit` pushes the current page on *back* and **empties** *forward*. `back` pushes the current page on *forward* and pops *back*; `forward` does the reverse. Do nothing when the stack is empty. Each command takes constant time. One list and an index works too, if a visit cuts off everything after the index."
+limit_ms = 2000
+
+[[sample]]
+input = """
+6
+visit docs
+visit blog
+back
+visit shop
+forward
+back"""
+output = "docs"
+note = "Visiting shop drops blog from the forward history."
+
+[[case]]
+input = """
+1
+back"""
+output = "home"
+
+[[case]]
+input = """
+3
+forward
+visit a
+forward"""
+output = "a"
+
+[[case]]
+input = """
+5
+visit a
+back
+back
+forward
+forward"""
+output = "a"
+
+[[case]]
+input = """
+7
+visit a
+visit b
+visit c
+back
+back
+visit d
+forward"""
+output = "d"
+
+[[case]]
+input = """
+8
+visit a
+visit b
+back
+visit c
+back
+forward
+forward
+back"""
+output = "a"
+
+[[case]]
+input = """
+4
+visit home
+visit x
+back
+back"""
+output = "home"

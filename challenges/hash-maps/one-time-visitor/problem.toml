@@ -1,0 +1,64 @@
+title = "One-time visitor"
+level = "easy"
+statement = "A log lists one visitor id per page view. Find the first visitor in the log who appears **exactly once**."
+input = """
+Line 1: `n` (1 ≤ n ≤ 200,000).
+Line 2: `n` ids separated by spaces."""
+output = "The id, or `none`."
+hint = "You can't know that an id is unique until you have read to the end. So read it twice."
+approach = "Count every id in one pass. Then walk the **list** again, not the map, and return the first id whose count is 1: the map has no order you can trust. O(n) time and memory. A set that adds on the first sight and removes on the second gets an id seen three times wrong."
+limit_ms = 2000
+
+[[sample]]
+input = """
+6
+ana bo ana cy bo dee"""
+output = "cy"
+
+[[sample]]
+input = """
+4
+a b b a"""
+output = "none"
+
+[[case]]
+input = """
+1
+x"""
+output = "x"
+
+[[case]]
+input = """
+5
+a a a b b"""
+output = "none"
+
+[[case]]
+input = """
+6
+k k k z y y"""
+output = "z"
+
+[[case]]
+input = """
+3
+q w e"""
+output = "q"
+
+[[case]]
+input = """
+7
+1 2 3 1 2 3 1"""
+output = "none"
+
+[[case]]
+input = """
+200000
+{seq 100000 1 1} {seq 100000 1 1}"""
+output = "none"
+
+[[case]]
+input = """
+100001
+{seq 50000 1 1} 77777 {seq 50000 1 1}"""
+output = "77777"

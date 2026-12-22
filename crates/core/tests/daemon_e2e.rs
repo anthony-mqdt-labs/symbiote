@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1048,4 +1049,33 @@ fn capstone_board_connects_learner_agent_and_assistant() {
             assert!(!text.contains("secret-words") && !text.contains("which layout"), "{}: message text was logged", f.path().display());
         }
     }
+}
+
+/// The challenges folder over the real socket: no track picker, a problem opened, failed, solved.
+#[test]
+fn a_challenge_is_solved_offline_over_the_socket() {
+    let home = workspace("challenges");
+    symbiote_core::home::set_active(&home, None).unwrap();
+    let root = home.join("challenges");
+    std::fs::create_dir_all(&root).unwrap();
+    let d = spawn(&root, "http://127.0.0.1:9/v1");
+    let mut ui = Ui::connect(&root);
+    let first = ui.until(5, "what to work on", |v| v["type"] == "challenge" || v["type"] == "track_picker");
+    assert_eq!((first["type"].as_str(), first["view"]["id"].as_str()), (Some("challenge"), Some("")));
+    ui.send(r#"{"type":"challenge","op":{"op":"open","id":"gift-card","lang":"python"}}"#);
+    let v = ui.until(5, "the problem", |v| v["view"]["id"] == "gift-card");
+    assert_eq!(v["view"]["file"], "gift-card/main.py");
+    if Command::new("python3").arg("--version").output().is_err() {
+        return eprintln!("SKIPPED: python3 not on PATH");
+    }
+    ui.send(r#"{"type":"challenge","op":{"op":"submit"}}"#);
+    let v = ui.until(60, "a failure", |v| v["type"] == "challenge" && !v["view"]["result"].is_null());
+    assert_eq!((v["view"]["result"]["verdict"].as_str(), v["view"]["tries"].as_u64()), (Some("wrong"), Some(1)));
+    let answer = "import sys\nd = [int(x) for x in sys.stdin.read().split()]\nt, a, seen = d[1], d[2:], {}\nfor j, x in enumerate(a):\n    if t - x in seen:\n        print(seen[t - x] + 1, j + 1)\n        break\n    seen.setdefault(x, j)\nelse:\n    print('none')\n";
+    std::fs::write(root.join("gift-card/main.py"), answer).unwrap();
+    ui.send(r#"{"type":"challenge","op":{"op":"submit"}}"#);
+    let v = ui.until(60, "a pass", |v| v["type"] == "challenge" && v["view"]["result"]["verdict"] == "pass");
+    assert_eq!((v["view"]["solved"].as_bool(), v["view"]["result"]["passed"].as_u64()), (Some(true), Some(10)));
+    drop(d);
+    let _ = std::fs::remove_dir_all(&home);
 }

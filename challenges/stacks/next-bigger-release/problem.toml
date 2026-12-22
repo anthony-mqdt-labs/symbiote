@@ -1,0 +1,59 @@
+title = "Next bigger release"
+level = "medium"
+statement = "You have the size of every release in order. For each release, count how many releases later the first **strictly bigger** one came. A release that was never outgrown counts as 0. Add up all the counts."
+input = """
+Line 1: `n` (1 ≤ n ≤ 200,000).
+Line 2: `n` whole sizes."""
+output = "The total."
+hint = "Which releases are still waiting for a bigger one when the next arrives, and in what order are their sizes?"
+approach = "Keep a stack of the releases still waiting. Their sizes never go up from bottom to top. A new size settles every smaller one on top: pop each and add the distance. Then push the new one. Each release is pushed and popped at most once: O(n). Looking ahead from each release is O(n²) when sizes keep falling."
+limit_ms = 2000
+
+[[sample]]
+input = """
+5
+3 1 2 5 4"""
+output = "5"
+note = "3 waits 3 releases, 1 waits 1, 2 waits 1; 5 and 4 were never outgrown."
+
+[[case]]
+input = """
+1
+7"""
+output = "0"
+
+[[case]]
+input = """
+4
+2 2 2 3"""
+output = "6"
+
+[[case]]
+input = """
+5
+5 4 3 2 1"""
+output = "0"
+
+[[case]]
+input = """
+5
+1 2 3 4 5"""
+output = "4"
+
+[[case]]
+input = """
+6
+4 -1 4 0 9 9"""
+output = "8"
+
+[[case]]
+input = """
+200000
+{seq 200000 200000 -1}"""
+output = "0"
+
+[[case]]
+input = """
+100000
+{ints 100000 0 1000 8}"""
+output = "717841"

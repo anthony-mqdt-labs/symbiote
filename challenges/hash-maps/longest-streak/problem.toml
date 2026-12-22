@@ -1,0 +1,65 @@
+title = "Longest streak"
+level = "medium"
+statement = "An app stores the day numbers on which someone practised, in no order and sometimes twice. Find the longest run of days in a row."
+input = """
+Line 1: `n` (1 ≤ n ≤ 200,000).
+Line 2: `n` day numbers, which can be negative."""
+output = "The number of days in the longest run."
+hint = "A run only needs to be counted from its first day. How can you tell that a day is the first of its run?"
+approach = "Put all days in a set. A day starts a run if `day - 1` is not in the set; only from those, count upwards. Each day is then visited at most twice: O(n). Without the start check, one long run costs O(n²). Sorting also works, in O(n log n), if repeated days neither count nor break the run."
+limit_ms = 2000
+
+[[sample]]
+input = """
+7
+9 2 3 1 9 10 4"""
+output = "4"
+note = "Days 1, 2, 3, 4."
+
+[[sample]]
+input = """
+3
+5 5 5"""
+output = "1"
+
+[[case]]
+input = """
+1
+0"""
+output = "1"
+
+[[case]]
+input = """
+6
+1 2 2 3 3 4"""
+output = "4"
+
+[[case]]
+input = """
+5
+-2 -1 0 2 3"""
+output = "3"
+
+[[case]]
+input = """
+4
+10 30 20 40"""
+output = "1"
+
+[[case]]
+input = """
+8
+7 6 5 4 3 2 1 0"""
+output = "8"
+
+[[case]]
+input = """
+200000
+{seq 200000 200000 -1}"""
+output = "200000"
+
+[[case]]
+input = """
+100000
+{ints 100000 0 400000 3}"""
+output = "8"

@@ -3,6 +3,7 @@
 
 pub mod aid_emit;
 pub mod capstone;
+pub mod challenge;
 pub mod config;
 pub mod control;
 pub mod daemon;

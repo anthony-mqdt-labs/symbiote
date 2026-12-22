@@ -1,0 +1,59 @@
+title = "No repeats"
+level = "medium"
+statement = "A shell history lists commands in order. Find the longest unbroken stretch in which no command appears twice."
+input = """
+Line 1: `n` (1 ≤ n ≤ 200,000).
+Line 2: `n` commands, each one word."""
+output = "The length of the longest such stretch."
+hint = "When a command comes back, the stretch must start just after the last time it was used, unless it already starts later."
+approach = "Remember the last position of every command. When one repeats, move `left` to just after that position, but never backwards: `left = max(left, last + 1)`. The old position may already be outside the window, and forgetting that is the classic mistake (`a b b a`). O(n) time."
+limit_ms = 2000
+
+[[sample]]
+input = """
+7
+ls cd ls git vim cd ls"""
+output = "4"
+note = "cd ls git vim. Then cd comes back."
+
+[[case]]
+input = """
+1
+ls"""
+output = "1"
+
+[[case]]
+input = """
+4
+a b b a"""
+output = "2"
+
+[[case]]
+input = """
+5
+x x x x x"""
+output = "1"
+
+[[case]]
+input = """
+6
+a b c d e f"""
+output = "6"
+
+[[case]]
+input = """
+8
+a b c b d a e c"""
+output = "5"
+
+[[case]]
+input = """
+200000
+{seq 200000 1 1}"""
+output = "200000"
+
+[[case]]
+input = """
+100000
+{ints 100000 1 5000 9}"""
+output = "300"

@@ -7,7 +7,7 @@ use std::process::{Command, ExitCode, Stdio};
 use symbiote_core::daemon::{self, resolve_root, send_once};
 use symbiote_core::model::{ClientMsg, ControlOp, UiMsg};
 use symbiote_core::util::{init_log, log, now_ms};
-use symbiote_core::{capstone, track, verify};
+use symbiote_core::{capstone, challenge, track, verify};
 
 const USAGE: &str = "usage:
   symbiote daemon [--root DIR]
@@ -15,6 +15,7 @@ const USAGE: &str = "usage:
   symbiote run -- CMD...            run through a pipe, report output to the daemon
   symbiote tracks                   list bundled tracks
   symbiote verify-track <id|all> [--git] [--keep]
+  symbiote verify-challenges [id] [--fill]   check the bundled problems; --fill writes missing outputs
   symbiote capstone [--json]        show the board (CAPSTONE.md): steps, checks, messages
   symbiote capstone say <text> --as NAME [--on STEP]
   symbiote capstone set <step> todo|doing|review --as NAME
@@ -64,6 +65,10 @@ fn main() -> ExitCode {
             0
         }
         "verify-track" => verify_tracks(&args),
+        "verify-challenges" => {
+            let only = args.get(2).filter(|a| !a.starts_with("--"));
+            u8::from(challenge::verify_library(only.map(String::as_str), args.iter().any(|a| a == "--fill")) > 0)
+        }
         "capstone" => capstone_cmd(&args),
         "control" => control(&args),
         _ => {

@@ -1,0 +1,61 @@
+title = "Matching brackets"
+level = "easy"
+statement = """
+A config linter checks that `()`, `[]` and `{}` are closed in the right order. Report the first problem:
+
+- a closing bracket that does not match the newest open one: its position
+- otherwise, if brackets are left open at the end: the position of the **first** one left open"""
+input = "One line of 1 to 200,000 characters, without spaces. Anything that is not a bracket is ignored, but it counts for positions."
+output = "The position, counted from 1, or `ok`."
+hint = "Which open bracket is a closing one allowed to close?"
+approach = "Push the position of each open bracket. A closing bracket must match the one on top; if the stack is empty or the top is another kind, print this position. At the end anything on the stack was never closed, and the bottom one came first. O(n). Counting each kind accepts `([)]`."
+limit_ms = 2000
+
+[[sample]]
+input = "f(a[0],{b})"
+output = "ok"
+
+[[sample]]
+input = "x=[1,(2]"
+output = "8"
+note = "The newest open bracket is `(`, so `]` can't come yet."
+
+[[case]]
+input = ")"
+output = "1"
+
+[[case]]
+input = "([)]"
+output = "3"
+
+[[case]]
+input = "((a)"
+output = "1"
+
+[[case]]
+input = "a+b"
+output = "ok"
+
+[[case]]
+input = "{[()]}[]"
+output = "ok"
+
+[[case]]
+input = "(()"
+output = "1"
+
+[[case]]
+input = "]]"
+output = "1"
+
+[[case]]
+input = "({["
+output = "1"
+
+[[case]]
+input = "{rep 100000 (}{rep 100000 )}"
+output = "ok"
+
+[[case]]
+input = "{rep 99999 []}(["
+output = "199999"
