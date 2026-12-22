@@ -35,14 +35,14 @@ the assistant writes to check a problem run in the macOS sandbox.
 
 ## Review it (about 20 minutes)
 
-**Open the right app.** `/Applications/Symbiote.app` is still the old build, and both say 0.13.0. Quit
+**Open the right app.** `/Applications/Symbiote.app` is still the old build (0.13.0). Quit
 Symbiote, wait a minute so its background process ends, then from the repo:
 
 ```sh
 open dist/Symbiote.app
 ```
 
-It is the new build if the header has a **Challenges** link. To install it instead, drag
+The new build says 0.14.0 in Symbiote ▸ About Symbiote. To install it instead, drag
 `dist/Symbiote.app` to Applications and replace the old one. If `dist/` is gone:
 `cargo build --release && scripts/bundle-macos.sh`.
 
@@ -83,7 +83,7 @@ cp $P/solution.go gift-card/main.go           # Solved
 ## To decide
 1. Does the look fit, and is the header the right place for the link?
 2. Are the 12 problems at the right level? Which topics come next?
-3. The version number, and when to push and release.
+3. When to release 0.14.0.
 
 To undo everything: `git revert -m 1 <the "Merge challenges" commit>`.
 Logs: `~/Library/Logs/Symbiote/`.

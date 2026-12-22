@@ -6,11 +6,11 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 [ROADMAP.md](ROADMAP.md), [docs/UX-EPIC-PREP.md](docs/UX-EPIC-PREP.md) and
 [docs/UX-ROADMAP-MODES.md](docs/UX-ROADMAP-MODES.md).
 
-**Last updated:** 2026-12-21
+**Last updated:** 2026-12-22
 
 ## Where things stand
 
-- **Challenges** (2026-12-21, merged to `main`, not pushed or released): an offline library of
+- **Challenges** (2026-12-21, on `main` as 0.14.0, not released): an offline library of
   interview problems (4 topics, 12 problems, four languages, timed test), and with an assistant new
   problems that must prove themselves first, and "Defend it". Design:
   `docs/superpowers/specs/2026-12-21-challenges-design.md`; guide: `docs/USER-GUIDE.md` "Challenges".
@@ -75,7 +75,7 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 ## Next, in order
 
 00. **Look at Challenges** on screen (window, pane, a timed test), then write one problem with a model
-    connected: [docs/CHALLENGES-REVIEW.md](docs/CHALLENGES-REVIEW.md). Then choose the version, push and release.
+    connected: [docs/CHALLENGES-REVIEW.md](docs/CHALLENGES-REVIEW.md). Then release 0.14.0.
 0. **Try the board with a model connected** (Ask assistant has only run in tests), and take the Go
    MCP course. Pushing: HTTPS as the repo's account; the active `gh` account is a different one
    (`gh auth token --user anthony-mqdt-labs`).
@@ -84,7 +84,7 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 2. **Custom course end to end** with Tier 1 (`spark run openai`): New course → its folder →
    generation. Built, never run against a real model.
 3. **Phase 5 user testing** ([docs/USER-TESTING.md](docs/USER-TESTING.md), `user-testing` skill)
-   on 0.13.0.
+   on 0.14.0.
 4. Done: small windows (above).
 5. **Phase 4 visual pass** waits on reference images the operator agrees to first.
 6. Known gap: the session opened in the home before any track existed stays alive with no row to return to (operator: fine).
