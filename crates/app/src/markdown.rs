@@ -23,6 +23,13 @@ pub struct Inline {
     pub links: Vec<(Range<usize>, String)>,
 }
 
+/// The only links that open. The assistant writes some of this text, and `open_url` would hand a
+/// `file:` or app link straight to macOS.
+fn is_web(url: &str) -> bool {
+    let url = url.to_ascii_lowercase();
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
 /// Strips inline markers; returns visible text, style ranges and clickable link ranges.
 pub fn inline(src: &str) -> Inline {
     fn push(out: &mut String, spans: &mut Vec<(Range<usize>, Span)>, links: &mut Vec<(Range<usize>, String)>, inner: &str, kind: Span, url: Option<String>) {
@@ -64,7 +71,7 @@ pub fn inline(src: &str) -> Inline {
                 .filter(|&e| e > 0 && boundary_ok && (m != "_" || !rest.as_bytes().get(e + 2).is_some_and(|c| c.is_ascii_alphanumeric())))
                 .map(|e| (1, e + 1, 1, Span::Italic))
         } else if rest.starts_with('[') {
-            rest.find("](").and_then(|mid| rest[mid..].find(')').map(|end| (mid, end + mid))).map(|(mid, end)| (1, mid, end - mid + 1, Span::Link))
+            rest.find("](").and_then(|mid| rest[mid..].find(')').map(|end| (mid, end + mid))).filter(|&(mid, end)| is_web(&rest[mid + 2..end])).map(|(mid, end)| (1, mid, end - mid + 1, Span::Link))
         } else {
             None
         };
@@ -246,6 +253,18 @@ mod tests {
         assert_eq!(p.text, "see the docs now");
         assert_eq!(p.links, vec![(4..12, "https://go.dev".to_string())]);
         assert!(inline("no links here").links.is_empty());
+    }
+
+    /// Assistant text can hold any link; only web pages may open from a click.
+    #[test]
+    fn only_web_links_open() {
+        for url in ["file:///Applications/Calculator.app", "smb://host/share", "x-apple.systempreferences:", "javascript:1", " https://go.dev", "httpsx://a", "/etc/passwd"] {
+            let src = format!("see [docs]({url}) now");
+            let p = inline(&src);
+            assert!(p.links.is_empty(), "{url}");
+            assert_eq!(p.text, src, "the target stays readable");
+        }
+        assert_eq!(inline("[a](HTTPS://go.dev) [b](http://localhost:8080)").links.len(), 2);
     }
 
     #[test]

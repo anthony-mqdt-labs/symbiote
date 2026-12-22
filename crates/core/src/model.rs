@@ -1,5 +1,6 @@
 //! `.symbiote/` schemas (ARCHITECTURE.md §2) and the symbiote.sock wire protocol.
 
+use crate::challenge::{Lang, Level};
 use serde::{Deserialize, Serialize};
 
 // ── state.json ─────────────────────────────────────────────────────────────
@@ -260,6 +261,25 @@ pub enum ClientMsg {
     /// The learner's own action on the capstone board (`capstone.rs`). Agents use the file or
     /// `symbiote capstone`, never this.
     Capstone { op: CapstoneOp },
+    /// The learner's own action in the challenges folder (`daemon/challenges.rs`).
+    Challenge { op: ChallengeOp },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ChallengeOp {
+    /// Work on this problem. An existing file is kept.
+    Open { id: String, lang: Lang },
+    /// The samples only.
+    Run,
+    /// Samples and hidden cases; counts.
+    Submit,
+    /// `hint | approach`
+    Reveal { what: String },
+    StartTest { lang: Lang },
+    EndTest,
+    /// Have the assistant write a problem, checked in `lang` before it is offered.
+    Make { topic: String, level: Level, lang: Lang },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -442,6 +462,83 @@ pub enum UiMsg {
     PushAid { aid: Aid },
     /// The capstone board after any change to it; `None` without a track.
     Capstone { board: Option<CapstoneView> },
+    /// The problem being worked on. Sent instead of `TrackPicker` in the challenges folder.
+    Challenge { view: ChallengeView },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct ChallengeView {
+    /// Empty: nothing opened yet.
+    pub id: String,
+    pub title: String,
+    pub topic: String,
+    pub topic_title: String,
+    pub level: Option<Level>,
+    pub lang: Option<Lang>,
+    /// Path from the challenges folder.
+    pub file: String,
+    pub statement: String,
+    pub input: String,
+    pub output: String,
+    pub samples: Vec<ChallengeSample>,
+    /// Written by the assistant.
+    pub made: bool,
+    pub running: bool,
+    pub result: Option<ChallengeResult>,
+    pub solved: bool,
+    /// Failed submissions.
+    pub tries: u32,
+    /// Present once shown.
+    pub hint: Option<String>,
+    pub approach: Option<String>,
+    pub test: Option<TimedTest>,
+    /// How the last timed test ended.
+    pub summary: Option<String>,
+    /// The assistant is writing a problem, or it is being checked.
+    pub making: bool,
+    /// The problem it finished.
+    pub ready: Option<ChallengeRef>,
+    pub notice: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ChallengeSample {
+    pub input: String,
+    pub output: String,
+    pub note: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct ChallengeResult {
+    pub submitted: bool,
+    /// `pass | wrong | too_slow | crashed | build`
+    pub verdict: String,
+    pub passed: usize,
+    pub total: usize,
+    /// The first failing case. Withheld for hidden cases of a timed test and for large inputs.
+    pub input: Option<String>,
+    pub want: Option<String>,
+    pub got: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TimedTest {
+    pub problems: Vec<TestItem>,
+    pub minutes_left: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TestItem {
+    pub id: String,
+    pub title: String,
+    pub passed: bool,
+}
+
+/// A problem or a topic, by id.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ChallengeRef {
+    pub id: String,
+    pub title: String,
 }
 
 /// `CAPSTONE.md` as the app shows it (capstone.rs).
@@ -516,6 +613,9 @@ pub struct TasksView {
     /// What the Practice tab's topic buttons offer (`ClientMsg::Practice.topic`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub practice_topics: Vec<String>,
+    /// The challenge topic that goes with this finished lesson.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related: Option<ChallengeRef>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

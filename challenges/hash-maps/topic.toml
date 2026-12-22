@@ -1,0 +1,3 @@
+title = "Hash maps & sets"
+order = 1
+concepts = ["idempotency", "idempotent-consumer", "lru-cache", "cache-keys", "last-write-wins", "offset-index"]

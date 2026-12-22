@@ -1,7 +1,10 @@
 //! The single control plane. One actor thread owns all state and all `.symbiote/` writes;
 //! sockets, the file watcher, probes, gates, and LLM calls feed it `Msg`s.
 
+mod challenges;
+
 use crate::capstone;
+use crate::challenge;
 use crate::config;
 use crate::control::{self, Live, Outcome};
 use crate::llm::{self, LlmConfig, LlmError};
@@ -107,6 +110,10 @@ pub enum Msg {
     Health(Result<String, LlmError>),
     /// Deterministic graph built off the actor thread for a "Map" request.
     Map(Graph, crate::graph::BuildNote),
+    /// The learner's program against a problem's cases.
+    Judged { id: String, report: challenge::Report },
+    /// A problem the assistant wrote was checked: (id, title), or why it was refused.
+    Made { ask: MakeAsk, result: Result<(String, String), String> },
     Tick,
     Shutdown,
 }
@@ -117,6 +124,15 @@ pub struct ProbeResult {
     pub excerpt: String,
     pub duration_ms: u64,
     pub source: &'static str,
+}
+
+/// What was asked for, kept through the retry.
+#[derive(Clone, Debug)]
+pub struct MakeAsk {
+    pub topic: String,
+    pub level: challenge::Level,
+    pub lang: challenge::Lang,
+    pub attempt: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -140,6 +156,8 @@ pub enum LlmKind {
     Diagram,
     /// An answer to the learner on the capstone board, about this step (or the whole project).
     Board { on: Option<String> },
+    /// A new challenge, as JSON with its own proof.
+    MakeChallenge(MakeAsk),
 }
 
 pub struct Daemon {
@@ -218,6 +236,8 @@ pub struct Daemon {
     board_error: Option<String>,
     /// The board every client has: the watcher echoes the daemon's own writes, don't resend it.
     board_sent: Option<CapstoneView>,
+    /// Set when this daemon serves the challenges folder; there is no track then.
+    ch: Option<challenges::Session>,
 }
 
 // ── process entry ──────────────────────────────────────────────────────────
@@ -412,6 +432,7 @@ impl Daemon {
     pub fn new(root: PathBuf, store: Store, tx: Sender<Msg>, cfg: LlmConfig) -> Self {
         let st = store.load_state();
         let track = st.track_dir.as_deref().and_then(|d| track::load(Path::new(d)).ok());
+        let ch = challenges::Session::open(&root);
         Self {
             root,
             store,
@@ -466,6 +487,7 @@ impl Daemon {
             board_pending: false,
             board_error: None,
             board_sent: None,
+            ch,
         }
     }
 
@@ -574,6 +596,8 @@ impl Daemon {
             Msg::Llm { epoch, kind, result } => self.on_llm(epoch, kind, result),
             Msg::Health(r) => self.apply_health(r, "recovery"),
             Msg::Map(g, note) => self.on_map(g, note),
+            Msg::Judged { id, report } => self.on_judged(&id, report),
+            Msg::Made { ask, result } => self.on_made(ask, result),
             Msg::Tick => return self.on_tick(),
             Msg::Shutdown => return false,
         }
@@ -624,6 +648,7 @@ impl Daemon {
             ClientMsg::ShowMap => self.show_map(),
             ClientMsg::Practice { topic } => self.practice(topic),
             ClientMsg::Capstone { op } => self.on_capstone(op),
+            ClientMsg::Challenge { op } => self.on_challenge(op),
         }
     }
 
@@ -1029,6 +1054,9 @@ impl Daemon {
     }
 
     fn push_tasks(&mut self) {
+        if self.ch.is_some() {
+            return self.push_challenge();
+        }
         if self.track.is_none() {
             let message = self.notice.clone();
             self.send_ui(&UiMsg::TrackPicker { tracks: track::list_tracks(), allow_custom: self.tier1(), message });
@@ -1132,6 +1160,7 @@ impl Daemon {
             lsp_errors: self.lsp.iter().map(|(p, n)| format!("{p}: {n} error{}", if *n == 1 { "" } else { "s" })).collect(),
             sandboxed: self.is_jit(),
             practice_topics: self.practice_topics(),
+            related: self.related_challenges(),
         }
     }
 
@@ -1200,6 +1229,7 @@ impl Daemon {
     }
 
     fn on_tick(&mut self) -> bool {
+        self.challenge_tick();
         self.reload_config_if_changed();
         if !self.tier1() && self.last_health.elapsed() >= RECOVERY_PROBE {
             self.last_health = Instant::now();
@@ -1275,7 +1305,7 @@ impl Daemon {
     // ── tracks & slices ──
 
     fn start_track(&mut self, id: &str) {
-        if self.track.is_some() {
+        if self.track.is_some() || self.ch.is_some() {
             return;
         }
         let Some(dir) = track::find_bundled(id) else {
@@ -1790,7 +1820,7 @@ impl Daemon {
     // ── Tier 1 input surface ──
 
     fn on_input(&mut self, text: String) {
-        if text.is_empty() {
+        if text.is_empty() || self.challenge_input(&text) {
             return;
         }
         if !self.tier1() {
@@ -1847,7 +1877,7 @@ impl Daemon {
                     "Interview question: {question}\nCandidate answer: {text}\n\nGrade it. Reply with ONLY a JSON object: {{\"grade\":\"solid|shaky|wrong\",\"misconception_shape\":\"short phrase or empty\",\"feedback\":\"≤4 lines, direct\",\"trigger_words\":[\"2-4 terms\"],\"avoid\":\"their imprecise phrase\",\"say\":\"senior phrasing\",\"story\":\"2 sentences: problem/constraint → mechanism/invariant → proof\"}}"
                 ));
             }
-            _ if self.track.is_none() => self.start_track(&text),
+            _ if self.track.is_none() && self.ch.is_none() => self.start_track(&text),
             _ => self.ask(LlmKind::Answer, text),
         }
         self.save();
@@ -1898,6 +1928,7 @@ impl Daemon {
             "glossary_terms": self.store.load_glossary().into_iter().map(|g| g.term).collect::<Vec<_>>(),
             "due_items": m.due_items, "open_misconceptions": m.open_misconceptions, "active_misconception": self.st.active_misconception,
             "lsp_errors": self.lsp,
+            "challenge": self.challenge_context(),
         })
     }
 
@@ -1918,12 +1949,13 @@ impl Daemon {
         if open && !self.st.hint_card {
             rule.push_str(&format!("\n\n{NO_SOLUTION_RULE}"));
         }
+        rule.push_str(self.challenge_rule());
         let system = format!("{}{addendum}{rule}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());
         let request_id = format!("{}-{}", crate::util::session_id(), now_ms());
-        let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. }) { llm::compile_budget_with(self.live.effective.llm.compile_timeout_s) } else { llm::CHAT };
+        let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. } | LlmKind::MakeChallenge(_)) { llm::compile_budget_with(self.live.effective.llm.compile_timeout_s) } else { llm::CHAT };
         // Side requests (practice, map notes, diagrams) pin cards; they never own the Focus region,
         // so they must not flip its busy state under a learner's pending question.
-        if !matches!(kind, LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram | LlmKind::Board { .. }) {
+        if !matches!(kind, LlmKind::Drill | LlmKind::MapNotes | LlmKind::Diagram | LlmKind::Board { .. } | LlmKind::MakeChallenge(_)) {
             self.set_focus(if self.focus.is_empty() { "…".to_string() } else { self.focus.clone() }, true);
         }
         let cancel = self.cancel.clone();
@@ -1942,6 +1974,9 @@ impl Daemon {
         }
         if matches!(kind, LlmKind::Board { .. }) {
             self.board_pending = false;
+        }
+        if let LlmKind::MakeChallenge(ask) = kind {
+            return self.on_made_reply(ask, (epoch == self.epoch).then_some(result));
         }
         if epoch != self.epoch {
             if matches!(kind, LlmKind::Board { .. }) {
@@ -2003,7 +2038,7 @@ impl Daemon {
     fn on_mock_grade(&mut self, question: &str, text: &str) {
         let Some(v) = llm::extract_json(text) else { return self.set_focus(text, false) };
         let grade = v["grade"].as_str().filter(|g| matches!(*g, "solid" | "shaky" | "wrong")).unwrap_or("shaky");
-        let concept = self.slice().map(|s| s.concepts[0].clone()).unwrap_or_else(|| "general".into());
+        let concept = self.slice().map(|s| s.concepts[0].clone()).or_else(|| self.challenge_topic()).unwrap_or_else(|| "general".into());
         let shape = v["misconception_shape"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
         let e = srs::grade_event(&self.store.load_events(), now_ms(), "mock_grade", self.st.slice_id.as_deref(), &concept, grade, shape.clone());
         let _ = self.store.append_event(&e);
@@ -2295,7 +2330,7 @@ mod tests {
         for k in [LlmKind::Answer, LlmKind::Hint, LlmKind::WaitWhat] {
             assert!(aid_eligible(&k), "{k:?}");
         }
-        for k in [LlmKind::Drill, LlmKind::Diagram, LlmKind::MapNotes, LlmKind::Kickoff, LlmKind::Mentor, LlmKind::Review, LlmKind::MockQuestion, LlmKind::Retro, LlmKind::MockGrade { question: "q".into() }, LlmKind::JitTrack { brief: "b".into(), attempt: 0 }, LlmKind::JitNext { attempt: 0 }] {
+        for k in [LlmKind::Drill, LlmKind::Diagram, LlmKind::MapNotes, LlmKind::Kickoff, LlmKind::Mentor, LlmKind::Review, LlmKind::MockQuestion, LlmKind::Retro, LlmKind::MockGrade { question: "q".into() }, LlmKind::JitTrack { brief: "b".into(), attempt: 0 }, LlmKind::JitNext { attempt: 0 }, LlmKind::MakeChallenge(MakeAsk { topic: "t".into(), level: challenge::Level::Easy, lang: challenge::Lang::Go, attempt: 0 })] {
             assert!(!aid_eligible(&k), "{k:?}");
         }
     }

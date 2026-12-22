@@ -45,8 +45,25 @@ A Check must fail before the work exists: `go build ./...` passed on an empty pr
   is safe, adding is not. `go/05` had no test at the limit its drill was about. Both are fixed, and
   `ts/02` now refuses a number too big to be exact. The Rust track had no gap.
 
+## Writing a challenge
+
+A challenge is a stdin/stdout problem in `challenges/<topic>/<id>/`: `problem.toml`, `solution.go`,
+`brute.go` (slow and obviously right) and one `wrong-*.go` for each mistake it should catch.
+
+1. Write the statement in your own words. Never copy a question from a certification or a site.
+2. Write the solution, the brute force and the wrong programs, then the cases. Write a big input as a
+   macro (`{ints 100000 0 9 1}`) so the case stays one line.
+3. `symbiote verify-challenges <id> --fill` writes the expected outputs. **Read the small ones**: they
+   come from your solution, so a wrong idea in both programs would agree with itself.
+4. `symbiote verify-challenges <id>` must pass: the solution is right on every case, the brute force
+   agrees wherever it finishes, and each wrong program fails a hidden case.
+
+`topic.toml` lists the lesson concepts a topic goes with; that is what links a finished lesson to it.
+
 ## Checked by tests
 
+`the_library_is_well_formed` (every challenge parses, with its programs; run `verify-challenges` for
+the answers),
 `bundled_capstones_are_well_formed` (every track has a board; its steps and lesson ids are valid),
 `verify-track all --git`, `track_format_test`.
 

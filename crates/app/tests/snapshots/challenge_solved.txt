@@ -1,0 +1,90 @@
+(
+    "green",
+    Some(
+        ChallengeCard {
+            band: BandView {
+                status: "Solved",
+                tone: Green,
+                probe_cmd: Some(
+                    "sum/main.go",
+                ),
+                run: Button {
+                    id: "run-samples",
+                    label: "Run samples",
+                    msg: Challenge {
+                        op: Run,
+                    },
+                    enabled: true,
+                },
+                stderr_pointer: None,
+            },
+            submit: Button {
+                id: "submit",
+                label: "Submit",
+                msg: Challenge {
+                    op: Submit,
+                },
+                enabled: true,
+            },
+            test: None,
+            summary: Some(
+                "Timed test finished: 2 of 2 solved in 9 min.",
+            ),
+            notice: None,
+            writing: None,
+            ready: Some(
+                (
+                    "New problem ready: New one",
+                    Challenge {
+                        op: Open {
+                            id: "new",
+                            lang: Go,
+                        },
+                    },
+                ),
+            ),
+            problem: Some(
+                OpenProblem {
+                    title: "Sum it",
+                    meta: "Hash maps · Easy · by your assistant · Go",
+                    text: ProblemText {
+                        statement: "Add **them**.",
+                        input: "Line 1: `n`",
+                        output: "The sum.",
+                        samples: [
+                            ChallengeSample {
+                                input: "3\n1 2 3",
+                                output: "6",
+                                note: Some(
+                                    "1 + 2 + 3",
+                                ),
+                            },
+                        ],
+                    },
+                    buttons: [
+                        Button {
+                            id: "show-approach",
+                            label: "Show approach",
+                            msg: Challenge {
+                                op: Reveal {
+                                    what: "approach",
+                                },
+                            },
+                            enabled: true,
+                        },
+                        Button {
+                            id: "defend",
+                            label: "Defend it",
+                            msg: Input {
+                                text: "/mock",
+                            },
+                            enabled: true,
+                        },
+                    ],
+                    hint: None,
+                    approach: None,
+                },
+            ),
+        },
+    ),
+)

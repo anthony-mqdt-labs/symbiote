@@ -1,0 +1,95 @@
+(
+    "running",
+    Some(
+        ChallengeCard {
+            band: BandView {
+                status: "Running",
+                tone: Amber,
+                probe_cmd: Some(
+                    "sum/main.go",
+                ),
+                run: Button {
+                    id: "run-samples",
+                    label: "Run samples",
+                    msg: Challenge {
+                        op: Run,
+                    },
+                    enabled: false,
+                },
+                stderr_pointer: None,
+            },
+            submit: Button {
+                id: "submit",
+                label: "Submit",
+                msg: Challenge {
+                    op: Submit,
+                },
+                enabled: false,
+            },
+            test: Some(
+                TestView {
+                    line: "Timed test · 43 min left",
+                    problems: [
+                        (
+                            "○",
+                            "Title of sum",
+                            true,
+                            Challenge {
+                                op: Open {
+                                    id: "sum",
+                                    lang: Go,
+                                },
+                            },
+                        ),
+                        (
+                            "✓",
+                            "Title of hops",
+                            false,
+                            Challenge {
+                                op: Open {
+                                    id: "hops",
+                                    lang: Go,
+                                },
+                            },
+                        ),
+                    ],
+                    end: Button {
+                        id: "test-end",
+                        label: "End test",
+                        msg: Challenge {
+                            op: EndTest,
+                        },
+                        enabled: true,
+                    },
+                },
+            ),
+            summary: None,
+            notice: None,
+            writing: None,
+            ready: None,
+            problem: Some(
+                OpenProblem {
+                    title: "Sum it",
+                    meta: "Hash maps · Easy · Go",
+                    text: ProblemText {
+                        statement: "Add **them**.",
+                        input: "Line 1: `n`",
+                        output: "The sum.",
+                        samples: [
+                            ChallengeSample {
+                                input: "3\n1 2 3",
+                                output: "6",
+                                note: Some(
+                                    "1 + 2 + 3",
+                                ),
+                            },
+                        ],
+                    },
+                    buttons: [],
+                    hint: None,
+                    approach: None,
+                },
+            ),
+        },
+    ),
+)

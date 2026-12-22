@@ -41,7 +41,7 @@ decisions: see [STATUS.md](../STATUS.md#open-decisions).
 
 ## Runtime paths inside the bundle
 
-A binary inside `X.app/Contents/MacOS/` reads tracks from `Contents/Resources/tracks` and logs to
+A binary inside `X.app/Contents/MacOS/` reads tracks from `Contents/Resources/tracks` (and challenges beside it) and logs to
 `~/Library/Logs/Symbiote` (`crates/core/src/util.rs` → `bundle_resources`). `SYMBIOTE_TRACKS` and
 `SYMBIOTE_LOG_DIR` still override; dev builds keep the repo paths.
 

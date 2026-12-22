@@ -218,6 +218,33 @@ With these commands an agent can't mark a step done or write as you. Anyone who 
 so read a check's command before you run it. A project started before this version has no board until
 you press **Create CAPSTONE.md**.
 
+## Challenges
+
+Interview problems by topic, for the fundamentals your course doesn't stop to explain. Open the window
+with **Challenges** in the header, or **View ▸ Challenges…**. It never opens by itself, and nothing in
+it counts for or against your course.
+
+- **Topics** are on the left with their problems: ✓ solved, ● started, ○ new. A topic's page says when
+  to reach for the idea and what it costs. **review** beside a topic means it is time to come back.
+- **Solve in** Go, Rust, TypeScript or Python, whichever you have installed. **Start** opens the
+  challenges folder (`~/Symbiote/challenges/`) with its own shell; your course keeps running. Write
+  your solution in the file named on the band. Opening a problem again never overwrites it.
+- **Run samples** tries the examples on screen. **Submit** also runs hidden cases, some of them big
+  enough that a slow idea ends in **Too slow**. The first case that fails is shown when it is small.
+- **Show hint** and **Show approach** work without an assistant. If you open the approach before
+  solving, the topic comes back for review sooner.
+- **Timed test:** an easy and a medium problem, 45 minutes, no hints and no assistant. End it any time.
+
+With an assistant connected you also get:
+
+- **Write an easy one / a medium one** under a topic's page. Symbiote runs the assistant's own solution
+  against a slow, simple one and against deliberate mistakes, and shows the problem only if they check
+  out. That can take a few minutes, and it says so if the problem was rejected.
+- **Defend it** after you solve one: an interview question about your code, and a grade for the answer.
+
+To go back to your course, click **Tracks ▾** in the header. Programs the assistant writes to check a
+problem run in the macOS sandbox. Your own solution runs like anything you start in the terminal.
+
 ## Architecture map, practice and experimental features
 
 **Show map** (in the drawer's Map tab) draws how your project's Go, Rust or TypeScript files depend on each
@@ -302,4 +329,6 @@ Everything runs locally. Learner context is sent only to the endpoint you config
 that context is part of every assistant request: the current slice, the contents of its target
 files, the latest failure output, and your glossary terms — including the map-notes request that
 **Show map** makes (which also sends the map's file paths). The map itself is built locally and
-never sends file contents.
+never sends file contents. In the challenges folder it is the open problem, your solution file and
+the last result instead, with the failing case if one is on screen. The other hidden
+cases are never sent.

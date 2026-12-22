@@ -80,9 +80,10 @@ cargo build --workspace
 | `symbiote daemon [--root DIR]` | Control plane (the app spawns it; exits 30s after the last UI disconnects) |
 | `symbiote verify-track <go\|rust\|ts\|all> [--git]` | Runs every bundled slice through the red/green `_verify/` gate, then replays it as a learner |
 | `symbiote run -- <cmd>` | Runs a command through a pipe and reports its output (stderr_head/err_hash) to the daemon |
+| `symbiote verify-challenges [id] [--fill]` | Proves every challenge's answers: solution, brute force and deliberate mistakes (`--fill` writes the expected outputs) |
 | `symbiote tracks` | Lists bundled tracks |
 
-Environment: `SYMBIOTE_LLM_URL` (default `http://127.0.0.1:8095/v1`, spark), `SYMBIOTE_LLM_MODEL` (default: first `/v1/models` entry), `SYMBIOTE_LLM_KEY` (optional; logged as set/unset only), `SYMBIOTE_FONT`, `SYMBIOTE_TRACKS`, `SYMBIOTE_LOG_DIR` (default `logs/<component>/<date>.jsonl`, 7-day retention).
+Environment: `SYMBIOTE_LLM_URL` (default `http://127.0.0.1:8095/v1`, spark), `SYMBIOTE_LLM_MODEL` (default: first `/v1/models` entry), `SYMBIOTE_LLM_KEY` (optional; logged as set/unset only), `SYMBIOTE_FONT`, `SYMBIOTE_TRACKS`, `SYMBIOTE_CHALLENGES`, `SYMBIOTE_LOG_DIR` (default `logs/<component>/<date>.jsonl`, 7-day retention).
 
 ## Configuration
 

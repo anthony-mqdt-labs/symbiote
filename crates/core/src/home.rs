@@ -191,7 +191,7 @@ pub fn save_course(folder: &Path, c: &Course) -> std::io::Result<()> {
 /// course record. The app then opens it and sends the brief to its daemon.
 pub fn new_course(home: &Path, brief: &str) -> std::io::Result<String> {
     let base = folder_name(brief);
-    let name = (1..).map(|i| if i == 1 { base.clone() } else { format!("{base}-{i}") }).find(|n| !home.join(n).exists()).unwrap_or(base);
+    let name = (1..).map(|i| if i == 1 { base.clone() } else { format!("{base}-{i}") }).find(|n| n != crate::challenge::FOLDER && !home.join(n).exists()).unwrap_or(base);
     fs::create_dir(home.join(&name))?;
     save_course(&home.join(&name), &Course { brief: brief.trim().to_string(), ..Default::default() })?;
     log("info", "course_created", json!({"folder": name}));
@@ -296,6 +296,8 @@ mod tests {
         let a = new_course(&home, "A key/value store").unwrap();
         let b = new_course(&home, "a key value store").unwrap();
         assert_eq!((a.as_str(), b.as_str()), ("a-key-value-store", "a-key-value-store-2"), "never reuses a folder");
+        assert_eq!(new_course(&home, "Challenges").unwrap(), "challenges-2", "that folder is the challenge library's");
+        fs::remove_dir_all(home.join("challenges-2")).unwrap();
         fs::create_dir_all(home.join("go")).unwrap(); // a bundled track's folder is not a course
         let mut c = course(&home.join(&a)).unwrap();
         assert_eq!(c.brief, "A key/value store");

@@ -1,0 +1,75 @@
+title = "Release rounds"
+level = "medium"
+statement = "Some tasks must finish before others can start. In each round, every task whose requirements are done runs, all at the same time. Find how many rounds it takes to finish everything."
+input = """
+Line 1: `n m`. There are `n` tasks, numbered from 1, and `m` rules (n ≤ 100,000, 1 ≤ m ≤ 200,000).
+Line 2: the task that must come first, for each rule.
+Line 3: the task that waits for it, in the same order."""
+output = "The number of rounds, or `cycle` if some tasks can never start."
+hint = "Which tasks can run in round one? Once they are done, what changes for the others?"
+approach = "Count how many requirements each task still waits for. Round one is every task at zero. When a task finishes, lower the count of those that wait for it; the ones that reach zero run in the next round. If tasks remain when nothing is ready, they wait for each other. O(n + m). Scanning all rules again each round is O(n · m) on a long chain."
+limit_ms = 2000
+
+[[sample]]
+input = """
+5 4
+1 1 2 3
+2 3 4 4"""
+output = "3"
+note = "1 and 5, then 2 and 3, then 4."
+
+[[sample]]
+input = """
+3 3
+1 2 3
+2 3 2"""
+output = "cycle"
+
+[[case]]
+input = """
+1 1
+1
+1"""
+output = "cycle"
+
+[[case]]
+input = """
+2 1
+2
+1"""
+output = "2"
+
+[[case]]
+input = """
+4 3
+4 3 2
+3 2 1"""
+output = "4"
+
+[[case]]
+input = """
+3 2
+1 1
+2 2"""
+output = "2"
+
+[[case]]
+input = """
+6 6
+1 2 3 4 5 1
+2 3 6 5 6 6"""
+output = "4"
+
+[[case]]
+input = """
+4 3
+1 3 4
+2 4 3"""
+output = "cycle"
+
+[[case]]
+input = """
+100000 99999
+{seq 99999 100000 -1}
+{seq 99999 99999 -1}"""
+output = "100000"

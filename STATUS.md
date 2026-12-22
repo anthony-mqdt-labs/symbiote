@@ -33,6 +33,10 @@ Releases: GitHub, `v0.1.0` to `v0.13.0`.
   (shell, pane, daemon) per track, Choose Track with progress, and a Courses window for custom
   courses. See docs/UX-ROADMAP-MODES.md "Track switching".
 - **Content**: 4 bundled tracks (Go, Rust, TS: 10 slices each incl. Ring 4; Go MCP: 13) in TOML, each with a capstone board; every slice has a practice-only quiz for offline Practice.
+- **Challenges** (2026-12-21, on `main`, not released): 4 topics and 12 stdin/stdout problems
+  in Go, Rust, TypeScript or Python, with a timed test, offline; with an assistant, new problems that
+  must pass the same proof before they show, and "Defend it". `crates/core/src/challenge.rs`,
+  `daemon/challenges.rs`; design: `docs/superpowers/specs/2026-12-21-challenges-design.md`.
 - **Recent hardening**: outbound message queueing on socket loss, quiz-answer replay dedupe,
   static-check convergence on greens/saves, real JIT cancel flag, raw-path socket keys,
   graceful startup/PTY failures, 90-second cold-return warmup bound.

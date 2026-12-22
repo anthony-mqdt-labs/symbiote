@@ -1,0 +1,10 @@
+Some(
+    Topic {
+        title: "Topic stacks",
+        due: None,
+        study: "**Use it when**",
+        make: Err(
+            "With an assistant connected, it can write new problems for this topic.",
+        ),
+    },
+)

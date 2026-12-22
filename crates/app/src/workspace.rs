@@ -115,7 +115,7 @@ pub struct WorkspaceView {
     client: Client,
     terminal: WeakEntity<TerminalView>,
     /// The Probe session's root and env (the learner's shell's, so the same zsh hooks report it).
-    probe_env: (PathBuf, HashMap<String, String>),
+    pub(crate) probe_env: (PathBuf, HashMap<String, String>),
     /// The Probe session: `None` until the first Run probe; dropped with the window.
     probe: Option<Entity<TerminalView>>,
     /// What the daemon has sent; the `view_*` fns turn it into what the painters below draw.
@@ -128,7 +128,7 @@ pub struct WorkspaceView {
     /// Where focus was before the modal took it; it goes back there on close.
     modal_return: Option<FocusHandle>,
     /// Last "Create config file" / "Use" / toggle failure, shown in Settings.
-    settings_error: Option<String>,
+    pub(crate) settings_error: Option<String>,
     /// Last "Detect" result; `None` until the operator clicks Detect.
     presets: Option<Vec<crate::settings::Row>>,
     detecting: bool,
@@ -139,7 +139,7 @@ pub struct WorkspaceView {
     /// Where focus was before a click on the map card took it; it goes back when the card hides.
     pub(crate) map_return: Option<FocusHandle>,
     /// The folder holding one folder per track (home.rs); `None` = switching is off here.
-    home: Option<PathBuf>,
+    pub(crate) home: Option<PathBuf>,
     /// Choose Track's started folders and bundled tracks, read from disk when it opens.
     shelf: (Vec<TrackInfo>, Vec<(String, symbiote_core::home::Progress)>),
     /// The running track's short name for the header link; `None` until a track runs here.
@@ -154,6 +154,8 @@ pub struct WorkspaceView {
     pub(crate) board_input: String,
     /// What the last button on the board did, when the board itself can't show it.
     pub(crate) board_note: Option<String>,
+    /// The challenges window (challenges.rs).
+    pub(crate) challenges: crate::challenges::ChallengesWindow,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +212,8 @@ pub enum Modal {
     Courses,
     /// The capstone board, `CAPSTONE.md` (board.rs).
     Capstone,
+    /// Interview problems by topic (challenges.rs).
+    Challenges,
     About,
     /// The glossary, on this page of earned terms.
     Glossary(usize),
@@ -275,7 +279,7 @@ pub(crate) fn pill(text: impl Into<SharedString>, color: u32) -> Div {
     div().px_2().py(px(1.0)).rounded_md().border_1().border_color(rgb(color)).text_color(rgb(color)).font_weight(FontWeight::BOLD).child(text.into())
 }
 
-fn mono_block(text: &str) -> Div {
+pub(crate) fn mono_block(text: &str) -> Div {
     div().flex().flex_col().p_2().bg(rgb(CODE)).rounded_md().font_family(MONO).text_xs().children(text.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() })))
 }
 
@@ -423,6 +427,7 @@ impl WorkspaceView {
             course_edit: None,
             board_input: String::new(),
             board_note: None,
+            challenges: Default::default(),
             sizzle: None,
         }
     }
@@ -486,7 +491,7 @@ impl WorkspaceView {
     }
 
     /// This window's track folder name under the home, if it shows one.
-    fn current_folder(&self) -> Option<String> {
+    pub(crate) fn current_folder(&self) -> Option<String> {
         let root = &self.probe_env.0;
         match &self.home {
             Some(h) if h != root => root.file_name().map(|n| n.to_string_lossy().to_string()),
@@ -528,6 +533,9 @@ impl WorkspaceView {
         }
         let first_task = matches!(m, UiMsg::SetTasks(_)) && self.track_label.is_none();
         self.s.apply(m);
+        if matches!(self.modal, Some((Modal::Challenges, _))) {
+            self.refresh_challenges();
+        }
         if first_task {
             self.refresh_shelf();
         }
@@ -540,7 +548,7 @@ impl WorkspaceView {
 
     /// The probe status this pane shows ("green", "red", "running", "verifying", or "" before a run).
     pub fn probe_status(&self) -> String {
-        self.s.tasks.as_ref().map_or_else(String::new, |t| t.probe_status.clone())
+        self.s.tasks.as_ref().map_or_else(|| self.s.challenge_status().to_string(), |t| t.probe_status.clone())
     }
 
     /// The look from the effective config.
@@ -584,7 +592,7 @@ impl WorkspaceView {
 
     /// A daemon button: its local effect (`UiState::clicked`), then the message. Disabled ones
     /// get no click handler. Run probe runs in the Probe session instead (`run_probe`).
-    fn action(&self, b: Button, color: u32, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn action(&self, b: Button, color: u32, cx: &mut Context<Self>) -> Stateful<Div> {
         let el = button(b.id, b.label, color);
         let el = if effects::is_cafe(cx) { effects::lift(el) } else { el };
         if !b.enabled {
@@ -678,7 +686,7 @@ impl WorkspaceView {
             .px_3()
             .when(short, |d| d.py_1())
             .when(!short, |d| d.py_2())
-            .child(div().flex().items_center().gap_2().child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)).children(self.board_link(cx)))
+            .child(div().flex().items_center().gap_2().child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)).children(self.board_link(cx)).children(self.challenges_link(cx)))
             .child(gear)
     }
 
@@ -816,6 +824,9 @@ impl WorkspaceView {
             self.board_note = None;
             self.s.board_step = self.s.board_next();
         }
+        if m == Modal::Challenges {
+            self.refresh_challenges();
+        }
         if m == Modal::Courses {
             self.courses = self.home.as_deref().map(symbiote_core::home::courses).unwrap_or_default();
         }
@@ -853,6 +864,7 @@ impl WorkspaceView {
             Modal::Tracks => ("Choose a track", self.picker_card(cx)),
             Modal::Courses => ("Courses", self.courses_body(cx).into_any_element()),
             Modal::Capstone => ("Capstone", self.board_body(cx).into_any_element()),
+            Modal::Challenges => ("Challenges", self.challenges_body(cx).into_any_element()),
             Modal::Glossary(page) => ("Glossary", self.glossary_body(page, cx).into_any_element()),
             Modal::Quiz => (self.s.view_quiz().map_or("Quiz", |q| q.title), self.quiz_body(cx).into_any_element()),
             Modal::About => (
@@ -860,8 +872,9 @@ impl WorkspaceView {
                 div().flex().flex_col().gap_2().child(div().child(concat!("Version ", env!("CARGO_PKG_VERSION")))).child(div().text_color(rgb(DIM)).child("A terminal-first coding tutor: one real project per track, each slice a failing probe you turn green.")).into_any_element(),
             ),
         };
-        let done = button("modal-done", if m == Modal::Capstone { "Close" } else { "Done" }, TEXT).on_click(cx.listener(|this, _, window, cx| this.close_modal(window, cx)));
-        let (w, h) = if m == Modal::Capstone {
+        let wide = matches!(m, Modal::Capstone | Modal::Challenges);
+        let done = button("modal-done", if wide { "Close" } else { "Done" }, TEXT).on_click(cx.listener(|this, _, window, cx| this.close_modal(window, cx)));
+        let (w, h) = if wide {
             let v = window.viewport_size();
             (crate::board::BOARD_W.min(f32::from(v.width) - 48.0), crate::board::BOARD_H.min(f32::from(v.height) - 84.0))
         } else {
@@ -1062,7 +1075,8 @@ impl WorkspaceView {
 
     /// The header's quiet way to Choose Track: the running track's short name, dim until hovered.
     fn track_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let label = self.track_label.clone().filter(|_| self.s.tasks.is_some())?;
+        // The challenges folder has no track of its own: the link is the way back to one.
+        let label = if self.s.ch.is_some() { "Tracks".into() } else { self.track_label.clone().filter(|_| self.s.tasks.is_some())? };
         let link = div().id("switch-track").text_color(rgb(DIM)).cursor_pointer().hover(|s| s.text_color(rgb(TEXT))).child(format!("{label} ▾"));
         Some(link.on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Tracks, window, cx))))
     }
@@ -1228,11 +1242,16 @@ impl WorkspaceView {
         Some(c.child(div().flex().child(open)))
     }
 
+    /// The lesson's band, or the open challenge's with its Submit button.
+    fn current_band(&self) -> Option<(crate::view::BandView, Option<Button>)> {
+        self.s.view_task(Instant::now()).map(|t| (t.band, None)).or_else(|| self.s.view_challenge().map(|c| (c.band, Some(c.submit))))
+    }
+
     /// The status band: full pane width, edge to edge, its fill is the probe result. Status word
     /// and Run probe on the first line; the probe command with Copy; the error pointer in mono at
     /// the bottom.
     fn band(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let band = self.s.view_task(Instant::now())?.band;
+        let (band, submit) = self.current_band()?;
         let (fill, fg) = band_colors(band.tone);
         let mut b = div()
             .flex()
@@ -1246,7 +1265,7 @@ impl WorkspaceView {
             Some((color, alarm)) => effects::neon_text(band.status, color, alarm, self.look() == symbiote_core::model::Look::Cafe),
             None => div().child(band.status),
         };
-        b = b.child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(word)).child(on_band(self.action(band.run, fg, cx))));
+        b = b.child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(word)).child(div().flex().gap_2().child(on_band(self.action(band.run, fg, cx))).children(submit.map(|s| on_band(self.action(s, fg, cx))))));
         if let Some(probe) = band.probe_cmd {
             let copy = probe.clone();
             // At 520 px the command takes what the button leaves, and wraps.
@@ -1316,6 +1335,9 @@ impl WorkspaceView {
         }
         if let Some(q) = self.quiz_entry(t.quiz_pointer, cx) {
             c = c.child(q);
+        }
+        if let Some(l) = self.related_link(cx) {
+            c = c.child(l);
         }
         let quiet: Vec<String> = t.part.into_iter().chain(t.reviews).collect();
         if !quiet.is_empty() && !short {
@@ -1640,7 +1662,7 @@ impl Render for WorkspaceView {
             // Daemon down: a quiet amber notice under the header.
             head = head.child(div().mx_3().mb_2().px_3().py_2().rounded(px(3.0)).border_1().border_color(rgba_of(AMBER, 0.45)).bg(rgba_of(AMBER, 0.10)).text_color(rgb(AMBER)).child(message));
         }
-        let alarm = self.s.view_task(Instant::now()).is_some_and(|t| band_neon(t.band.tone).is_some_and(|(_, flicker)| flicker));
+        let alarm = self.current_band().is_some_and(|(b, _)| band_neon(b.tone).is_some_and(|(_, flicker)| flicker));
         // Dropping the task stops the ticks when the alarm ends.
         if alarm != self.sizzle.is_some() {
             self.sizzle = alarm.then(|| {
@@ -1675,7 +1697,8 @@ impl Render for WorkspaceView {
             .track_scroll(&self.middle_scroll)
             .child(overflow_probe("middle", self.middle_scroll.clone(), self.overflowing[0].clone()))
             .children(self.picker_cta(cx))
-            .children(self.task_section(short, cx));
+            .children(self.task_section(short, cx))
+            .children(self.challenge_pane(cx));
         let (glossary, focus) = (self.glossary_strip(cx), self.focus_region(window, cx));
         let root = div().id("workspace").flex().flex_col().size_full().text_color(rgb(TEXT)).text_size(px(SM));
         if !cafe {
