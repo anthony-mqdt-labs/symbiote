@@ -55,6 +55,7 @@ pub struct ProblemRow {
 }
 
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // one value, built per paint and consumed at once
 pub enum ShelfDetail {
     Topic {
         title: String,

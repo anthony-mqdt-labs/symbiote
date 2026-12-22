@@ -6,10 +6,19 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 [ROADMAP.md](ROADMAP.md), [docs/UX-EPIC-PREP.md](docs/UX-EPIC-PREP.md) and
 [docs/UX-ROADMAP-MODES.md](docs/UX-ROADMAP-MODES.md).
 
-**Last updated:** 2026-12-15
+**Last updated:** 2026-12-21
 
 ## Where things stand
 
+- **Challenges** (2026-12-21, branch `challenges`, not merged or released): an offline library of
+  interview problems (4 topics, 12 problems, four languages, timed test), and with an assistant new
+  problems that must prove themselves first, and "Defend it". Design:
+  `docs/superpowers/specs/2026-12-21-challenges-design.md`; guide: `docs/USER-GUIDE.md` "Challenges".
+  - **Nobody has seen the window or the pane on screen**, and no real model has written a problem.
+  - On the operator's Mac 18 core tests can't run: LuLu holds TCP connections from fresh test
+    binaries, loopback included (bug wiki: `symbiote-infra-lulu-loopback-timeout-001`). 14 failed the
+    same way before this branch; the 4 in `journeys` and `setup_test` were first run on it. Don't work around it; the operator can allow them in LuLu.
+  - Fixed on the way: a Markdown link in assistant text could open a `file:` or app URL. Only http(s) opens now.
 - **Capstone board and the Go MCP course** (2026-12-15, **released in v0.13.0**):
   - `CAPSTONE.md` in the project is the board: steps, checks, messages between the learner, the
     assistant and any agent. Core `capstone.rs`, app `board.rs`, CLI `symbiote capstone`. All four
@@ -65,6 +74,8 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 
 ## Next, in order
 
+00. **Look at Challenges** on screen (window, pane, a timed test), then write one problem with a model
+    connected. Then merge `challenges` and choose the version.
 0. **Try the board with a model connected** (Ask assistant has only run in tests), and take the Go
    MCP course. Pushing: HTTPS as the repo's account; the active `gh` account is a different one
    (`gh auth token --user anthony-mqdt-labs`).
@@ -84,6 +95,7 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 
 | Branch | State |
 | :--- | :--- |
+| `challenges` | Local, not pushed. Ready to look at |
 | `ui-modernize-glass` | Local. Rejected on 2026-12-08; don't take ideas from it |
 | `heavy-render-probe` | Local, blocked on the token scope (item 7) |
 | `ux-direction-a` | GitHub only (`b28b751`), kept until Phase 5 confirms direction C |
