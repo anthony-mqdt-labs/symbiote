@@ -1,0 +1,82 @@
+(
+    "red",
+    Some(
+        ChallengeCard {
+            band: BandView {
+                status: "Too slow",
+                tone: Red,
+                probe_cmd: Some(
+                    "sum/main.go",
+                ),
+                run: Button {
+                    id: "run-samples",
+                    label: "Run samples",
+                    msg: Challenge {
+                        op: Run,
+                    },
+                    enabled: true,
+                },
+                stderr_pointer: Some(
+                    "1 of 10 cases passed",
+                ),
+            },
+            submit: Button {
+                id: "submit",
+                label: "Submit",
+                msg: Challenge {
+                    op: Submit,
+                },
+                enabled: true,
+            },
+            test: None,
+            summary: None,
+            notice: None,
+            writing: None,
+            ready: None,
+            problem: Some(
+                OpenProblem {
+                    title: "Sum it",
+                    meta: "Hash maps · Easy · Go",
+                    text: ProblemText {
+                        statement: "Add **them**.",
+                        input: "Line 1: `n`",
+                        output: "The sum.",
+                        samples: [
+                            ChallengeSample {
+                                input: "3\n1 2 3",
+                                output: "6",
+                                note: Some(
+                                    "1 + 2 + 3",
+                                ),
+                            },
+                        ],
+                    },
+                    buttons: [
+                        Button {
+                            id: "show-hint",
+                            label: "Show hint",
+                            msg: Challenge {
+                                op: Reveal {
+                                    what: "hint",
+                                },
+                            },
+                            enabled: true,
+                        },
+                        Button {
+                            id: "show-approach",
+                            label: "Show approach",
+                            msg: Challenge {
+                                op: Reveal {
+                                    what: "approach",
+                                },
+                            },
+                            enabled: true,
+                        },
+                    ],
+                    hint: None,
+                    approach: None,
+                },
+            ),
+        },
+    ),
+)

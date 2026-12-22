@@ -1,0 +1,39 @@
+(
+    "",
+    Some(
+        ChallengeCard {
+            band: BandView {
+                status: "Not run yet",
+                tone: Dim,
+                probe_cmd: None,
+                run: Button {
+                    id: "run-samples",
+                    label: "Run samples",
+                    msg: Challenge {
+                        op: Run,
+                    },
+                    enabled: false,
+                },
+                stderr_pointer: None,
+            },
+            submit: Button {
+                id: "submit",
+                label: "Submit",
+                msg: Challenge {
+                    op: Submit,
+                },
+                enabled: false,
+            },
+            test: None,
+            summary: None,
+            notice: Some(
+                "That problem is no longer there.",
+            ),
+            writing: Some(
+                "The assistant is writing a problem. It is run and checked before you see it, which can take a few minutes.",
+            ),
+            ready: None,
+            problem: None,
+        },
+    ),
+)

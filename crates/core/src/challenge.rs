@@ -785,6 +785,8 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), on_disk);
         let concepts: Vec<String> = crate::track::list_tracks().iter().filter_map(|t| crate::track::load(&crate::track::find_bundled(&t.id)?).ok()).flat_map(|t| t.slices).flat_map(|s| s.concepts).collect();
+        assert_eq!(related(&["lru-cache".into()]).map(|r| r.0).as_deref(), Some("hash-maps"));
+        assert_eq!(related(&["no-such-idea".into()]), None);
         for t in &lib {
             assert!(!t.study.is_empty(), "{}", t.id);
             for l in [Level::Easy, Level::Medium] {

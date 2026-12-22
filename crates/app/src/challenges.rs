@@ -100,7 +100,7 @@ impl WorkspaceView {
                 cx.notify();
             })));
         }
-        let test = self.window_button(Button { ..v.test.clone() }, cx);
+        let test = self.window_button(v.test.clone(), cx);
         bar = bar.child(div().flex_1()).child(div().text_color(rgb(DIM)).mr_1().child(test_line())).child(test);
         let list = self.challenge_list(&v, cx);
         body.child(bar).child(div().flex().flex_1().min_h_0().gap_4().child(list).child(self.challenge_detail(v.detail, cx)))

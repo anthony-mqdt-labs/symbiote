@@ -1,0 +1,29 @@
+Some(
+    Problem {
+        title: "Title of b",
+        meta: "Topic maps · Medium",
+        text: ProblemText {
+            statement: "Do it.",
+            input: "In.",
+            output: "Out.",
+            samples: [
+                ChallengeSample {
+                    input: "1",
+                    output: "1",
+                    note: None,
+                },
+            ],
+        },
+        start: Button {
+            id: "challenge-start",
+            label: "Continue",
+            msg: Challenge {
+                op: Open {
+                    id: "b",
+                    lang: Rust,
+                },
+            },
+            enabled: true,
+        },
+    },
+)

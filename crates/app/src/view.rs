@@ -1421,6 +1421,42 @@ mod tests {
         let none = state(vec![UiMsg::Capstone { board: Some(CapstoneView { goal: "Make it real.".into(), ..Default::default() }) }]);
         case("capstone_not_created", dbg((none.view_board_link(), none.view_board(now, at))));
 
+        // Challenges: the pane through a problem, then a timed test, then the window.
+        use crate::challenge_view::{Pick, Shelf};
+        use symbiote_core::challenge::{Case, Current, Entry, Lang, Level, Problem, Record, Topic};
+        let sample = ChallengeSample { input: "3\n1 2 3".into(), output: "6".into(), note: Some("1 + 2 + 3".into()) };
+        let ch = ChallengeView { id: "sum".into(), title: "Sum it".into(), topic: "maps".into(), topic_title: "Hash maps".into(), level: Some(Level::Easy), lang: Some(Lang::Go), file: "sum/main.go".into(), statement: "Add **them**.".into(), input: "Line 1: `n`".into(), output: "The sum.".into(), samples: vec![sample], ..Default::default() };
+        let pane = |v: ChallengeView, on: bool| {
+            let mut m = vec![UiMsg::Challenge { view: v }];
+            if on {
+                m.push(online());
+            }
+            let s = state(m);
+            dbg((s.challenge_status(), s.view_challenge()))
+        };
+        case("challenge_none_open", pane(ChallengeView { notice: Some("That problem is no longer there.".into()), making: true, ..Default::default() }, true));
+        case("challenge_open", pane(ch.clone(), false));
+        let result = |verdict: &str, submitted| ChallengeResult { submitted, verdict: verdict.into(), passed: 1, total: 10, input: Some("2\n5 5".into()), want: Some("10".into()), got: Some("5".into()) };
+        case("challenge_wrong", pane(ChallengeView { result: Some(result("wrong", true)), tries: 3, hint: Some("Add.".into()), approach: Some("One pass.".into()), ..ch.clone() }, false));
+        case("challenge_too_slow", pane(ChallengeView { result: Some(ChallengeResult { input: None, want: None, got: None, ..result("too_slow", true) }), ..ch.clone() }, false));
+        case("challenge_build", pane(ChallengeView { result: Some(ChallengeResult { input: None, want: None, got: Some("./main.go:3: bad".into()), ..result("build", false) }), ..ch.clone() }, false));
+        case("challenge_solved", pane(ChallengeView { result: Some(result("pass", true)), solved: true, made: true, summary: Some("Timed test finished: 2 of 2 solved in 9 min.".into()), ready: Some(ChallengeRef { id: "new".into(), title: "New one".into() }), ..ch.clone() }, true));
+        let item = |id: &str, passed| TestItem { id: id.into(), title: format!("Title of {id}"), passed };
+        case("challenge_test", pane(ChallengeView { running: true, test: Some(TimedTest { problems: vec![item("sum", false), item("hops", true)], minutes_left: 43 }), ..ch }, true));
+        let c = |i: &str| Case { input: i.into(), output: "HIDDEN".into(), note: None };
+        let entry = |id: &str, level, made| Entry { id: id.into(), dir: PathBuf::new(), made, problem: Problem { title: format!("Title of {id}"), level, statement: "Do it.".into(), input: "In.".into(), output: "Out.".into(), hint: "HIDDEN".into(), approach: "HIDDEN".into(), limit_ms: 2000, sample: vec![Case { output: "1".into(), ..c("1") }], case: vec![c("HIDDEN")] } };
+        let topic = |id: &str, problems| Topic { id: id.into(), title: format!("Topic {id}"), study: "**Use it when**".into(), concepts: vec![], problems };
+        let rec = Record { current: Some(Current { id: "b".into(), lang: Lang::Rust }), solved: [("a".to_string(), false)].into(), tries: [("b".to_string(), 1)].into(), ..Default::default() };
+        let shelf = Shelf { topics: vec![topic("maps", vec![entry("a", Level::Easy, false), entry("b", Level::Medium, false), entry("c", Level::Easy, true)]), topic("stacks", vec![])], rec, due: vec!["maps".into()] };
+        case("challenges_topic_online", dbg(shelf.view(Some(&Pick::Topic("maps".into())), Lang::Go, false, false)));
+        let offline = shelf.view(Some(&Pick::Topic("stacks".into())), Lang::Go, true, false);
+        case("challenges_topic_offline", dbg(offline.detail));
+        let problem = dbg(shelf.view(Some(&Pick::Problem("b".into())), Lang::Rust, true, false).detail);
+        assert!(!problem.contains("HIDDEN"), "the window must not give away hidden cases, the hint or the approach");
+        case("challenges_problem", problem);
+        let done = state(vec![UiMsg::SetTasks(TasksView { related: Some(ChallengeRef { id: "maps".into(), title: "Hash maps".into() }), ..tasks("green") })]);
+        case("challenges_related", dbg(done.view_related()));
+
         // Track picker.
         let track = |id: &str, rec| TrackInfo { id: id.into(), title: format!("{id} track"), capstone_goal: format!("{id} capstone"), recommended: rec };
         let picker = |allow_custom, message: Option<&str>| state(vec![UiMsg::TrackPicker { tracks: vec![track("go", true), track("rust", false)], allow_custom, message: message.map(Into::into) }]);

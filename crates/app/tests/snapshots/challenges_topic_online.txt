@@ -1,0 +1,113 @@
+ShelfView {
+    topics: [
+        TopicRow {
+            id: "maps",
+            title: "Topic maps",
+            count: "1/3",
+            due: true,
+            selected: true,
+            problems: [
+                ProblemRow {
+                    id: "a",
+                    mark: "✓",
+                    tone: Green,
+                    title: "Title of a",
+                    level: "Easy",
+                    made: false,
+                    selected: false,
+                },
+                ProblemRow {
+                    id: "b",
+                    mark: "●",
+                    tone: Text,
+                    title: "Title of b",
+                    level: "Medium",
+                    made: false,
+                    selected: false,
+                },
+                ProblemRow {
+                    id: "c",
+                    mark: "○",
+                    tone: Dim,
+                    title: "Title of c",
+                    level: "Easy",
+                    made: true,
+                    selected: false,
+                },
+            ],
+        },
+        TopicRow {
+            id: "stacks",
+            title: "Topic stacks",
+            count: "0/0",
+            due: false,
+            selected: false,
+            problems: [],
+        },
+    ],
+    detail: Some(
+        Topic {
+            title: "Topic maps",
+            due: Some(
+                "Time to come back to this one: solve any problem in it again.",
+            ),
+            study: "**Use it when**",
+            make: Ok(
+                [
+                    Button {
+                        id: "make-easy",
+                        label: "Write an easy one",
+                        msg: Challenge {
+                            op: Make {
+                                topic: "maps",
+                                level: Easy,
+                                lang: Go,
+                            },
+                        },
+                        enabled: true,
+                    },
+                    Button {
+                        id: "make-medium",
+                        label: "Write a medium one",
+                        msg: Challenge {
+                            op: Make {
+                                topic: "maps",
+                                level: Medium,
+                                lang: Go,
+                            },
+                        },
+                        enabled: true,
+                    },
+                ],
+            ),
+        },
+    ),
+    langs: [
+        (
+            Go,
+            true,
+        ),
+        (
+            Rust,
+            false,
+        ),
+        (
+            Ts,
+            false,
+        ),
+        (
+            Python,
+            false,
+        ),
+    ],
+    test: Button {
+        id: "challenge-test",
+        label: "Timed test",
+        msg: Challenge {
+            op: StartTest {
+                lang: Go,
+            },
+        },
+        enabled: true,
+    },
+}
