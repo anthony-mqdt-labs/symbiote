@@ -6,6 +6,8 @@ mod aid;
 mod ambient;
 mod app_menu;
 mod board;
+mod challenge_view;
+mod challenges;
 mod effects;
 mod client;
 mod diagram;
@@ -275,7 +277,7 @@ impl Render for Root {
         let drawer = workspace.update(cx, |w, cx| w.drawer(cx));
         let modal = workspace.update(cx, |w, cx| w.modal(window, cx));
         let map = workspace.update(cx, |w, cx| w.map_card(window, cx));
-        let (w1, w2, w3, w4, w5, w6) = (workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone());
+        let (w1, w2, w3, w4, w5, w6, w7) = (workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone());
         let cafe = look == Look::Cafe;
         if !cafe && self.ticker.is_some() {
             // No scene, no clock: stop the ticker (it restarts when café comes back).
@@ -299,6 +301,7 @@ impl Render for Root {
             .on_action(move |_: &About, window, cx| w3.update(cx, |w, cx| w.open_modal(Modal::About, window, cx)))
             .on_action(move |_: &OpenCourses, window, cx| w5.update(cx, |w, cx| w.open_modal(Modal::Courses, window, cx)))
             .on_action(move |_: &OpenCapstone, window, cx| w6.update(cx, |w, cx| w.open_modal(Modal::Capstone, window, cx)))
+            .on_action(move |_: &OpenChallenges, window, cx| w7.update(cx, |w, cx| w.open_modal(Modal::Challenges, window, cx)))
             .on_action(move |_: &ToggleDrawer, _, cx| w4.update(cx, |w, cx| w.toggle_drawer(cx)))
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(|_: &Minimize, window, _| window.minimize_window())

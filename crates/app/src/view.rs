@@ -72,6 +72,8 @@ pub struct UiState {
     pub board_seen: String,
     /// The step whose check was started from the board, until its result arrives.
     pub board_check: Option<(String, Instant)>,
+    /// The challenges folder's problem; `Some` only in that window's session.
+    pub ch: Option<ChallengeView>,
 }
 
 /// How long Run probe stays busy if the daemon never picks the run up (no zsh hook report): as
@@ -137,6 +139,7 @@ impl Default for UiState {
             board_step: None,
             board_seen: String::new(),
             board_check: None,
+            ch: None,
         }
     }
 }
@@ -683,6 +686,7 @@ impl UiState {
                     self.board_step = None;
                 }
             }
+            UiMsg::Challenge { view } => self.ch = Some(view),
             UiMsg::ControlResult { .. } => {}
         }
     }

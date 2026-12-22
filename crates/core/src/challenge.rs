@@ -26,6 +26,8 @@ pub const FOLDER: &str = "challenges";
 const BUILD_TIMEOUT: Duration = Duration::from_secs(60);
 /// More output than this is not an answer; reading stops so a print loop can't fill memory.
 const MAX_OUTPUT: u64 = 1 << 20;
+/// How long output may take to arrive once the program has ended.
+const DRAIN_GRACE: Duration = Duration::from_secs(1);
 /// An expanded input can't be larger than this.
 const MAX_INPUT: usize = 8 << 20;
 pub const TEST_MINUTES: i64 = 45;
@@ -92,6 +94,9 @@ impl Lang {
 
     /// Reads the input and compiles as it is; what is left is the problem.
     fn starter(self, title: &str) -> String {
+        // The assistant may have written the title, and this file runs outside the sandbox: a line
+        // break of any kind would end the comment and make the rest code.
+        let title: String = title.chars().map(|c| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect();
         match self {
             Lang::Go => format!("package main\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"os\"\n\t\"strings\"\n)\n\n// {title}\nfunc solve(lines []string) string {{\n\t// TODO: lines holds the input, one entry per line. Return the answer.\n\treturn \"\"\n}}\n\nfunc main() {{\n\tdata, _ := io.ReadAll(os.Stdin)\n\tfmt.Println(solve(strings.Split(strings.TrimRight(string(data), \"\\n\"), \"\\n\")))\n}}\n"),
             Lang::Rust => format!("use std::io::Read;\n\n// {title}\nfn solve(lines: &[&str]) -> String {{\n    // TODO: lines holds the input, one entry per line. Return the answer.\n    let _ = lines;\n    String::new()\n}}\n\nfn main() {{\n    let mut input = String::new();\n    std::io::stdin().read_to_string(&mut input).unwrap();\n    println!(\"{{}}\", solve(&input.lines().collect::<Vec<_>>()));\n}}\n"),
@@ -468,14 +473,16 @@ impl Program {
             std::thread::spawn(move || w.write_all(input.as_bytes()));
         }
         // Past the cap the pipe closes, and a runaway printer dies on its next write.
-        fn drain(r: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<(String, bool)> {
+        fn drain(r: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<(String, bool)> {
+            let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let mut buf = vec![];
                 if let Some(r) = r {
                     let _ = r.take(MAX_OUTPUT + 1).read_to_end(&mut buf);
                 }
-                (String::from_utf8_lossy(&buf).into_owned(), buf.len() as u64 > MAX_OUTPUT)
-            })
+                let _ = tx.send((String::from_utf8_lossy(&buf).into_owned(), buf.len() as u64 > MAX_OUTPUT));
+            });
+            rx
         }
         let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
         let kill = |pid: u32| {
@@ -495,8 +502,12 @@ impl Program {
         };
         // Anything it left running would hold the pipes open.
         kill(child.id());
-        let ((out, flooded), (err, _)) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+        // A child that moved to its own session survives that and keeps the pipes open: don't wait.
+        let (out, err) = (out.recv_timeout(DRAIN_GRACE), err.recv_timeout(DRAIN_GRACE));
         drop(sandbox);
+        let (Ok((out, flooded)), Ok((err, _))) = (out, err) else {
+            return if status.is_none() { Outcome::TooSlow } else { Outcome::Crashed("it left another program still running".into()) };
+        };
         match status {
             _ if flooded => Outcome::Crashed("printed more than 1 MB".into()),
             None => Outcome::TooSlow,
@@ -802,6 +813,30 @@ mod tests {
         let easy: Vec<String> = lib.iter().flat_map(|t| &t.problems).filter(|p| p.problem.level == Level::Easy).map(|p| p.id.clone()).collect();
         r.solved = easy[1..].iter().map(|id| (id.clone(), false)).collect();
         assert!((0..9).all(|s| r.pick_test(&lib, s)[0] == easy[0]));
+    }
+
+    /// A title the assistant wrote ends up in a file that runs outside the sandbox: whatever ends a
+    /// comment in one of the languages must not get through.
+    #[test]
+    fn a_title_cannot_leave_its_comment() {
+        for sep in ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'] {
+            for lang in LANGS {
+                let src = lang.starter(&format!("Sum{sep}evil()"));
+                assert!(src.contains("Sum evil()"), "{lang:?} {sep:?}: {src}");
+            }
+        }
+    }
+
+    /// A child in its own session outlives the group kill and holds the output open.
+    #[test]
+    fn an_escaped_child_cannot_hold_up_the_judge() {
+        if !has("python3") {
+            return;
+        }
+        let t = Instant::now();
+        let r = judge(&sum(), Lang::Python, "import subprocess\nsubprocess.Popen(['sleep', '20'], start_new_session=True)\nprint(3)\n", false);
+        assert!(t.elapsed() < Duration::from_secs(10), "took {:?}", t.elapsed());
+        assert!(matches!(r.fail, Some(Fail::Case { got: Outcome::Crashed(e), .. }) if e.contains("still running")));
     }
 
     fn sum() -> Problem {
