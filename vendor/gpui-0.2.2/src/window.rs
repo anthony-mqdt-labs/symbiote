@@ -2827,7 +2827,7 @@ impl Window {
         }
     }
 
-    /// Draw the ambient café scene under everything in this frame, filling the window. It is
+    /// Draw an ambient scene under everything in this frame, filling the window. It is
     /// rendered at half width and height and reused while `params` and the size are unchanged.
     /// The last call in a frame wins.
     pub fn paint_ambient(&mut self, params: AmbientParams) {
@@ -5191,14 +5191,26 @@ pub fn outline(
     }
 }
 
-/// The café scene behind the whole window (see [`Window::paint_ambient`]).
+/// Which scene [`Window::paint_ambient`] draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AmbientScene {
+    /// A street at dusk, out of focus.
+    #[default]
+    Cafe,
+    /// Christmas lights and snow behind a frosting window.
+    Holiday,
+}
+
+/// The scene behind the whole window (see [`Window::paint_ambient`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct AmbientParams {
+    /// Which scene to draw.
+    pub scene: AmbientScene,
     /// Seconds; the scene redraws only when this (or another field, or the size) changes.
     pub time: f32,
-    /// The sunbeam, 0..1.
+    /// The café's sunbeam, or how far the holiday frost has thawed, 0..1.
     pub sun: f32,
-    /// The red sign's buzz, 0 = steady .. 1 = failing.
+    /// The buzz of the café's red sign, or of one red holiday bulb, 0 = steady .. 1 = failing.
     pub fail: f32,
 }
 

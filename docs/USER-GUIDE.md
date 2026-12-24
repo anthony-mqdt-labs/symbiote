@@ -147,7 +147,10 @@ The terminal is on the left. Under it is the **drawer**, and the side pane is on
 at dusk: out-of-focus lights, slow smoke, and now and then late sun down an alley. The sun comes
 out when a slice passes, and a red sign across the street buzzes while the probe is failing.
 With macOS **Reduce motion** on (System Settings → Accessibility → Display), the street holds
-still. To go back to panes over your blurred desktop, open Settings ▸ **Appearance** and choose
+still. For the season, Settings ▸ **Appearance** ▸ **Holiday window** (`look = "holiday"`) swaps the
+street for dim, out-of-focus Christmas lights that sway when the wind picks up, faint snow, and frost
+that creeps in from the window's edges and melts back. A passing slice thaws it a little; a failing probe makes one red bulb
+flicker. To go back to panes over your blurred desktop, open Settings ▸ **Appearance** and choose
 **See-through** (or set `look = "see_through"` under `[ui]` in the config file).
 
 **The drawer** has four tabs: **Map**, **Help**, **Practice** and **Probe**. The tab row is always there; the

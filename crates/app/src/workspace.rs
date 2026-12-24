@@ -232,9 +232,13 @@ pub enum Section {
 
 const SECTIONS: [(Section, &str); 5] = [(Section::General, "General"), (Section::Appearance, "Appearance"), (Section::Assistant, "Assistant"), (Section::Features, "Features"), (Section::Terminal, "Terminal")];
 /// Settings ▸ Appearance: each look, its name, and one line on what it is.
-fn look_rows() -> [(symbiote_core::model::Look, &'static str, &'static str); 2] {
+fn look_rows() -> [(symbiote_core::model::Look, &'static str, &'static str); 3] {
     use symbiote_core::model::Look;
-    [(Look::Cafe, "Café window", "A street at dusk behind glass. The default."), (Look::SeeThrough, "See-through", "Your desktop, blurred, behind the panes.")]
+    [
+        (Look::Cafe, "Café window", "A street at dusk behind glass. The default."),
+        (Look::Holiday, "Holiday window", "Christmas lights and snow behind a frosting window."),
+        (Look::SeeThrough, "See-through", "Your desktop, blurred, behind the panes."),
+    ]
 }
 
 /// The modal card: fixed, so every section is laid out to fit without scrolling.
@@ -1262,7 +1266,7 @@ impl WorkspaceView {
             .bg(rgba_of(fill, BAND_TINT))
             .text_color(rgb(fg));
         let word = match band_neon(band.tone) {
-            Some((color, alarm)) => effects::neon_text(band.status, color, alarm, self.look() == symbiote_core::model::Look::Cafe),
+            Some((color, alarm)) => effects::neon_text(band.status, color, alarm, self.look().has_scene()),
             None => div().child(band.status),
         };
         b = b.child(div().flex().items_center().justify_between().gap_2().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(word)).child(div().flex().gap_2().child(on_band(self.action(band.run, fg, cx))).children(submit.map(|s| on_band(self.action(s, fg, cx))))));
@@ -1720,12 +1724,12 @@ mod tests {
     use symbiote_core::model::{ClientMsg, Flags};
 
     #[test]
-    fn appearance_sits_after_general_with_both_looks() {
+    fn appearance_sits_after_general_with_every_look() {
         use super::{look_rows, Section, SECTIONS};
         use symbiote_core::model::Look;
         assert_eq!(SECTIONS[1], (Section::Appearance, "Appearance"));
         let rows = look_rows();
-        assert_eq!(rows.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), vec![(Look::Cafe, "Café window"), (Look::SeeThrough, "See-through")]);
+        assert_eq!(rows.iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), vec![(Look::Cafe, "Café window"), (Look::Holiday, "Holiday window"), (Look::SeeThrough, "See-through")]);
     }
 
     #[test]

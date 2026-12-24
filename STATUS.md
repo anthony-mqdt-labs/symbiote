@@ -130,12 +130,15 @@ Verification at fc7c36f: `cargo test --workspace` 111 passed / 0 failed; `verify
 Lasting decisions from the design-language work (details in the spec and plan named in
 CONTINUE.md):
 
-- **Looks:** `ui.look` in config is `cafe` (default) or `see_through`; `ambient::CurrentLook` is a
+- **Looks:** `ui.look` in config is `cafe` (default), `holiday` or `see_through`; `ambient::CurrentLook` is a
   gpui global set by `Root` each render and read with `effects::is_cafe(cx)`. Every café change is
   guarded so See-through renders as 0.11 did; every new fork field defaults to off.
 - **The scene** is an ambient pass in the GPUI fork (`Scene.ambient`, `Window::paint_ambient`),
   drawn at half width and height into an RGBA16Float texture, cached by (size, params), and
   composited before every other batch with sparkles at full resolution and the film roll-off.
+- **Holiday scene** (2026-12-23): `AmbientScene::Holiday` picks its own two pipelines
+  (`holiday_fragment`, `holiday_composite_fragment`), so it costs the café nothing. The scene
+  texture's alpha is the pane: above 0 ice, below 0 meltwater. `sun` thaws it, `fail` flickers a bulb.
 - **Glass:** café slabs use `effects::GlassKind` presets. The legibility cap (0.12) keeps text
   readable; tints stay light (≤0.2 on slabs, ≤0.35 on modal cards) so the street shows through, as
   in the mockup. Slab shadows are drawn by the glass, outside the slab only.

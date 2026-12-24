@@ -505,6 +505,8 @@ fn look_edit_keeps_comments_and_sets_the_value() {
     let out = config::look_edit("# mine\n[ui]\nfont = \"Mono\" # keep\n", Look::SeeThrough).unwrap();
     assert!(out.contains("# mine") && out.contains("font = \"Mono\" # keep") && out.contains("look = \"see_through\""), "{out}");
     assert!(config::look_edit(&out, Look::Cafe).unwrap().contains("look = \"cafe\""));
+    assert!(config::look_edit("", Look::Holiday).unwrap().contains("look = \"holiday\""));
+    assert_eq!(toml::from_str::<Config>("version = 1\n[ui]\nlook = \"holiday\"\n").unwrap().ui.look, Look::Holiday);
     assert!(config::look_edit("", Look::SeeThrough).unwrap().contains("look = \"see_through\""));
 }
 

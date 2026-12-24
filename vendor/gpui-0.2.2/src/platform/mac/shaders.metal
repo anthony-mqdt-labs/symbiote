@@ -1728,3 +1728,152 @@ fragment float4 ambient_composite_fragment(AmbientVertexOutput input [[stage_in]
   col += mix(float3(0.75, 0.88, 1.0) * 0.35, float3(1.0, 0.82, 0.55) * 1.6, saturate(B * 2.0)) * spark;
   return float4(1.0 - exp(-col * 1.15), 1.0);
 }
+
+// ── The holiday window ──────────────────────────────────────────────────────────────────────
+// A snowy night seen through a cold pane: strings of coloured lights far out of focus that swing
+// when a gust comes, faint snow in layers, and frost that feathers in over the glass and melts
+// again. It sits behind text, so everything stays dim, muted and soft. Same uniform and helpers
+// as the café. `sun` (tests pass) thaws the pane a little; `fail` makes one red light flicker.
+// The scene texture's alpha carries what is ON the glass: above 0 is ice, below 0 is meltwater.
+
+// Mostly still, now and then a gust, 0..1.
+float hol_gust(float t) { return cafe_ss(0.42, 0.8, cafe_noise(float2(t * 0.11, 3.3))); }
+
+// The classic colours, faded: bright saturated light behind a pane makes its text hard to read.
+float3 hol_hue(float k) {
+  return k < 0.24 ? float3(0.80, 0.24, 0.20) : (k < 0.44 ? float3(0.24, 0.56, 0.36) : (k < 0.72 ? float3(0.86, 0.58, 0.30) : (k < 0.84 ? float3(0.28, 0.42, 0.72) : float3(0.84, 0.70, 0.52))));
+}
+
+// A string of lights sagging between hooks `span` apart, each light a wide soft disc. The gust
+// runs along the string as a wave. `flick` is the light that flickers on `fail` (99 = none).
+float3 hol_string(float2 uv, float t, float seed, float y0, float sag, float span, float gap, float r, float gust, float flick, float fail, thread float3 &glow) {
+  float3 acc = float3(0.0);
+  float c = floor(uv.x / gap);
+  for (int j = -1; j <= 1; j++) {
+    float i = c + float(j);
+    float h = cafe_h21(float2(i + 31.0, seed)), k = cafe_h21(float2(i + 57.0, seed + 2.0));
+    float x = (i + 0.5) * gap, w = 2.0 * fract(x / span) - 1.0;
+    float a = 0.06 * sin(t * 0.7 + h * 6.28) + gust * (0.25 + 0.40 * sin(t * mix(1.5, 2.0, h) - x * 3.0));
+    float2 p = float2(x + 0.05 * sin(a), y0 - sag * (1.0 - w * w) + (k - 0.5) * gap * 0.8 - 0.05 * cos(a));
+    float3 hue = hol_hue(cafe_h21(float2(i + 11.0, seed + 5.0)));
+    float live = 0.5 + 0.5 * cafe_ss(0.2, 0.75, cafe_noise(float2(t * 0.10 + k * 40.0, i * 5.3 + seed)));
+    if (i == flick) {
+      // Clock wrapped, as the café sign: a large one has no fractional bits left to hash.
+      hue = mix(hue, float3(0.80, 0.24, 0.20), fail);
+      live = mix(live, 0.25 + 0.75 * step(0.4, cafe_h21(float2(floor(cafe_mod(t, 1000.0) * 7.0), 3.0))), fail);
+    }
+    float size = r * mix(0.65, 1.2, k), d = length(uv - p) / size;
+    acc += hue * live * (cafe_ss(1.15, 0.55, d) * (0.85 + 0.15 * d * d) + 0.22 * exp(-d * d * 0.7));
+    glow += hue * live * exp(-d * d * 0.5);
+  }
+  return acc;
+}
+
+// One depth of snow: a soft flake per cell, each column falling at its own pace. `glow` is the
+// light around, so a flake warms a little as it passes a bulb.
+float3 hol_snow(float2 uv, float t, float scale, float speed, float r, float bright, float wind, float seed, float3 glow) {
+  float2 p = uv * scale;
+  p.x += wind * scale;
+  float col = floor(p.x);
+  float h = cafe_hc(float2(col, seed));
+  p.y += t * speed * scale * mix(0.8, 1.25, h) + h * 37.0;
+  float2 id = float2(col, floor(p.y));
+  float k = cafe_hc(id + float2(seed * 3.0, 7.0)), k2 = cafe_hc(id + float2(19.0, seed * 5.0));
+  float2 c = float2(0.5 + (k - 0.5) * 0.45 + 0.12 * sin(t * mix(0.4, 1.0, k2) + k * 6.28), 0.5 + (k2 - 0.5) * 0.4);
+  float f = length(fract(p) - c) / (r * mix(0.55, 1.0, k2));
+  return (float3(0.60, 0.68, 0.82) + glow * 0.5) * exp(-f * f * 1.6) * bright * mix(0.3, 1.0, k2) * step(0.45, k);
+}
+
+// The grain of frost, 0..1: fine ice fibres, one continuous sheet. Each cell lays down a patch of
+// fibres running roughly inward from the frame at its own slant; patches blend into each other,
+// so the grain turns across the pane without any seam or outline.
+float hol_grain(float2 uv, float2 half_size, float scale, float seed) {
+  float2 p = uv * scale, g = floor(p);
+  float sum = 0.0, total = 1e-4;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      float2 id = g + float2(x, y);
+      float k = cafe_h21(id + seed * 17.0 + 200.0), k2 = cafe_h21(id * 1.7 + seed * 5.0 + 300.0);
+      float2 c = id + 0.15 + 0.7 * float2(k, k2), d = p - c;
+      float w = saturate(1.0 - dot(d, d) / 1.2);
+      if (w <= 0.0) {
+        continue;
+      }
+      w = w * w * w * w * (0.3 + k2);
+      float2 m = max(half_size - abs(c / scale), 0.0);
+      float2 in = -sign(c) * exp(-m * 9.0) + 0.001;
+      float lean = (fract(k * 13.0 + k2) - 0.5) * 1.9 + d.x * (k - 0.5) * 0.35;
+      float cs = cos(lean), sn = sin(lean);
+      float2 dir = normalize(float2(cs * in.x - sn * in.y, sn * in.x + cs * in.y));
+      float2 q = float2(dot(d, dir), dot(d, float2(-dir.y, dir.x)));
+      float f = 0.6 * cafe_noise(float2(q.x * 2.2 + k * 70.0, q.y * 24.0 + k2 * 50.0)) + 0.4 * cafe_noise(float2(q.x * 6.0 + k2 * 70.0, q.y * 58.0 + k * 50.0));
+      sum += w * f;
+      total += w;
+    }
+  }
+  return cafe_ss(0.22, 0.78, sum / total);
+}
+
+// The pane: (ice, water). Frost creeps in from the frame and draws back over minutes, unevenly;
+// the fibres freeze first, so its front is ragged. A few fine beads sit where it is melting.
+float2 hol_pane(float2 uv, float2 half_size, float t, float thaw) {
+  float2 m = half_size - abs(uv);
+  float edge = min(min(m.x, m.y), length(m) * 0.6);
+  if (edge > 0.34) {
+    return float2(0.0);
+  }
+  float slow = cafe_ss(0.2, 0.8, cafe_noise(uv * 2.6 + float2(t * 0.008, 5.0)));
+  float reach = (0.005 + 0.125 * slow + 0.012 * sin(t * 0.05)) * cafe_ss(-12.0, 32.0, t) * (1.0 - 0.45 * thaw);
+  float deep = (reach - edge) / 0.13;
+  float coarse = hol_grain(uv, half_size, 6.0, 1.0), fine = hol_grain(uv, half_size, 15.0, 2.0);
+  float n = 0.62 * coarse + 0.38 * fine;
+  float ice = cafe_ss(-0.15, 1.35, deep + (n - 0.5) * 1.5) * (0.35 + 0.80 * n);
+  float2 q = uv * 38.0, id = floor(q);
+  float k = cafe_h21(id + 200.0), k2 = cafe_h21(id * 1.7 + 300.0);
+  float2 d = (fract(q) - 0.5 - (float2(k2, fract(k * 7.0)) - 0.5) * 0.5) / mix(0.06, 0.14, k2);
+  float wet = step(0.90 - 0.16 * thaw, k) * cafe_ss(-1.1, -0.6, deep) * cafe_ss(0.1, -0.3, deep);
+  return float2(ice, wet * sqrt(saturate(1.0 - dot(d, d))));
+}
+
+fragment float4 holiday_fragment(AmbientVertexOutput input [[stage_in]], constant AmbientUniform &u [[buffer(0)]]) {
+  float2 uv = cafe_uv(input.position.xy, u.res);
+  float2 half_size = 0.5 * u.res / u.res.y;
+  float t = u.time, gust = hol_gust(t);
+  float haze = cafe_ss(0.4, -0.5, uv.y) * (0.7 + 0.6 * cafe_noise(uv * 1.7 + float2(t * 0.03, 0.0)));
+  float3 col = mix(float3(0.014, 0.020, 0.036), float3(0.036, 0.050, 0.076), haze);
+  float3 glow = float3(0.0);
+  col += hol_string(uv, t, 21.0, 0.02, 0.10, 0.90, 0.115, 0.030, gust * 0.5, 99.0, 0.0, glow) * 0.15;
+  col += hol_string(uv + float2(0.23, 0.0), t, 8.0, 0.44, 0.13, 1.05, 0.170, 0.055, gust * 0.8, 2.0, u.fail, glow) * 0.27;
+  col += hol_string(uv + float2(0.41, 0.0), t, 13.0, -0.20, 0.13, 1.30, 0.290, 0.105, gust, 99.0, 0.0, glow) * 0.17;
+  float wind = 0.30 * sin(t * 0.10) + 0.10 * sin(t * 0.27 + 1.0);
+  col += hol_snow(uv, t, 26.0, 0.030, 0.090, 0.16, wind * 0.4, 1.0, glow);
+  col += hol_snow(uv, t, 15.0, 0.050, 0.090, 0.18, wind * 0.6, 2.0, glow);
+  col += hol_snow(uv, t, 8.0, 0.080, 0.105, 0.14, wind * 0.8, 3.0, glow);
+  col += hol_snow(uv, t, 3.4, 0.130, 0.140, 0.05, wind * 1.2, 5.0, glow);
+  float2 pane = hol_pane(uv, half_size, t, u.sun);
+  return float4(col, pane.y > 0.0 ? -pane.y : pane.x);
+}
+
+fragment float4 holiday_composite_fragment(AmbientVertexOutput input [[stage_in]], constant AmbientUniform &u [[buffer(0)]], texture2d<float> scene [[texture(0)]]) {
+  float2 p = input.position.xy, inv = 1.0 / u.res;
+  // Four taps around the pixel: their average softens the frost, their differences are its slope.
+  float r = scene.sample(ambient_sampler, (p + float2(2.0, 0.0)) * inv).a, l = scene.sample(ambient_sampler, (p - float2(2.0, 0.0)) * inv).a;
+  float b = scene.sample(ambient_sampler, (p + float2(0.0, 2.0)) * inv).a, o = scene.sample(ambient_sampler, (p - float2(0.0, 2.0)) * inv).a;
+  float a = 0.25 * (r + l + b + o);
+  float2 slope = float2(r - l, b - o);
+  float3 col = scene.sample(ambient_sampler, (p + slope * 0.010 * u.res.y) * inv).rgb;
+  float ice = saturate(a), water = saturate(-a);
+  float lit = dot(slope, float2(0.5, 0.85)); // slopes facing the top left are brighter
+  if (ice > 0.0) {
+    // Ice scatters: it glows with the light of a wide patch behind it, plus a cold sheen.
+    float w = 0.035 * u.res.y;
+    float3 around = 0.25 * (scene.sample(ambient_sampler, (p + float2(w, w * 0.4)) * inv).rgb + scene.sample(ambient_sampler, (p + float2(-w * 0.4, w)) * inv).rgb
+                          + scene.sample(ambient_sampler, (p + float2(-w, -w * 0.4)) * inv).rgb + scene.sample(ambient_sampler, (p + float2(w * 0.4, -w)) * inv).rgb);
+    float3 frost = around * 1.1 + float3(0.170, 0.205, 0.255) + float3(0.55, 0.65, 0.78) * lit * 0.10;
+    col = mix(col, max(frost, 0.0), ice * 0.58);
+  }
+  if (water > 0.0) {
+    col = col * 1.1 + (float3(0.060, 0.072, 0.090) + float3(0.8, 0.9, 1.0) * 0.12 * cafe_ss(0.10, 0.4, -lit)) * cafe_ss(0.0, 0.4, water);
+  }
+  return float4(1.0 - exp(-col * 1.15), 1.0);
+}

@@ -278,7 +278,7 @@ impl Render for Root {
         let modal = workspace.update(cx, |w, cx| w.modal(window, cx));
         let map = workspace.update(cx, |w, cx| w.map_card(window, cx));
         let (w1, w2, w3, w4, w5, w6, w7) = (workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone());
-        let cafe = look == Look::Cafe;
+        let cafe = look.has_scene();
         if !cafe && self.ticker.is_some() {
             // No scene, no clock: stop the ticker (it restarts when café comes back).
             self.ticker = None;
@@ -286,7 +286,8 @@ impl Render for Root {
         }
         let scene = cafe.then(|| {
             let light = self.ambient_frame(&status, window, cx);
-            let params = gpui::AmbientParams { time: light.time, sun: light.sun, fail: light.fail };
+            let scene = if look == Look::Holiday { gpui::AmbientScene::Holiday } else { gpui::AmbientScene::Cafe };
+            let params = gpui::AmbientParams { scene, time: light.time, sun: light.sun, fail: light.fail };
             div().absolute().top_0().left_0().size_full().child(gpui::canvas(|_, _, _| {}, move |_, _, window, _| window.paint_ambient(params)).size_full())
         });
         use workspace::{Modal, Section};

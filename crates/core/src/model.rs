@@ -370,6 +370,15 @@ pub enum Look {
     #[default]
     Cafe,
     SeeThrough,
+    /// Christmas lights and snow behind a frosting window.
+    Holiday,
+}
+
+impl Look {
+    /// Does it draw a scene, with the app floating over it as glass slabs?
+    pub fn has_scene(self) -> bool {
+        self != Look::SeeThrough
+    }
 }
 
 /// Who asked. All sources pass the same validator; only `Operator` may persist to the file.

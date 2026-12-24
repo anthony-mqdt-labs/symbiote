@@ -1,4 +1,4 @@
-//! The café scene's state and clock: the sun after a pass, the sign buzzing while failing, how
+//! The café and holiday scenes' state and clock: the sun after a pass, the sign buzzing while failing, how
 //! often the scene redraws, and Reduce Motion. The scene itself is drawn by the GPUI fork
 //! (`Window::paint_ambient`); glass reads `Light` so its sunlit edges line up with the beam.
 
@@ -63,11 +63,11 @@ pub fn quantize(t: f32, hz: f32) -> f32 {
     (t * hz).floor() / hz
 }
 
-/// The window background for a look, when the look changed: the café scene is opaque; the
+/// The window background for a look, when the look changed: the scenes are opaque; the
 /// see-through look shows the blurred desktop.
 pub fn look_switch(prev: Option<Look>, now: Look) -> Option<WindowBackgroundAppearance> {
     (prev != Some(now)).then_some(match now {
-        Look::Cafe => WindowBackgroundAppearance::Opaque,
+        Look::Cafe | Look::Holiday => WindowBackgroundAppearance::Opaque,
         Look::SeeThrough => WindowBackgroundAppearance::Blurred,
     })
 }
@@ -154,6 +154,7 @@ mod tests {
     fn look_switch_only_on_change() {
         assert_eq!(look_switch(Some(Look::Cafe), Look::Cafe), None);
         assert_eq!(look_switch(None, Look::Cafe), Some(WindowBackgroundAppearance::Opaque));
+        assert_eq!(look_switch(Some(Look::SeeThrough), Look::Holiday), Some(WindowBackgroundAppearance::Opaque));
         assert_eq!(look_switch(Some(Look::Cafe), Look::SeeThrough), Some(WindowBackgroundAppearance::Blurred));
     }
 }

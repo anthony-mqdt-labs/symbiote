@@ -64,9 +64,10 @@ pub fn kind_style(kind: GlassKind, light: crate::ambient::Light) -> GlassStyle {
     GlassStyle { blur: px(blur), tint, bevel: px(0.0), refraction: px(0.0), dispersion: 0.0, rim: 0.0, opacity: 1.0, edge, cap: 0.12, sun: light.sun, time: light.time, shadow: 0.0 }
 }
 
-/// Is the café look on screen? (`Root` sets the look each render.)
+/// Is a look with a scene on screen (café or holiday), so the app floats as glass slabs over it?
+/// (`Root` sets the look each render.)
 pub fn is_cafe(cx: &gpui::App) -> bool {
-    cx.try_global::<crate::ambient::CurrentLook>().is_none_or(|l| l.0 == symbiote_core::model::Look::Cafe)
+    cx.try_global::<crate::ambient::CurrentLook>().is_none_or(|l| l.0.has_scene())
 }
 
 /// Café glass of `kind` filling its parent (put it FIRST, as `glass`), faded in by `fade`
@@ -83,7 +84,10 @@ pub fn section_style(kind: GlassKind, light: crate::ambient::Light) -> GlassStyl
 
 fn glass_layer(kind: GlassKind, radius: Pixels, fade: f32, style_of: fn(GlassKind, crate::ambient::Light) -> GlassStyle) -> Div {
     let paint = move |b, _: (), w: &mut Window, cx: &mut gpui::App| {
-        let light = cx.try_global::<crate::ambient::Light>().copied().unwrap_or_default();
+        let mut light = cx.try_global::<crate::ambient::Light>().copied().unwrap_or_default();
+        if cx.try_global::<crate::ambient::CurrentLook>().is_some_and(|l| l.0 == symbiote_core::model::Look::Holiday) {
+            light.sun = 0.0; // the sunbeam is the café's; here a pass thaws the frost instead
+        }
         let mut style = style_of(kind, light);
         if kind == GlassKind::Veil {
             style.blur *= fade;

@@ -1,6 +1,6 @@
 use super::metal_atlas::MetalAtlas;
 use crate::{
-    AmbientParams, AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, Glass,
+    AmbientParams, AmbientScene, AtlasTextureId, Background, Bounds, ContentMask, DevicePixels, Glass,
     PaintSurface,
     Path, Point, PolychromeSprite, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
     Surface, Underline, point, size,
@@ -124,10 +124,13 @@ pub(crate) struct MetalRenderer {
     glass_pipeline_state: metal::RenderPipelineState,
     glass_shadow_pipeline_state: metal::RenderPipelineState,
     glyph_glow_pipeline_state: metal::RenderPipelineState,
-    /// The café scene: drawn at half width and height into `ambient_texture`, then scaled up
+    /// The ambient scene (café): drawn at half width and height into `ambient_texture`, then scaled up
     /// under everything else.
     ambient_pipeline_state: metal::RenderPipelineState,
     ambient_composite_pipeline_state: metal::RenderPipelineState,
+    /// The same two passes for the holiday scene.
+    holiday_pipeline_state: metal::RenderPipelineState,
+    holiday_composite_pipeline_state: metal::RenderPipelineState,
     ambient_texture: Option<metal::Texture>,
     /// What `ambient_texture` holds; an unchanged scene isn't redrawn.
     ambient_drawn: Option<(Size<DevicePixels>, AmbientParams)>,
@@ -320,6 +323,22 @@ impl MetalRenderer {
             "ambient_composite_fragment",
             [metal::MTLBlendFactor::One, metal::MTLBlendFactor::Zero],
         );
+        let holiday_pipeline_state = build_opaque_pipeline_state(
+            &device,
+            &library,
+            "holiday",
+            "ambient_vertex",
+            "holiday_fragment",
+            MTLPixelFormat::RGBA16Float,
+        );
+        let holiday_composite_pipeline_state = build_blend_pipeline_state(
+            &device,
+            &library,
+            "holiday_composite",
+            "ambient_vertex",
+            "holiday_composite_fragment",
+            [metal::MTLBlendFactor::One, metal::MTLBlendFactor::Zero],
+        );
 
         let command_queue = device.new_command_queue();
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone()));
@@ -344,6 +363,8 @@ impl MetalRenderer {
             glyph_glow_pipeline_state,
             ambient_pipeline_state,
             ambient_composite_pipeline_state,
+            holiday_pipeline_state,
+            holiday_composite_pipeline_state,
             ambient_texture: None,
             ambient_drawn: None,
             backdrop_texture: None,
@@ -536,7 +557,10 @@ impl MetalRenderer {
         );
         if let (Some(params), Some(texture)) = (scene.ambient, self.ambient_texture.as_ref()) {
             let uniform = AmbientUniform::new(params, viewport_size);
-            command_encoder.set_render_pipeline_state(&self.ambient_composite_pipeline_state);
+            command_encoder.set_render_pipeline_state(match params.scene {
+                AmbientScene::Cafe => &self.ambient_composite_pipeline_state,
+                AmbientScene::Holiday => &self.holiday_composite_pipeline_state,
+            });
             command_encoder.set_fragment_bytes(0, mem::size_of::<AmbientUniform>() as u64, &uniform as *const AmbientUniform as *const _);
             command_encoder.set_fragment_texture(0, Some(texture));
             command_encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 3);
@@ -818,7 +842,10 @@ impl MetalRenderer {
         });
         let low = size(DevicePixels(width as i32), DevicePixels(height as i32));
         let uniform = AmbientUniform::new(params, low);
-        encoder.set_render_pipeline_state(&self.ambient_pipeline_state);
+        encoder.set_render_pipeline_state(match params.scene {
+            AmbientScene::Cafe => &self.ambient_pipeline_state,
+            AmbientScene::Holiday => &self.holiday_pipeline_state,
+        });
         encoder.set_fragment_bytes(0, mem::size_of::<AmbientUniform>() as u64, &uniform as *const AmbientUniform as *const _);
         encoder.draw_primitives(metal::MTLPrimitiveType::Triangle, 0, 3);
         encoder.end_encoding();

@@ -266,7 +266,7 @@ probe_on_save = false
 # Terminal font (falls back to the built-in font if not installed).
 # [ui]
 # font = "JetBrains Mono"
-# look = "cafe"   # or "see_through": today's panes over the blurred desktop
+# look = "cafe"   # or "holiday": lights and snow; "see_through": panes over the blurred desktop
 
 [llm]
 # Allowlist of OpenAI-compatible endpoints. To use a preset, uncomment its
@@ -357,6 +357,7 @@ pub fn look_edit(text: &str, look: crate::model::Look) -> Result<String, String>
     let name = match look {
         crate::model::Look::Cafe => "cafe",
         crate::model::Look::SeeThrough => "see_through",
+        crate::model::Look::Holiday => "holiday",
     };
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|_| "not valid TOML; fix it by hand first".to_string())?;
     let ui = doc.as_table_mut().entry("ui").or_insert_with(toml_edit::table).as_table_like_mut().ok_or("ui is not a table")?;
