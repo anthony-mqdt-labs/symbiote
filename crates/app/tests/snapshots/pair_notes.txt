@@ -1,0 +1,43 @@
+(
+    Some(
+        PairNoteView {
+            by: "Assistant",
+            tone: Assistant,
+            text: "Note 3.",
+            page: None,
+            at: Some(
+                "3 of 3",
+            ),
+            prev: Some(
+                2,
+            ),
+            next: None,
+            last: 3,
+        },
+    ),
+    Some(
+        PairNoteView {
+            by: "Tip",
+            tone: Text,
+            text: "Note 2.",
+            page: Some(
+                RefLink {
+                    id: "tools/git-undo",
+                    title: "Title of tools/git-undo",
+                    note: None,
+                },
+            ),
+            at: Some(
+                "2 of 3",
+            ),
+            prev: Some(
+                1,
+            ),
+            next: Some(
+                3,
+            ),
+            last: 3,
+        },
+    ),
+    "Pair: on · 2 looks, about 1400 tokens",
+)

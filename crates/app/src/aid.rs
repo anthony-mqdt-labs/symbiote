@@ -192,9 +192,11 @@ pub enum DrawerTab {
     Help,
     Practice,
     Probe,
+    /// The reference library (`reference.rs`); it has no cards either.
+    Reference,
 }
 
-pub const TABS: [DrawerTab; 4] = [DrawerTab::Map, DrawerTab::Help, DrawerTab::Practice, DrawerTab::Probe];
+pub const TABS: [DrawerTab; 5] = [DrawerTab::Map, DrawerTab::Help, DrawerTab::Practice, DrawerTab::Probe, DrawerTab::Reference];
 
 impl DrawerTab {
     pub fn label(self) -> &'static str {
@@ -203,6 +205,7 @@ impl DrawerTab {
             DrawerTab::Help => "Help",
             DrawerTab::Practice => "Practice",
             DrawerTab::Probe => "Probe",
+            DrawerTab::Reference => "Reference",
         }
     }
 }
@@ -228,8 +231,8 @@ pub struct Drawer {
     pub active: DrawerTab,
     /// The body is showing. Collapsed by default: only the tab bar takes terminal rows.
     pub expanded: bool,
-    shown: [Option<String>; 4],
-    unread: [bool; 4],
+    shown: [Option<String>; TABS.len()],
+    unread: [bool; TABS.len()],
 }
 
 impl Drawer {
@@ -293,7 +296,7 @@ mod tests {
 
     /// Every flag off (the default now has the map on).
     fn all_off() -> Config {
-        Config { flags: symbiote_core::model::Flags { generative_aids: false, architecture_map: false, education: false, probe_on_save: false }, ..Default::default() }
+        Config { flags: symbiote_core::model::Flags { generative_aids: false, architecture_map: false, education: false, probe_on_save: false, pair_mode: false }, ..Default::default() }
     }
 
     fn ids(a: &Aids) -> Vec<&str> {

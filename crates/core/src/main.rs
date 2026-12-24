@@ -7,12 +7,13 @@ use std::process::{Command, ExitCode, Stdio};
 use symbiote_core::daemon::{self, resolve_root, send_once};
 use symbiote_core::model::{ClientMsg, ControlOp, UiMsg};
 use symbiote_core::util::{init_log, log, now_ms};
-use symbiote_core::{capstone, challenge, track, verify};
+use symbiote_core::{capstone, challenge, reference, track, verify};
 
 const USAGE: &str = "usage:
   symbiote daemon [--root DIR]
   symbiote emit cmd_end --exit N --duration MS [--pipestatus a,b] -- CMD...
   symbiote run -- CMD...            run through a pipe, report output to the daemon
+  symbiote ref [WORDS|PAGE]          look something up in the reference; no words lists it all
   symbiote tracks                   list bundled tracks
   symbiote verify-track <id|all> [--git] [--keep]
   symbiote verify-challenges [id] [--fill]   check the bundled problems; --fill writes missing outputs
@@ -43,8 +44,12 @@ fn main() -> ExitCode {
     init_log(component);
     let started = std::time::Instant::now();
     if sub != "emit" {
-        // The text of a board message is the user's: log the subcommand only.
-        let shown = if sub == "capstone" { 2 } else { 4 };
+        // The text of a board message or a search is the user's: log the subcommand only.
+        let shown = match sub {
+            "capstone" => 2,
+            "ref" => 1,
+            _ => 4,
+        };
         log("info", "process_start", json!({"exe": args[0], "args": args[1..].iter().take(shown).collect::<Vec<_>>(), "ppid": unsafe { libc::getppid() }, "cwd": std::env::current_dir().ok()}));
     }
     let code = match sub {
@@ -64,6 +69,7 @@ fn main() -> ExitCode {
             }
             0
         }
+        "ref" => look_up(&args[2..].join(" ")),
         "verify-track" => verify_tracks(&args),
         "verify-challenges" => {
             let only = args.get(2).filter(|a| !a.starts_with("--"));
@@ -80,6 +86,30 @@ fn main() -> ExitCode {
         log("info", "process_exit", json!({"exit_code": code, "wall_ms": started.elapsed().as_millis() as u64, "peak_rss_bytes": symbiote_core::util::peak_rss_bytes()}));
     }
     ExitCode::from(code)
+}
+
+/// `symbiote ref select`: the best page as Markdown, and what else fits. Works without the app.
+fn look_up(query: &str) -> u8 {
+    let lib = reference::library();
+    if query.trim().is_empty() {
+        for s in &lib.shelves {
+            println!("{} · {}", s.title, s.about);
+            s.pages.iter().for_each(|p| println!("  {:<24} {}", p.id, p.title));
+        }
+        return u8::from(lib.shelves.is_empty());
+    }
+    let hits = lib.page(query.trim()).map(|p| vec![p]).unwrap_or_else(|| lib.search(query, None, 6));
+    let Some((best, rest)) = hits.split_first() else {
+        eprintln!("nothing about that in the reference");
+        return 1;
+    };
+    println!("# {}\n\n{}\n", best.title, best.shown());
+    best.docs.iter().for_each(|(t, u)| println!("{t}: {u}"));
+    if !rest.is_empty() {
+        println!("\nAlso:");
+        rest.iter().for_each(|p| println!("  symbiote ref {:<22} {}", p.id, p.title));
+    }
+    0
 }
 
 /// Hot path from zsh precmd: one connect, one write, silent on failure.

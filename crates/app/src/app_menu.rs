@@ -18,6 +18,7 @@ actions!(
         OpenCourses,
         OpenCapstone,
         OpenChallenges,
+        SearchReference,
         Hide,
         HideOthers,
         ShowAll,
@@ -49,6 +50,7 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-j", ToggleDrawer, None),
+        KeyBinding::new("cmd-/", SearchReference, None),
         KeyBinding::new("cmd-c", Copy, Some("Terminal")),
         KeyBinding::new("cmd-v", Paste, Some("Terminal")),
         KeyBinding::new("cmd-k", ClearTerminal, Some("Terminal")),
@@ -94,6 +96,7 @@ pub fn install(cx: &mut App) {
                 MenuItem::action("Courses…", OpenCourses),
                 MenuItem::action("Capstone…", OpenCapstone),
                 MenuItem::action("Challenges…", OpenChallenges),
+                MenuItem::action("Search Reference", SearchReference),
                 MenuItem::action("Toggle Drawer", ToggleDrawer),
                 MenuItem::separator(),
                 // Enabled while the map card has the keyboard (after a click on it).

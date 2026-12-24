@@ -221,6 +221,45 @@ With these commands an agent can't mark a step done or write as you. Anyone who 
 so read a check's command before you run it. A project started before this version has no board until
 you press **Create CAPSTONE.md**.
 
+## Reference
+
+Short, example-first pages for the moment you are stuck, so you don't have to leave the app: Go, Rust
+and TypeScript, everyday tools, APIs, networking, operating systems, data, computer science, and
+**Craft**, the things people usually learn only from experience. Every page links to the official
+documentation when you want the whole story. It all works offline.
+
+You rarely need to go looking:
+
+- **You'll need** in the task card lists up to three pages for the lesson you are on.
+- **Explain** appears under a failing probe when Symbiote recognises the message. It says in one
+  sentence what the message means and opens the page about it.
+- **⌘/** opens the **Reference** tab under the terminal with the cursor in its search field. Type what
+  you would ask a colleague ("undo last commit", "undefined", "port in use"); the best page shows as you
+  type. Esc clears the search, and Esc again returns you to the terminal. ⌘/ again closes the tab.
+
+**Reference** in the header and **View ▸ Search Reference** do the same as ⌘/. Pick a topic on the left
+to see its contents. **Open large** shows the same page in a window.
+
+With an assistant connected, **Ask the assistant** under the search sends your words as a question. The
+matching pages go with it, so the answer starts from them; it appears in the Focus pane as usual.
+
+In the terminal: `"$SYMBIOTE_BIN" ref select` prints the best page, and `"$SYMBIOTE_BIN" ref` lists them.
+
+## Pair mode
+
+Off by default. Click **Pair: off** under the Focus input, or use Settings ▸ Features. Symbiote then
+follows your steps like a colleague beside you, and leaves a short note under the task when one is worth
+making. Most of the time it says nothing. A note never opens anything or takes the keyboard; **×** puts
+it away.
+
+- **Tips** need no assistant: a risky command (`git push --force`, `rm -rf` with a variable), the same
+  failure three times, a long command you keep retyping.
+- **Assistant** notes need one connected. It is asked only after you have saved real changes and then
+  paused for 20 seconds, at most once every 90 seconds and 15 times an hour. The line under the input
+  shows how often it has looked and roughly how many tokens that took.
+
+What an assistant is sent is under Privacy. Notes can be wrong, like anything a model writes.
+
 ## Challenges
 
 Interview problems by topic, for the fundamentals your course doesn't stop to explain. Open the window
@@ -291,6 +330,7 @@ generative_aids = true    # assistant cards (Tier 1 only)
 architecture_map = true   # Show map (on by default; set false to hide it)
 education = true          # Practice, /drill and /diagram (on by default)
 probe_on_save = false     # run the probe when a lesson file is saved (off by default)
+pair_mode = false         # short comments on your steps (off by default)
 ```
 
 Change them by editing this file; only the operator should do so.
@@ -335,3 +375,11 @@ files, the latest failure output, and your glossary terms — including the map-
 never sends file contents. In the challenges folder it is the open problem, your solution file and
 the last result instead, with the failing case if one is on screen. The other hidden
 cases are never sent.
+
+Questions, hints and explanations also carry the reference pages that match; those come with the app.
+
+With **Pair mode** on, each look sends the goal, what changed in your source files (at most about 3,000
+characters), the last probe error, the first words of recent commands with their exit codes, and its own
+earlier notes. Values that look like secrets are removed first, and settings files such as `.env` are
+never read. That removal is a safety net, not a guarantee: don't keep secrets in source code. Whole
+commands, and anything else the terminal printed, are never sent. With Pair mode off, none of this is.

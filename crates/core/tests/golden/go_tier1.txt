@@ -1,5 +1,5 @@
 ## step 0: connect
-  received: capstone×1, config_changed×1, mode×1, push_quiz×1, set_focus×1, track_picker×1, upsert_glossary×1
+  received: capstone×1, config_changed×1, mode×1, pair×1, push_quiz×1, set_focus×1, track_picker×1, upsert_glossary×1
   mode.label = "tier1 · fake-model"
   mode.llm_mode = "tier1_spark"
   mode.offline = false
@@ -36,10 +36,15 @@
   flags.architecture_map = true
   flags.education = true
   flags.generative_aids = true
+  flags.pair_mode = false
   flags.probe_on_save = false
   other.capstone.board = null
+  other.pair.view.looks = 0
+  other.pair.view.notes = []
+  other.pair.view.state = "off"
+  other.pair.view.tokens = 0
 ## step 1: start_track go
-  received: capstone×1, push_quiz×1, set_focus×2, set_tasks×2, upsert_glossary×1
+  received: capstone×1, pair×1, push_quiz×1, set_focus×2, set_tasks×2, upsert_glossary×1
   focus.text = "Check `Number.isInteger(cents)` first."
   tasks.anchor = null
   tasks.capstone = "A job queue with bounded backpressure, race-free shutdown, retries, and hardened input."
@@ -53,6 +58,12 @@
   tasks.practice_topics = ["sentinel-errors"]
   tasks.probe_cmd = "go test -run TestValidate ./queue/"
   tasks.probe_status = "red"
+  tasks.refs[0].id = "go/primer"
+  tasks.refs[0].title = "Go in one page, from TypeScript"
+  tasks.refs[1].id = "go/errors"
+  tasks.refs[1].title = "Errors as values"
+  tasks.refs[2].id = "go/modules"
+  tasks.refs[2].title = "Modules, packages and layout"
   tasks.ring = 0
   tasks.ring_name = "anchor"
   tasks.slice_id = "00-anchor"
@@ -200,6 +211,12 @@
   glossary.terms[0].avoid = ["error string","error code"]
   glossary.terms[0].definition = "A package-level error value (var ErrX = errors.New(...)) that callers match with errors.Is."
   glossary.terms[0].term = "Sentinel error"
+  tasks.refs[0].id = <removed>
+  tasks.refs[0].title = <removed>
+  tasks.refs[1].id = <removed>
+  tasks.refs[1].title = <removed>
+  tasks.refs[2].id = <removed>
+  tasks.refs[2].title = <removed>
 ## step 9: quiz_answer 0
   received: quiz_result×1, set_tasks×1
   tasks.steps[3].done = true
@@ -208,13 +225,19 @@
   quiz_result.explanation = "%w records the wrapped error; errors.Is unwraps the chain until it finds an equal value."
   quiz_result.quiz_id = "00-anchor:drill"
 ## step 10: advance
-  received: push_quiz×2, set_focus×2, set_tasks×2, upsert_glossary×1
+  received: pair×1, push_quiz×2, set_focus×2, set_tasks×2, upsert_glossary×1
   tasks.goal = "Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity"
-  tasks.lesson = "select {\ncase ch <- v:      // room in the buffer: sent\n    return nil\ndefault:           // buffer full: don't wait\n    return ErrFull\n}\nlen(ch) is the number of buffered elements right now.\n"
+  tasks.lesson = "select {\ncase ch <- v:      // room in the buffer: sent (note the colon)\n    return nil\ndefault:           // buffer full: don't wait\n    return ErrFull\n}\nch and v are stand-ins: use your queue's channel field and the parameter.\nlen(ch) is the number of buffered elements right now.\n"
   tasks.notice = "Slice 00-anchor done ✓ — next: Bounded queue: TryEnqueue never blocks and returns ErrFull at capacity"
   tasks.practice_topics = ["backpressure","select-default","sentinel-errors"]
   tasks.probe_cmd = "go test -race -run TestEnqueue ./queue/"
   tasks.probe_status = "red"
+  tasks.refs[0].id = "go/select"
+  tasks.refs[0].title = "select: wait for whichever comes first"
+  tasks.refs[1].id = "go/switch-select"
+  tasks.refs[1].title = "switch, select and case syntax"
+  tasks.refs[2].id = "go/channels"
+  tasks.refs[2].title = "Channels"
   tasks.ring = 1
   tasks.ring_name = "tracer-bullets"
   tasks.slice_id = "01-bounded-enqueue"

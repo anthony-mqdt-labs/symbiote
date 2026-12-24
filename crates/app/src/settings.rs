@@ -25,6 +25,7 @@ pub fn summary(cfg: &Config) -> Vec<(String, String)> {
         ("Architecture map".into(), on(cfg.flags.architecture_map)),
         ("Education".into(), on(cfg.flags.education)),
         ("Run probe on save".into(), on(cfg.flags.probe_on_save)),
+        ("Pair mode".into(), on(cfg.flags.pair_mode)),
     ]
 }
 
@@ -35,6 +36,7 @@ pub fn flag_key(label: &str) -> Option<&'static str> {
         "Architecture map" => Some("architecture_map"),
         "Education" => Some("education"),
         "Run probe on save" => Some("probe_on_save"),
+        "Pair mode" => Some("pair_mode"),
         _ => None,
     }
 }
@@ -46,6 +48,7 @@ pub fn flag_detail(key: &str) -> &'static str {
         "architecture_map" => "The Map tab and Show map: a diagram of the project.",
         "education" => "Practice drills, /drill and /diagram.",
         "probe_on_save" => "Saving a lesson file runs the probe in the background.",
+        "pair_mode" => "Short comments on your steps when they are worth it. A connected assistant is sent your code changes and the last probe error now and then, nothing else from the terminal.",
         _ => "",
     }
 }
@@ -208,7 +211,7 @@ mod tests {
     #[test]
     fn every_flag_row_is_a_writable_toggle() {
         let keys: Vec<_> = summary(&Config::default()).iter().filter_map(|(l, _)| flag_key(l)).collect();
-        assert_eq!(keys.len(), 4);
+        assert_eq!(keys.len(), 5);
         for k in keys {
             assert!(symbiote_core::config::flag_edit("", k, false).is_ok(), "{k}");
             assert!(!flag_detail(k).is_empty(), "{k}");

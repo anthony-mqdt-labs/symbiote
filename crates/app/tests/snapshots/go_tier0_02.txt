@@ -23,6 +23,7 @@ Screen {
                 stderr_pointer: Some(
                     "validate_test.go:21: Validate(\"\") = <nil>, want job: missing id\n--- FAIL: TestValidate (<t>)\n--- FAIL: TestValidate/empty (<t>)\n--- FAIL: TestValidate/whitespace (<t>)",
                 ),
+                explain: None,
             },
             anchor: None,
             slice: Some(
@@ -89,6 +90,23 @@ Screen {
             notice: None,
             quiz_pointer: None,
             reviews: None,
+            needs: [
+                RefLink {
+                    id: "go/primer",
+                    title: "Go in one page, from TypeScript",
+                    note: None,
+                },
+                RefLink {
+                    id: "go/errors",
+                    title: "Errors as values",
+                    note: None,
+                },
+                RefLink {
+                    id: "go/modules",
+                    title: "Modules, packages and layout",
+                    note: None,
+                },
+            ],
         },
     ),
     quiz: None,
@@ -118,6 +136,13 @@ Screen {
             TabView {
                 tab: Probe,
                 label: "Probe",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Reference,
+                label: "Reference",
                 open: false,
                 unread: false,
                 count: 0,

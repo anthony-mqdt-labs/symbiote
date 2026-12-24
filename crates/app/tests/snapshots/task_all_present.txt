@@ -15,6 +15,7 @@ Some(
             stderr_pointer: Some(
                 "retry_test.go:14: got 0 retries\nwant 3",
             ),
+            explain: None,
         },
         anchor: Some(
             [
@@ -100,5 +101,6 @@ Some(
         reviews: Some(
             "2 reviews due · 1 misconception to revisit",
         ),
+        needs: [],
     },
 )

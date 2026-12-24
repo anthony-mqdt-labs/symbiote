@@ -19,6 +19,7 @@
                 stderr_pointer: Some(
                     "1 of 10 cases passed · try 3\ninput:\n2\n5 5\nexpected: 10\nyours: 5",
                 ),
+                explain: None,
             },
             submit: Button {
                 id: "submit",

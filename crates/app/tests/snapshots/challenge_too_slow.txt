@@ -19,6 +19,7 @@
                 stderr_pointer: Some(
                     "1 of 10 cases passed",
                 ),
+                explain: None,
             },
             submit: Button {
                 id: "submit",

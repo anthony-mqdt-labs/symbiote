@@ -41,8 +41,8 @@ macro_rules! names {
 }
 
 fn type_names() -> Vec<&'static str> {
-    let groups: [&[&str]; 42] = [
-        names!(enum UiMsg { Mode, SetFocus, SetTasks, UpsertGlossary, PushQuiz, QuizResult, ConnectionStatus, TrackPicker, ConfigChanged, ControlResult, PushAid, Capstone, Challenge }),
+    let groups: [&[&str]; 46] = [
+        names!(enum UiMsg { Mode, SetFocus, SetTasks, UpsertGlossary, PushQuiz, QuizResult, ConnectionStatus, TrackPicker, ConfigChanged, ControlResult, PushAid, Capstone, Challenge, Pair }),
         names!(variant UiMsg::Mode { llm_mode, offline, label, reason }),
         names!(variant UiMsg::SetFocus { text, busy }),
         names!(variant UiMsg::PushQuiz { quiz }),
@@ -52,7 +52,7 @@ fn type_names() -> Vec<&'static str> {
         names!(variant UiMsg::ConfigChanged { config }),
         names!(variant UiMsg::ControlResult { req_id, ok, error, config }),
         names!(variant UiMsg::PushAid { aid }),
-        names!(struct TasksView { capstone, ring, ring_name, slice_id, goal, target_files, probe_cmd, probe_status, static_checks, steps, due_items, open_misconceptions, hint, stderr_pointer, lesson, anchor, notice, lsp_errors, sandboxed, practice_topics, related }),
+        names!(struct TasksView { capstone, ring, ring_name, slice_id, goal, target_files, probe_cmd, probe_status, static_checks, steps, due_items, open_misconceptions, hint, stderr_pointer, lesson, anchor, notice, lsp_errors, sandboxed, practice_topics, related, refs, explain }),
         names!(struct Step { text, done }),
         names!(struct CheckStatus { cmd, status, output_head }),
         names!(struct GlossaryView { terms, trigger_words, say_this_not_that, story }),
@@ -65,7 +65,7 @@ fn type_names() -> Vec<&'static str> {
         names!(struct Quiz { question, options, answer_index, explanation }),
         names!(enum ClientMsg { Hello, CmdEnd, Input, QuizAnswer, RunProbe, StartTrack, Advance, LspDiag, Control, ShowMap, Practice, Capstone, Challenge }),
         names!(variant ClientMsg::Practice { topic }),
-        names!(struct Flags { generative_aids, architecture_map, education, probe_on_save }),
+        names!(struct Flags { generative_aids, architecture_map, education, probe_on_save, pair_mode }),
         names!(struct Progress { track, title, goal, at, of, done }),
         names!(struct Course { brief, title, archived }),
         names!(variant UiMsg::Capstone { board }),
@@ -84,6 +84,10 @@ fn type_names() -> Vec<&'static str> {
         names!(struct TimedTest { problems, minutes_left }),
         names!(struct TestItem { id, title, passed }),
         names!(struct ChallengeRef { id, title }),
+        names!(struct RefLink { id, title, note }),
+        names!(variant UiMsg::Pair { view }),
+        names!(struct PairView { state, notes, looks, tokens }),
+        names!(struct PairNote { id, by, text, page }),
     ];
     groups.concat()
 }
@@ -320,6 +324,24 @@ pub(crate) const CATALOGUE: &[Entry] = &[
     e("Flags.architecture_map", "Settings", "\"Architecture map\" toggle (Settings ▸ Features); gates \"Show map\"", Wired(&["(\"Architecture map\".into()", "if flags.architecture_map {"])),
     e("Flags.education", "Settings", "\"Education\" toggle (Settings ▸ Features); gates \"Practice\"", Wired(&["(\"Education\".into()", "flags.education && has_slice"])),
     e("Flags.probe_on_save", "Settings", "\"Run probe on save\" toggle (Settings ▸ Features), off by default; the daemon then runs the probe when a lesson file is saved", Wired(&["(\"Run probe on save\".into()"])),
+    e("Flags.pair_mode", "Settings", "\"Pair mode\" toggle (Settings ▸ Features), off by default; also \"Pair: off\" under the Focus input", Wired(&["(\"Pair mode\".into()", "this.write_flag(\"pair_mode\", !on)"])),
+    // ── Reference ──
+    e("TasksView.refs", "Reference", "\"You'll need\" buttons in the task card, and \"For this lesson\" at the top of the Reference tab (header link, ⌘/ or View ▸ Search Reference; \"Open large\" makes it a window). They open the page beside the terminal", Wired(&["needs: t.refs.clone()", "child(\"You'll need\")", "Row::Heading(\"For this lesson\".into())", "MenuItem::action(\"Search Reference\", SearchReference)"])),
+    e("TasksView.explain", "Reference", "Under the band's error excerpt: what the message means in one sentence, and \"Explain\", which opens the page", Wired(&["explain: t.explain.clone()", "if let Some(e) = &band.explain"])),
+    e("RefLink.id", "Reference", "The page a link opens", Wired(&["let page = l.id.clone()"])),
+    e("RefLink.title", "Reference", "The link's words", Wired(&["button(id, l.title.clone(), TEXT)"])),
+    e("RefLink.note", "Reference", "The sentence beside \"Explain\"", Wired(&["e.note.clone().unwrap_or_default()"])),
+    // ── Pair mode ──
+    e("UiMsg.Pair", "Pair mode", "A small card under the task with the newest note; it waits there, never takes the keyboard and never opens anything", Wired(&["UiMsg::Pair { view }", ".children(self.pair_card(cx))"])),
+    e("UiMsg.Pair.view", "Pair mode", "Kept whole; dismissing (×) is local to the app", Wired(&["self.pair = view", "this.s.pair_read = last"])),
+    e("PairView.state", "Pair mode", "Words after \"Pair: on\" under the Focus input: watching, built-in tips only, quiet in this folder", Wired(&["match self.pair.state.as_str()", ".child(self.pair_switch(cx))"])),
+    e("PairView.notes", "Pair mode", "‹ › between the notes that weren't dismissed", Wired(&["self.pair.notes.iter()", "\"pair-prev\""])),
+    e("PairView.looks", "Pair mode", "\"3 looks, about 2400 tokens\" under the Focus input", Wired(&["self.pair.looks > 0"])),
+    e("PairView.tokens", "Pair mode", "The same line", Wired(&["self.pair.tokens)"])),
+    e("PairNote.id", "Pair mode", "Which note is shown and which were dismissed", Wired(&["n.id > self.pair_read"])),
+    e("PairNote.by", "Pair mode", "\"Assistant\" (its colour) or \"Tip\" (built in)", Wired(&["n.by == \"assistant\""])),
+    e("PairNote.text", "Pair mode", "The note", Wired(&["crate::markdown::render(&n.text"])),
+    e("PairNote.page", "Pair mode", "A button to the reference page about it", Wired(&["self.page_link(\"pair-page\""])),
     // ── Not in the UI ──
     e("ClientMsg.Hello", "Connection", "Sent automatically on (re)connect", Wired(&["ClientMsg::Hello { role: \"ui\".into() }"])),
     e("ClientMsg.CmdEnd", "Terminal", "Probe/terminal results", Internal("sent by the zsh precmd hook / `symbiote run`, not the app")),

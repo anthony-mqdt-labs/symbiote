@@ -6,10 +6,14 @@ verified, open product decisions) belong in [STATUS.md](STATUS.md); plans in
 [ROADMAP.md](ROADMAP.md), [docs/UX-EPIC-PREP.md](docs/UX-EPIC-PREP.md) and
 [docs/UX-ROADMAP-MODES.md](docs/UX-ROADMAP-MODES.md).
 
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-23
 
 ## Where things stand
 
+- **Reference and pair mode** (2026-12-23, on `main`, not released):
+  see `docs/USER-GUIDE.md` "Reference" and "Pair mode"; writing pages: `docs/COURSE-AUTHORING.md`.
+  - **Not seen on screen**, and no real model has written a pair note or used the pages.
+  - Search is by keyword, on purpose: 141 pages don't need embeddings. Revisit if real searches miss.
 - **Challenges** (2026-12-21, on `main` as 0.14.0, not released): an offline library of
   interview problems (4 topics, 12 problems, four languages, timed test), and with an assistant new
   problems that must prove themselves first, and "Defend it". Design:

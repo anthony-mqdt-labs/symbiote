@@ -2,6 +2,7 @@
 //! sockets, the file watcher, probes, gates, and LLM calls feed it `Msg`s.
 
 mod challenges;
+mod pair;
 
 use crate::capstone;
 use crate::challenge;
@@ -9,6 +10,7 @@ use crate::config;
 use crate::control::{self, Live, Outcome};
 use crate::llm::{self, LlmConfig, LlmError};
 use crate::model::*;
+use crate::reference;
 use crate::srs;
 use crate::store::Store;
 use crate::track::{self, Track};
@@ -46,6 +48,8 @@ fn warmup_budget() -> Duration {
     )
 }
 const MAX_LINE: u64 = 256 * 1024;
+/// Reference text added to one question: about 900 tokens.
+const REFERENCE_BYTES: usize = 3600;
 /// Green within this many probe runs, with no stall, counts as fluent enough for an interview question.
 const FLUENT_PROBE_RUNS: u32 = 3;
 /// Slice-advance notice marker: "Slice <id> done ✓ — next: <goal>".
@@ -158,6 +162,8 @@ pub enum LlmKind {
     Board { on: Option<String> },
     /// A new challenge, as JSON with its own proof.
     MakeChallenge(MakeAsk),
+    /// Pair mode looked at the latest edits (`pair.rs`).
+    Pair,
 }
 
 pub struct Daemon {
@@ -238,6 +244,7 @@ pub struct Daemon {
     board_sent: Option<CapstoneView>,
     /// Set when this daemon serves the challenges folder; there is no track then.
     ch: Option<challenges::Session>,
+    pair: pair::Pair,
 }
 
 // ── process entry ──────────────────────────────────────────────────────────
@@ -488,6 +495,7 @@ impl Daemon {
             board_error: None,
             board_sent: None,
             ch,
+            pair: pair::Pair::default(),
         }
     }
 
@@ -506,6 +514,7 @@ impl Daemon {
             Err(e) => log("warn", "config_rejected", json!({"path": path, "error": e})),
         }
         self.config_path = path;
+        self.pair_restart();
     }
 
     pub fn config(&self) -> &Config {
@@ -575,6 +584,7 @@ impl Daemon {
             Msg::FileSaved(path) if path == capstone::FILE => self.push_capstone(),
             Msg::FileSaved(path) => {
                 self.dirty = true;
+                self.pair_saved(&path);
                 let churn = self.last_probe_at.elapsed().as_secs();
                 self.stream(json!({"event": "file_saved", "path": path, "churn_sec": churn}));
                 if self.probes_on_save(&path) {
@@ -617,6 +627,7 @@ impl Daemon {
             ClientMsg::CmdEnd { cmd, exit_code, duration_ms, pipestatus, output_head } => {
                 self.stream(json!({"event": "cmd_end", "source": "zsh", "cmd": cmd, "exit_code": exit_code, "pipestatus": pipestatus, "duration_ms": duration_ms}));
                 self.on_capstone_check(cmd.trim(), exit_code);
+                self.pair_cmd(&cmd, exit_code);
                 if self.is_probe_like(&cmd) {
                     match output_head {
                         // `symbiote run` already captured output through a pipe.
@@ -757,6 +768,9 @@ impl Daemon {
         self.send_to(id, &reply);
         if self.live.effective != before {
             self.apply_runtime_config();
+            if self.live.effective.flags.pair_mode != before.flags.pair_mode {
+                self.pair_restart();
+            }
             self.push_config();
         }
     }
@@ -998,6 +1012,9 @@ impl Daemon {
                 log("info", "config_reloaded", json!({"path": self.config_path, "flags": self.live.effective.flags}));
                 if self.live.effective != before {
                     self.apply_runtime_config();
+                    if self.live.effective.flags.pair_mode != before.flags.pair_mode {
+                        self.pair_restart();
+                    }
                     self.push_config();
                 }
             }
@@ -1109,6 +1126,7 @@ impl Daemon {
         self.push_quiz();
         self.board_sent = None; // a client that just connected has no board yet
         self.push_capstone();
+        self.push_pair();
         // A freshly launched app replays the answer with the quiz, so it cannot be answered twice.
         let replay = self.st.last_quiz_result.clone().filter(|r| self.quiz.as_ref().is_some_and(|q| q.id == r.quiz_id));
         if let Some(r) = replay {
@@ -1161,7 +1179,20 @@ impl Daemon {
             sandboxed: self.is_jit(),
             practice_topics: self.practice_topics(),
             related: self.related_challenges(),
+            refs: if self.st.slice_complete { vec![] } else { self.lesson_refs() },
+            explain: self.excerpt.as_deref().and_then(|e| reference::library().explain(e)),
         }
+    }
+
+    /// The pages this lesson needs. A model-written lesson has no list, so its own words pick them.
+    fn lesson_refs(&self) -> Vec<RefLink> {
+        let (Some(s), Some(track)) = (self.slice(), self.st.track.as_deref()) else { return vec![] };
+        let lib = reference::library();
+        let listed = lib.for_lesson(track, &s.id);
+        if !listed.is_empty() {
+            return listed;
+        }
+        lib.search(&s.concepts.join(" "), None, 3).into_iter().map(|p| p.link(None)).collect()
     }
 
     pub fn glossary_view(&self) -> GlossaryView {
@@ -1230,6 +1261,7 @@ impl Daemon {
 
     fn on_tick(&mut self) -> bool {
         self.challenge_tick();
+        self.pair_tick();
         self.reload_config_if_changed();
         if !self.tier1() && self.last_health.elapsed() >= RECOVERY_PROBE {
             self.last_health = Instant::now();
@@ -1503,6 +1535,7 @@ impl Daemon {
         self.last_probe_at = Instant::now();
         self.save();
         self.save_blueprint();
+        self.pair_restart();
         log("info", "slice_materialized", json!({"slice_id": id, "ring": slice.ring}));
         self.offer_review();
         self.push_tasks();
@@ -1550,6 +1583,7 @@ impl Daemon {
             return;
         }
         self.probe_running = false;
+        self.pair_ran();
         if self.st.probe_cmd.as_deref() != Some(r.cmd.as_str()) {
             return self.push_tasks(); // finished after a slice change
         }
@@ -1932,6 +1966,26 @@ impl Daemon {
         })
     }
 
+    /// The reference pages that fit what is being asked, so an answer rests on them and can name
+    /// one to read. A question is searched as it is; a hint is about the current red.
+    fn reference_context(&self, kind: &LlmKind, prompt: &str) -> String {
+        let red = self.excerpt.as_deref().unwrap_or("");
+        let query = match kind {
+            LlmKind::Answer => prompt.to_string(),
+            LlmKind::Mentor | LlmKind::Hint | LlmKind::WaitWhat => match reference::library().explain(red) {
+                Some(page) => page.title,
+                None => self.slice().map(|s| s.concepts.join(" ")).unwrap_or_default(),
+            },
+            _ => return String::new(),
+        };
+        let near = self.st.track.as_deref().and_then(reference::shelf_of_track);
+        let pages = reference::grounding(&query, near, REFERENCE_BYTES);
+        if pages.is_empty() {
+            return String::new();
+        }
+        format!("\n\n## Reference pages (JSON)\nFrom the app's own reference, found by search, so they may not fit. Where they do, trust them over memory and tell the learner which one to open, by title. The slice rules above still hold.\n{}", Value::Array(pages))
+    }
+
     fn ask(&mut self, kind: LlmKind, prompt: String) {
         if !self.tier1() {
             return;
@@ -1950,6 +2004,7 @@ impl Daemon {
             rule.push_str(&format!("\n\n{NO_SOLUTION_RULE}"));
         }
         rule.push_str(self.challenge_rule());
+        rule.push_str(&self.reference_context(&kind, &prompt));
         let system = format!("{}{addendum}{rule}\n\n## Live context (JSON)\n{}", llm::system_prompt(), self.context());
         let request_id = format!("{}-{}", crate::util::session_id(), now_ms());
         let budget = if matches!(kind, LlmKind::JitTrack { .. } | LlmKind::JitNext { .. } | LlmKind::MakeChallenge(_)) { llm::compile_budget_with(self.live.effective.llm.compile_timeout_s) } else { llm::CHAT };
@@ -1974,6 +2029,9 @@ impl Daemon {
         }
         if matches!(kind, LlmKind::Board { .. }) {
             self.board_pending = false;
+        }
+        if matches!(kind, LlmKind::Pair) {
+            return self.on_pair_reply(epoch == self.epoch, result);
         }
         if let LlmKind::MakeChallenge(ask) = kind {
             return self.on_made_reply(ask, (epoch == self.epoch).then_some(result));

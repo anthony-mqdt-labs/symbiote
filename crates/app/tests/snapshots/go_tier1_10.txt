@@ -21,6 +21,7 @@ Screen {
                     enabled: true,
                 },
                 stderr_pointer: None,
+                explain: None,
             },
             anchor: None,
             slice: Some(
@@ -89,6 +90,23 @@ Screen {
             ),
             quiz_pointer: None,
             reviews: None,
+            needs: [
+                RefLink {
+                    id: "go/select",
+                    title: "select: wait for whichever comes first",
+                    note: None,
+                },
+                RefLink {
+                    id: "go/switch-select",
+                    title: "switch, select and case syntax",
+                    note: None,
+                },
+                RefLink {
+                    id: "go/channels",
+                    title: "Channels",
+                    note: None,
+                },
+            ],
         },
     ),
     quiz: None,
@@ -118,6 +136,13 @@ Screen {
             TabView {
                 tab: Probe,
                 label: "Probe",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Reference,
+                label: "Reference",
                 open: false,
                 unread: false,
                 count: 0,
