@@ -124,12 +124,13 @@ fn head(cmd: &str) -> String {
 fn private(text: &str) -> bool {
     static NAMED: OnceLock<Regex> = OnceLock::new();
     static LONG: OnceLock<Regex> = OnceLock::new();
-    let named = re(&NAMED, r#"(?i)api[_-]?key|(?:private|access|signing|encryption)[_ -]?key|secret|token|passw|passphrase|\bpwd|_pwd|credential|authorization|\bbearer\s|://[^\s"'`/@]*:[^\s"'`]*@|\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[a-z]|akia|glpat)[-_]?[a-z0-9_-]{12,}|\beyj[\w-]{10,}\."#);
-    let long = re(&LONG, r"[A-Za-z0-9+/_-]{32,}");
-    // Long names and import paths are words; keys mix cases and digits, or are plain hex.
+    let named = re(&NAMED, r#"(?i)api[_-]?key|(?:private|access|signing|encryption)[_ -]?key|secret|token|passw|passphrase|pwd|credential|authorization|\bbearer\s|\bbasic\s+[a-z0-9+/=_-]{8,}|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|://[^\s"'`/@]*:[^\s"'`]*@|\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[a-z]|akia|glpat)[-_]?[a-z0-9_-]{12,}|\beyj[\w-]{10,}\."#);
+    let long = re(&LONG, r"[A-Za-z0-9+/_-]{20,}");
+    // Long names and import paths are words; keys mix digits into one long run.
     let key = |w: &str| {
         let has = |f: fn(&char) -> bool| w.chars().any(|c| f(&c));
-        has(char::is_ascii_digit) && (has(char::is_ascii_uppercase) && has(char::is_ascii_lowercase) || w.chars().all(|c| c.is_ascii_hexdigit()))
+        let mixed = w.len() >= 32 && has(char::is_ascii_digit) && has(char::is_ascii_uppercase) && has(char::is_ascii_lowercase);
+        mixed || w.split(['-', '_', '/']).any(|run| run.len() >= 20 && run.chars().filter(char::is_ascii_digit).count() >= 2)
     };
     named.is_match(text) || long.find_iter(text).any(|m| key(m.as_str()))
 }
@@ -489,6 +490,11 @@ mod tests {
         for text in [
             r#"apiKey := "abcd""#,
             "export DB_PASSWORD=hunter",
+            "dbPwd := \"hunter\"",
+            "h := \"Basic aHVudGVyOmh1bnRlcg==\"",
+            "id := \"0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f\"",
+            "k := \"q7w8e9r0t1y2u3i4o5p6\"",
+            "k := \"MFRGGZDFMZTWQ2LKNNWG23TP\"",
             "// don't commit the token\nconst x = 'hunter'",
             "passwords := []string{\n    \"one\", // :)\n    \"hunter\",\n}",
             r#"connect("postgres://me:hunter@db/jobs")"#,
