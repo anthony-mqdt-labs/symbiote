@@ -195,7 +195,7 @@ pub fn fake_llm_counting(up: Arc<AtomicBool>, drills: Arc<AtomicUsize>) -> Strin
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":notes}}],"usage":{"completion_tokens":20}}).to_string())
             } else if text.contains("You are a senior engineer pairing") {
                 // Says what it was sent, so a test can check it from the note.
-                let private = ["hunter22", "env-file-value", "sekrit-arg"].iter().any(|w| text.contains(w));
+                let private = ["hunter22", "env-file-value", "sekrit-arg", "mistypedpass"].iter().any(|w| text.contains(w));
                 let note = format!("Saw the change: {}. Saw private text: {private}.\npage: go/select", text.contains("func Halve"));
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":note}}],"usage":{"completion_tokens":20}}).to_string())
             } else if text.contains("aid-demo") {

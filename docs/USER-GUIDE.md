@@ -379,7 +379,7 @@ cases are never sent.
 Questions, hints and explanations also carry the reference pages that match; those come with the app.
 
 With **Pair mode** on, each look sends the goal, what changed in your source files (at most about 3,000
-characters), the last probe error, the first words of recent commands with their exit codes, and its own
+characters), the last probe error, the names of well-known programs you ran (`git push`) with their exit codes, and its own
 earlier notes. Values that look like secrets are removed first, and settings files such as `.env` are
 never read. That removal is a safety net, not a guarantee: don't keep secrets in source code. Whole
 commands, and anything else the terminal printed, are never sent. With Pair mode off, none of this is.

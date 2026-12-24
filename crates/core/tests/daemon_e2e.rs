@@ -1105,6 +1105,7 @@ fn pair_mode_looks_at_changes_only_when_on() {
         std::fs::write(root.join(".env"), "TOKEN=env-file-value\n").unwrap();
         std::fs::write(root.join("halve.go"), "package jobs\n\nconst password string = \"hunter22\"\n\nfunc Halve(n int) int {\n\treturn n / 2\n}\n").unwrap();
         emit(root, "curl --user me:sekrit-arg localhost", 1);
+        emit(root, "mistypedpass", 127);
         emit(root, "git push --force", 0);
     }
     let last = |v: &Value| v["view"]["notes"].as_array().and_then(|n| n.last()).cloned().unwrap_or_default();

@@ -6,7 +6,7 @@
 //!   look, at most once in `GAP` and `PER_HOUR` times an hour, and it may answer `PASS`.
 //!
 //! What the assistant gets is built from an allow-list: the goal, a diff of source files with
-//! secret-looking values removed, the last probe error, and the first words of recent commands
+//! secret-looking values removed, the last probe error, and the known programs among recent commands
 //! with their exit codes. Never whole commands, and nothing else the terminal printed.
 
 use super::{beside_target, ignored, Daemon, LlmKind, Msg, NO_SOLUTION_RULE};
@@ -91,19 +91,27 @@ fn tip(cmd: &str, exit: i32) -> Option<Tip> {
         return Some(Tip { id, page, text: text.to_string() });
     }
     if exit == 127 {
-        let name: String = head(cmd).split(' ').next().unwrap_or("").chars().take(30).collect();
-        let what = if name.is_empty() { "That program".to_string() } else { format!("`{name}`") };
-        return Some(Tip { id: "not_found", page: "os/env", text: format!("{what} isn't in any folder your shell looks in. It may be missing, misspelled, or installed where PATH doesn't reach. `which -a` with its name tells you which.") });
+        // Doesn't quote the word: it may be a password typed at the prompt, and the assistant sees earlier notes.
+        return Some(Tip { id: "not_found", page: "os/env", text: "That program isn't in any folder your shell looks in. It may be missing, misspelled, or installed where PATH doesn't reach. `which -a` with its name tells you which.".into() });
     }
     None
 }
 
-/// The program and its subcommand: `git push`. Arguments and `NAME=value` may be private.
+/// Programs whose second word is a subcommand, and others worth naming. Anything else may be a
+/// password typed at the wrong prompt.
+const WITH_SUB: [&str; 15] = ["git", "go", "cargo", "npm", "npx", "pnpm", "yarn", "bun", "deno", "docker", "kubectl", "gh", "brew", "rustup", "symbiote"];
+const PLAIN: [&str; 38] = ["ls", "cd", "cat", "less", "head", "tail", "grep", "rg", "find", "sed", "awk", "echo", "printf", "rm", "cp", "mv", "mkdir", "touch", "chmod", "sudo", "curl", "wget", "ssh", "psql", "mysql", "sqlite3", "redis-cli", "make", "node", "tsc", "python", "python3", "rustc", "gofmt", "vim", "nvim", "code", "kill"];
+
+/// The program and its subcommand: `git push`. Never an argument, or a word that isn't a known program.
 fn head(cmd: &str) -> String {
-    let plain = |w: &&str| w.len() <= 30 && w.chars().all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c));
     let mut words = cmd.split_whitespace().skip_while(|w| w.contains('='));
-    let Some(first) = words.next().filter(plain) else { return String::new() };
-    let first = first.rsplit('/').next().unwrap_or(first);
+    let Some(first) = words.next().map(|w| w.rsplit('/').next().unwrap_or(w)) else { return String::new() };
+    if PLAIN.contains(&first) {
+        return first.to_string();
+    }
+    if !WITH_SUB.contains(&first) {
+        return "(another command)".into();
+    }
     match words.next().filter(|w| w.len() <= 20 && w.chars().all(|c| c.is_ascii_lowercase() || c == '-') && !w.starts_with('-')) {
         Some(sub) => format!("{first} {sub}"),
         None => first.to_string(),
@@ -116,6 +124,8 @@ fn head(cmd: &str) -> String {
 fn redact(text: &str) -> String {
     static BLOCK: OnceLock<Regex> = OnceLock::new();
     static NAME: OnceLock<Regex> = OnceLock::new();
+    static BARE: OnceLock<Regex> = OnceLock::new();
+    static ASSIGNS: OnceLock<Regex> = OnceLock::new();
     static VALUE: OnceLock<Regex> = OnceLock::new();
     static SHAPED: OnceLock<Regex> = OnceLock::new();
     static LONG: OnceLock<Regex> = OnceLock::new();
@@ -124,23 +134,43 @@ fn redact(text: &str) -> String {
     let value = re(&VALUE, r#""(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|`[^`]*(?:`|$)|[\w.+/=-]{12,}"#);
     let shaped = re(&SHAPED, r#"\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[a-z]|AKIA|glpat)[-_]?[A-Za-z0-9_-]{12,}|\beyJ[\w-]{10,}\.[\w-]+\.[\w-]*|(?i:\b(?:bearer|basic)\s+[\w.~+/=-]{8,})|://[^\s"'`/@]*:[^\s"'`]*@"#);
     let long = re(&LONG, r"[A-Za-z0-9+/_-]{32,}=*");
+    // `NAME=value` as shells write it, whatever the value looks like; `$OTHER` is only a name.
+    let bare = re(&BARE, r#"([\w-]=)[^\s=>$"'`][^\s"'`;)]*"#);
+    let assigns = re(&ASSIGNS, r"[^=!<>]=(?:[^=>]|$)|:\s*[\[{(]");
     let mut continues = false;
+    // Brackets a secret's value left open, and the quote of a string that runs over the line's end.
+    let (mut depth, mut quote) = (0i32, None::<&str>);
     let text = block.replace_all(text, "<hidden>");
     let lines: Vec<String> = text
         .split('\n')
         .map(|l| {
-            let secret = continues || name.is_match(l);
+            if let Some(q) = quote {
+                let Some(end) = l.find(q) else { return "<hidden>".to_string() };
+                quote = None;
+                return format!("<hidden>{}", redact(&l[end + q.len()..]));
+            }
+            let named = name.is_match(l);
+            let secret = continues || depth > 0 || named;
+            if secret {
+                quote = ["\"\"\"", "'''", "`", "\"", "'"].into_iter().find(|q| l.replace("\\\"", "").matches(q).count() % 2 == 1);
+            }
             continues = secret && l.trim_end().ends_with(['=', ':', '(', ',']);
             let l = if secret {
-                value.replace_all(l, |c: &Captures| {
+                let l = bare.replace_all(l, "$1<hidden>");
+                value.replace_all(&l, |c: &Captures| {
                     let v = &c[0];
                     // Unquoted is code (`parseAccessToken`) unless it has digits; `""` hides nothing.
                     let keep = if v.starts_with(['"', '\'', '`']) { v.len() <= 2 } else { !v.chars().any(|x| x.is_ascii_digit()) };
-                    if keep { v.to_string() } else { "<hidden>".into() }
+                    if keep { v.to_string() } else { "<hidden>".to_string() }
                 })
+                .into_owned()
             } else {
                 l.into()
             };
+            if depth > 0 || named && assigns.is_match(&l) {
+                let count = |set: &[char]| l.matches(set).count() as i32;
+                depth = (depth + count(&['(', '[', '{']) - count(&[')', ']', '}'])).max(0);
+            }
             let l = shaped.replace_all(&l, "<hidden>");
             long.replace_all(&l, |c: &Captures| {
                 // Long names and paths are words; keys mix in digits.
@@ -492,7 +522,7 @@ mod tests {
         for cmd in ["git push --force-with-lease", "git push -u origin feat", "git reset --soft HEAD~1", "git checkout -b x", "rm -rf node_modules", "rm notes.txt", "chmod +x a.sh", "curl https://example.com | jq .", "TOKEN=$SAVED ./run", "go test ./...", "git commit -m 'force push'"] {
             assert_eq!(tip(cmd, 0).map(|t| t.id), None, "{cmd}");
         }
-        assert!(tip("gofumpt -w .", 127).unwrap().text.starts_with("`gofumpt`"));
+        assert!(!tip("hunter two", 127).unwrap().text.contains("hunter"));
         // Every page a tip names exists.
         for id in ["tools/git-undo", "tools/shell", "os/permissions", "craft/dependencies", "craft/security", "os/env", "craft/errors", "craft/debugging"] {
             assert!(reference::library().page(id).is_some(), "{id}");
@@ -501,7 +531,7 @@ mod tests {
 
     #[test]
     fn nothing_private_reaches_the_prompt() {
-        for (cmd, want) in [("git push origin secret-branch", "git push"), ("API_KEY=abc curl https://x", "curl"), ("mysql -phunter2 db", "mysql"), ("/usr/bin/psql postgres://u:p@h/db", "psql"), ("echo hunter2", "echo"), ("'weird cmd'", "")] {
+        for (cmd, want) in [("git push origin secret-branch", "git push"), ("API_KEY=abc curl https://x", "curl"), ("mysql -phunter2 db", "mysql"), ("/usr/bin/psql postgres://u:p@h/db", "psql"), ("echo hunter2", "echo"), ("'weird cmd'", "(another command)"), ("hunter", "(another command)"), ("hunter two", "(another command)"), ("go test ./...", "go test")] {
             assert_eq!(head(cmd), want, "{cmd}");
         }
         // Fake values, split so that no scanner takes them for real ones.
@@ -514,6 +544,11 @@ mod tests {
             (r#"var dbPassword string = "hun\"ter22""#.to_string(), "ter22"),
             (r#"if password == "hunter22" {"#.to_string(), "hunter22"),
             (r#"req.Header.Set("Authorization", "hunter22")"#.to_string(), "hunter22"),
+            ("export DB_PASSWORD=hunter".to_string(), "hunter"),
+            ("mysql --password=hunter db".to_string(), "hunter"),
+            ("passwords := []string{\n    \"one\", // first\n    \"hunter\",\n}".to_string(), "hunter"),
+            ("const secret = `first\nhunter\nlast`".to_string(), "hunter"),
+            ("TOKEN = \"\"\"\nhunter\n\"\"\"".to_string(), "hunter"),
             ("const token =\n    \"hunter22\"".to_string(), "hunter22"),
             (r#"connect("postgres://me:hunter22@db/jobs")"#.to_string(), "hunter22"),
             ("curl -H 'X: Bearer hunter22hunter'".to_string(), "hunter22"),
@@ -525,7 +560,7 @@ mod tests {
             let r = redact(&text);
             assert!(!r.contains(gone) && r.contains("<hidden>"), "{r}");
         }
-        for code in ["token := parseAccessToken(r)", "if tokens > max {", "case q.jobs <- j:", "import \"github.com/modelcontextprotocol/go-sdk/mcp\"", "func TestEnqueueReturnsErrFullWhenTheQueueIsFull(t *testing.T) {"] {
+        for code in ["token := parseAccessToken(r)", "if tokens > max {", "token := next(r)\nfmt.Println(\"hello\")", "PASS=$DB_PASS", "case q.jobs <- j:", "import \"github.com/modelcontextprotocol/go-sdk/mcp\"", "func TestEnqueueReturnsErrFullWhenTheQueueIsFull(t *testing.T) {"] {
             assert_eq!(redact(code), code);
         }
         for (p, want) in [("queue/queue.go", true), (".env", false), ("a/.secrets/x.go", false), ("config.json", false), ("id.pem", false), ("node_modules/x/a.js", false), ("vendor/a.go", false)] {
