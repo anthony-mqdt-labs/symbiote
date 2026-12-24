@@ -37,6 +37,10 @@ Releases: GitHub, `v0.1.0` to `v0.13.0`.
   in Go, Rust, TypeScript or Python, with a timed test, offline; with an assistant, new problems that
   must pass the same proof before they show, and "Defend it". `crates/core/src/challenge.rs`,
   `daemon/challenges.rs`; design: `docs/superpowers/specs/2026-12-21-challenges-design.md`.
+- **Reference and pair mode** (2026-12-23, on `main`, not released): 141 pages in
+  `reference/`, reached from the lesson, the error message, ⌘/ search or `symbiote ref`, and handed to
+  the assistant with a question. Pair mode (off by default) adds built-in tips and rate-limited assistant
+  notes. `crates/core/src/reference.rs`, `daemon/pair.rs`; app `reference.rs`, `reference_view.rs`.
 - **Recent hardening**: outbound message queueing on socket loss, quiz-answer replay dedupe,
   static-check convergence on greens/saves, real JIT cancel flag, raw-path socket keys,
   graceful startup/PTY failures, 90-second cold-return warmup bound.

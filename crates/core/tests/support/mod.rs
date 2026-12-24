@@ -193,6 +193,11 @@ pub fn fake_llm_counting(up: Arc<AtomicBool>, drills: Arc<AtomicUsize>) -> Strin
             } else if text.contains("Annotate this code map") {
                 let notes = "- validate.go guards the Job contract before enqueue\n- job.go owns the ID invariant";
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":notes}}],"usage":{"completion_tokens":20}}).to_string())
+            } else if text.contains("You are a senior engineer pairing") {
+                // Says what it was sent, so a test can check it from the note.
+                let private = ["hunter22", "env-file-value", "sekrit-arg"].iter().any(|w| text.contains(w));
+                let note = format!("Saw the change: {}. Saw private text: {private}.\npage: go/select", text.contains("func Halve"));
+                ("200 OK", serde_json::json!({"choices":[{"message":{"content":note}}],"usage":{"completion_tokens":20}}).to_string())
             } else if text.contains("aid-demo") {
                 let reply = "Pinned the shape for you.\n\n```symbiote-aid\n{\"id\":\"a9\",\"title\":\"Shape\",\"kind\":\"steps\",\"payload\":[\"guard first\"]}\n```\n";
                 ("200 OK", serde_json::json!({"choices":[{"message":{"content":reply}}],"usage":{"completion_tokens":20}}).to_string())

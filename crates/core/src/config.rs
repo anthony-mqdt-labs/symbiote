@@ -262,6 +262,9 @@ architecture_map = true
 education = true
 # Run the probe each time you save a lesson file (off by default).
 probe_on_save = false
+# Pair mode: short comments on your steps when they are worth it (off by default).
+# With an assistant connected, it is sent your code changes and the last probe error now and then.
+pair_mode = false
 
 # Terminal font (falls back to the built-in font if not installed).
 # [ui]
@@ -376,7 +379,7 @@ pub fn look_edit(text: &str, look: crate::model::Look) -> Result<String, String>
 
 /// The text edit behind `set_flag`, no IO; comments and a trailing `# note` on the line are kept.
 pub fn flag_edit(text: &str, name: &str, on: bool) -> Result<String, String> {
-    if !["generative_aids", "architecture_map", "education", "probe_on_save"].contains(&name) {
+    if !["generative_aids", "architecture_map", "education", "probe_on_save", "pair_mode"].contains(&name) {
         return Err(format!("unknown flag {name}"));
     }
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|_| "not valid TOML; fix it by hand first".to_string())?;

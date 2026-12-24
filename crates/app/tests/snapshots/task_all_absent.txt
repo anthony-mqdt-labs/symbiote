@@ -11,6 +11,7 @@ Some(
                 enabled: false,
             },
             stderr_pointer: None,
+            explain: None,
         },
         anchor: None,
         slice: None,
@@ -19,5 +20,6 @@ Some(
         notice: None,
         quiz_pointer: None,
         reviews: None,
+        needs: [],
     },
 )

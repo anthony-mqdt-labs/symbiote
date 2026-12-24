@@ -19,6 +19,7 @@
                 stderr_pointer: Some(
                     "./main.go:3: bad",
                 ),
+                explain: None,
             },
             submit: Button {
                 id: "submit",

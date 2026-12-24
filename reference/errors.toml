@@ -1,0 +1,400 @@
+# What a compiler, a test or the shell said, in one plain sentence, and the page that explains it.
+# Order matters: the first rule that matches any line wins, so the most precise ones come first.
+# `find` is a regex matched line by line. `$1` in `say` is its first group.
+# `example` is a real message; a test checks that it lands on this rule.
+
+# --- Go: syntax
+
+[[rule]]
+find = 'syntax error: unexpected (?:newline|semicolon), expected :'
+page = "go/switch-select"
+say = "A `case` line has to end with a colon."
+example = "queue/queue.go:23:15: syntax error: unexpected newline, expected :"
+
+[[rule]]
+find = 'syntax error: unexpected newline in (?:composite literal|argument list)'
+page = "go/primer"
+say = "In a list over several lines, the last item needs a comma too."
+example = "./a.go:9:4: syntax error: unexpected newline in composite literal; possibly missing comma or }"
+
+[[rule]]
+find = 'syntax error: non-declaration statement outside function body'
+page = "go/switch-select"
+say = "This line is outside every function. A brace above it probably closes too early."
+example = "./a.go:12:2: syntax error: non-declaration statement outside function body"
+
+[[rule]]
+find = 'syntax error: unexpected (?:semicolon or )?newline before \{|unexpected semicolon or newline before \{'
+page = "go/primer"
+say = "The opening brace belongs on the same line."
+example = "./a.go:5:1: syntax error: unexpected semicolon or newline before {"
+
+[[rule]]
+find = 'syntax error: (?:unexpected|missing)'
+page = "craft/errors"
+say = "Go couldn't read this line. Look at it and at the line above it for a missing bracket, brace or comma."
+example = "./a.go:7:12: syntax error: unexpected {, expected expression"
+
+# --- Go: types and names
+
+[[rule]]
+find = 'declared and not used: (\w+)'
+page = "go/primer"
+say = "`$1` is never used, and Go refuses that. Use it, remove it, or write `_` in its place."
+example = "./a.go:4:2: declared and not used: x"
+
+[[rule]]
+find = '"([^"]+)" imported and not used'
+page = "go/primer"
+say = "You import `$1` but don't use it. Remove the import."
+example = '''./a.go:3:8: "os" imported and not used'''
+
+[[rule]]
+find = 'missing return$'
+page = "go/primer"
+say = "One path through this function ends without returning a value."
+example = "./a.go:6:1: missing return"
+
+[[rule]]
+find = 'no new variables on left side of :='
+page = "go/primer"
+say = "Everything on the left already exists. Use `=` to assign to it."
+example = "./a.go:5:4: no new variables on left side of :="
+
+[[rule]]
+find = 'method (\w+) has pointer receiver'
+page = "go/interfaces"
+say = "`$1` is defined on the pointer type, so pass `&value` and not `value`."
+example = "./a.go:9:12: cannot use T{} (value of struct type T) as I value in variable declaration: T does not implement I (method M has pointer receiver)"
+
+[[rule]]
+find = 'does not implement \w+(?:\.\w+)? \(missing method (\w+)\)'
+page = "go/interfaces"
+say = "The type is missing the method `$1`, or has it with another spelling."
+example = "./a.go:9:12: cannot use T{} (value of struct type T) as I value in variable declaration: T does not implement I (missing method M)"
+
+[[rule]]
+find = '(\S+) undefined \(type (.+?) has no field or method'
+page = "go/structs"
+say = "`$2` has nothing with that name. Check the spelling, and upper and lower case."
+example = "./a.go:7:4: j.Id undefined (type Job has no field or method Id, but does have field ID)"
+
+[[rule]]
+find = 'undefined: (\w+)'
+page = "craft/errors"
+say = "Nothing here is called `$1`. If you copied it from an example, use your own name for it."
+example = "queue/queue.go:24:8: undefined: ch"
+
+[[rule]]
+find = 'import cycle not allowed'
+page = "go/modules"
+say = "Two packages import each other. Move what they share into a third one."
+example = "import cycle not allowed"
+
+[[rule]]
+find = 'assignment mismatch: \d+ variables? but .+ returns \d+ values?'
+page = "go/errors"
+say = "The function returns a different number of values. Often the error is the one you left out."
+example = "./a.go:6:7: assignment mismatch: 1 variable but f returns 2 values"
+
+[[rule]]
+find = 'cannot use .+ as .+ value in'
+page = "go/primer"
+say = "The type isn't the one this place expects. Go never converts by itself."
+example = "./a.go:6:14: cannot use n (variable of type int) as string value in assignment"
+
+# --- Go: while running
+
+[[rule]]
+find = 'all goroutines are asleep - deadlock'
+page = "go/channels"
+say = "Everybody is waiting. Often it's a send nobody receives, or a channel nobody closes."
+example = "fatal error: all goroutines are asleep - deadlock!"
+
+[[rule]]
+find = 'WARNING: DATA RACE'
+page = "go/mutex"
+say = "Two goroutines use the same memory at the same time, and at least one of them writes."
+example = "WARNING: DATA RACE"
+
+[[rule]]
+find = 'concurrent map (?:writes|read and map write|iteration and map write)'
+page = "go/mutex"
+say = "Two goroutines use one map and at least one writes. Put a mutex around it."
+example = "fatal error: concurrent map writes"
+
+[[rule]]
+find = 'assignment to entry in nil map'
+page = "go/zero-values"
+say = "This map was never created. Use `make` before you write to it."
+example = "panic: assignment to entry in nil map"
+
+[[rule]]
+find = 'send on closed channel|close of closed channel|close of nil channel'
+page = "go/channels"
+say = "Only the sender closes a channel, once, and after its last send."
+example = "panic: send on closed channel"
+
+[[rule]]
+find = 'invalid memory address or nil pointer dereference'
+page = "go/zero-values"
+say = "You used a pointer that is nil. Look for a skipped `err` check, or a field nobody set."
+example = "panic: runtime error: invalid memory address or nil pointer dereference"
+
+[[rule]]
+find = 'index out of range \[(-?\d+)\](?: with length (\d+))?'
+page = "go/slices-maps"
+say = "You asked for item $1, which doesn't exist. Items are counted from 0."
+example = "panic: runtime error: index out of range [3] with length 3"
+
+[[rule]]
+find = 'context deadline exceeded'
+page = "go/context"
+say = "The time limit ran out before the work was done."
+example = "context deadline exceeded"
+
+[[rule]]
+find = 'panic: test timed out after'
+page = "go/goroutines"
+say = "Something waits forever. The list below shows where each goroutine is stuck."
+example = "panic: test timed out after 30s"
+
+[[rule]]
+find = 'no required module provides package|cannot find module providing package|is not in std'
+page = "go/modules"
+say = "Go doesn't know this package. Check the path, or add it with `go get`."
+example = "a.go:4:2: package foo/bar is not in std (/usr/local/go/src/foo/bar)"
+
+[[rule]]
+find = 'go: go\.mod file not found|cannot find main module'
+page = "go/modules"
+say = "You're not in a Go module. Change into the project folder, or run `go mod init`."
+example = "go: go.mod file not found in current directory or any parent directory; see 'go help modules'"
+
+# --- Rust
+
+[[rule]]
+find = 'error\[E0382\]'
+page = "rust/ownership"
+say = "The value was moved away earlier. Lend it with `&`, or clone it."
+example = "error[E0382]: borrow of moved value: `a`"
+
+[[rule]]
+find = 'error\[E0(?:502|499|506|505)\]'
+page = "rust/borrowing"
+say = "Someone is still reading this while you want to change it. Finish the first use before the second."
+example = "error[E0502]: cannot borrow `log` as mutable because it is also borrowed as immutable"
+
+[[rule]]
+find = 'error\[E0596\]|error\[E0594\]|error\[E0384\]'
+page = "rust/borrowing"
+say = "Changing something has to be announced: `let mut`, or `&mut` in the signature."
+example = "error[E0596]: cannot borrow `v` as mutable, as it is not declared as mutable"
+
+[[rule]]
+find = 'error\[E0(?:106|597|515|716|621)\]|lifetime may not live long enough'
+page = "rust/lifetimes"
+say = "A reference would outlive what it points at. Returning an owned value is often the way out."
+example = "error[E0106]: missing lifetime specifier"
+
+[[rule]]
+find = 'error\[E0004\]'
+page = "rust/enums"
+say = "The `match` doesn't cover every case. The message names the ones that are missing."
+example = "error[E0004]: non-exhaustive patterns: `Tail::Torn` not covered"
+
+[[rule]]
+find = 'the `\?` operator can only be used'
+page = "rust/option-result"
+say = "`?` needs a function that returns `Result` or `Option` itself."
+example = "error[E0277]: the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)"
+
+[[rule]]
+find = '`\?` couldn.t convert the error'
+page = "rust/errors"
+say = "`?` can't turn this error into yours. Add a `From` for it, or use `map_err`."
+example = "error[E0277]: `?` couldn't convert the error to `LoadError`"
+
+[[rule]]
+find = 'cannot be (?:sent|shared) between threads safely'
+page = "rust/smart-pointers"
+say = "This type isn't safe across threads. `Rc` becomes `Arc`, `RefCell` becomes `Mutex`."
+example = "error[E0277]: `Rc<i32>` cannot be sent between threads safely"
+
+[[rule]]
+find = 'error\[E0277\]|error\[E0599\]|error\[E0046\]'
+page = "rust/traits"
+say = "The type doesn't have that ability. A `derive`, a trait `impl` or a `use` line may be missing."
+example = "error[E0277]: the trait bound `Job: Clone` is not satisfied"
+
+[[rule]]
+find = 'error\[E0308\]'
+page = "rust/primer"
+say = "Another type is expected here. Look for a stray `;` on the last line, or a missing `Ok(...)`."
+example = "error[E0308]: mismatched types"
+
+[[rule]]
+find = 'error\[E04(?:25|12|33)\]|error\[E0432\]'
+page = "craft/errors"
+say = "That name doesn't exist here. Check the spelling, or add a `use` line."
+example = "error[E0425]: cannot find value `x` in this scope"
+
+[[rule]]
+find = 'called `(?:Option|Result)::(?:unwrap|expect)\(\)`'
+page = "rust/option-result"
+say = "`unwrap` met a missing value or an error. Handle that case, or pass it on with `?`."
+example = "called `Option::unwrap()` on a `None` value"
+
+[[rule]]
+find = 'attempt to (?:add|subtract|multiply) with overflow'
+page = "rust/panics"
+say = "The number doesn't fit its type. Use the `checked_` version for sizes from outside."
+example = "attempt to subtract with overflow"
+
+[[rule]]
+find = 'range end index \d+ out of range|index out of bounds: the len is'
+page = "rust/panics"
+say = "You read past the end. `get(..)` gives you `None` there instead of a crash."
+example = "range end index 8 out of range for slice of length 3"
+
+[[rule]]
+find = 'not a char boundary'
+page = "rust/strings"
+say = "You cut a text in the middle of a character. Positions count bytes, not letters."
+example = "end byte index 3 is not a char boundary; it is inside 'ï' (bytes 2..4) of `naïve`"
+
+# --- TypeScript
+
+[[rule]]
+find = "error TS2345:.+'never'|not assignable to (?:type|parameter of type) 'never'"
+page = "ts/unions"
+say = "A case of the union isn't handled yet. The message names it."
+example = "a.ts(12,28): error TS2345: Argument of type '{ kind: \"failed\"; }' is not assignable to parameter of type 'never'."
+
+[[rule]]
+find = "error TS(?:2531|2532|2533|18047|18048|18049)"
+page = "ts/narrowing"
+say = "This may be missing. Check for `undefined` or `null` before you use it."
+example = "a.ts(4,3): error TS2532: Object is possibly 'undefined'."
+
+[[rule]]
+find = "error TS(?:18046|2571)"
+page = "ts/narrowing"
+say = "The type is `unknown`: prove what it is first, with `typeof` or `in`."
+example = "a.ts(4,3): error TS18046: 'e' is of type 'unknown'."
+
+[[rule]]
+find = "error TS(?:2339|2551)"
+page = "ts/unions"
+say = "Not every possible type here has that property. Narrow it first, or check the spelling."
+example = "a.ts(4,5): error TS2339: Property 'rows' does not exist on type 'Load'."
+
+[[rule]]
+find = "error TS2307"
+page = "ts/tsconfig"
+say = "The module isn't found. Check the path, whether it's installed, and `moduleResolution`."
+example = "a.ts(1,19): error TS2307: Cannot find module './x' or its corresponding type declarations."
+
+[[rule]]
+find = "error TS(?:2304|2552)"
+page = "craft/errors"
+say = "That name doesn't exist here. Check the spelling, or import it."
+example = "a.ts(3,1): error TS2304: Cannot find name 'foo'."
+
+[[rule]]
+find = "error TS(?:2322|2345|2741|2739)"
+page = "ts/primer"
+say = "The value doesn't have the shape this place expects. The end of the message says where they differ."
+example = "a.ts(2,7): error TS2322: Type 'string' is not assignable to type 'number'."
+
+[[rule]]
+find = "TypeError: (?:undefined|null) is not an object|TypeError: Cannot (?:read|set) propert(?:y|ies) of (?:undefined|null)"
+page = "ts/truthiness"
+say = "Something you expected is missing. Find out where it should have come from."
+example = "TypeError: undefined is not an object (evaluating 'u.name')"
+
+[[rule]]
+find = "TypeError: .+ is not a function"
+page = "ts/closures"
+say = "That value isn't a function. Often it's a wrong import, or a lost `this`."
+example = "TypeError: x.map is not a function"
+
+[[rule]]
+find = "Attempted to assign to readonly property|Cannot assign to read only property"
+page = "ts/aliasing"
+say = "The object is frozen, so that nobody changes shared data. Build a new one instead."
+example = "TypeError: Attempted to assign to readonly property."
+
+# --- Shell, tools and network
+
+[[rule]]
+find = 'command not found|not found: \w+'
+page = "os/env"
+say = "The shell found no program with that name in any PATH folder. Is it installed?"
+example = "zsh: command not found: gofumpt"
+
+[[rule]]
+find = 'EADDRINUSE|address already in use'
+page = "net/ports"
+say = "Another program already listens on this port. Often it's an old copy of yours."
+example = "listen tcp 127.0.0.1:8080: bind: address already in use"
+
+[[rule]]
+find = 'ECONNREFUSED|[Cc]onnection refused'
+page = "net/ports"
+say = "The machine answered, but nothing listens on that port."
+example = "curl: (7) Failed to connect to localhost port 8080: Connection refused"
+
+[[rule]]
+find = 'no such host|ENOTFOUND|Could not resolve host'
+page = "net/dns"
+say = "That name has no address. Check the spelling, then your network."
+example = "curl: (6) Could not resolve host: exmaple.com"
+
+[[rule]]
+find = 'x509: |certificate has expired|self[- ]signed certificate|SSL certificate problem'
+page = "net/tls"
+say = "The server couldn't prove who it is. Find out why before you switch the check off."
+example = "tls: failed to verify certificate: x509: certificate signed by unknown authority"
+
+[[rule]]
+find = 'too many open files|EMFILE'
+page = "os/descriptors"
+say = "Something is opened and never closed."
+example = "open data.txt: too many open files"
+
+[[rule]]
+find = 'Permission denied \(publickey'
+page = "tools/ssh"
+say = "The server didn't accept your key. Check the user name and which key is used."
+example = "git@github.com: Permission denied (publickey)."
+
+[[rule]]
+find = '[Pp]ermission denied|EACCES'
+page = "os/permissions"
+say = "You may not read, write or run this file. Look at `ls -l` before you change anything."
+example = "zsh: permission denied: ./deploy.sh"
+
+[[rule]]
+find = 'CONFLICT \(|Automatic merge failed'
+page = "tools/git-team"
+say = "Both sides changed the same lines. Decide what the code should say, then commit."
+example = "CONFLICT (content): Merge conflict in main.go"
+
+[[rule]]
+find = '\[rejected\]|failed to push some refs'
+page = "tools/git-team"
+say = "The server has commits you don't have. Fetch them first. Don't force it."
+example = " ! [rejected]        main -> main (non-fast-forward)"
+
+[[rule]]
+find = 'not a git repository'
+page = "tools/git"
+say = "This folder isn't in a Git project. Are you in the right place?"
+example = "fatal: not a git repository (or any of the parent directories): .git"
+
+[[rule]]
+find = 'No such file or directory|ENOENT'
+page = "os/files"
+say = "Nothing is at that path. A relative path starts from the folder you're in now."
+example = "cat: notes.txt: No such file or directory"

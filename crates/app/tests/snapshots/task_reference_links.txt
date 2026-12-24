@@ -1,0 +1,34 @@
+(
+    BandView {
+        status: "Failing",
+        tone: Red,
+        probe_cmd: Some(
+            "go test -run TestRetry ./queue/",
+        ),
+        run: Button {
+            id: "run-probe",
+            label: "Run probe",
+            msg: RunProbe,
+            enabled: true,
+        },
+        stderr_pointer: Some(
+            "./queue.go:9:3: undefined: ch",
+        ),
+        explain: Some(
+            RefLink {
+                id: "go/undefined",
+                title: "Title of go/undefined",
+                note: Some(
+                    "Go does not know the name `ch`.",
+                ),
+            },
+        ),
+    },
+    [
+        RefLink {
+            id: "go/select",
+            title: "Title of go/select",
+            note: None,
+        },
+    ],
+)

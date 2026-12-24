@@ -35,7 +35,7 @@ const BAND_RED: u32 = 0xb4232a;
 const BAND_GREEN: u32 = 0x1f7a4d;
 pub(crate) const GREEN: u32 = 0x30a46c;
 pub(crate) const AMBER: u32 = 0xf0b429;
-const ASSISTANT: u32 = 0x7c8cff;
+pub(crate) const ASSISTANT: u32 = 0x7c8cff;
 const WHITE: u32 = 0xffffff;
 pub(crate) const MONO: &str = "Menlo";
 /// The three UI text sizes.
@@ -156,6 +156,10 @@ pub struct WorkspaceView {
     pub(crate) board_note: Option<String>,
     /// The challenges window (challenges.rs).
     pub(crate) challenges: crate::challenges::ChallengesWindow,
+    /// The reference's search field and scrolling (reference.rs).
+    pub(crate) reference: crate::reference::ReferencePane,
+    /// The last click on the Pair switch that could not be saved.
+    pub(crate) pair_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -214,6 +218,8 @@ pub enum Modal {
     Capstone,
     /// Interview problems by topic (challenges.rs).
     Challenges,
+    /// The reference, larger than the drawer's tab (reference.rs).
+    Reference,
     About,
     /// The glossary, on this page of earned terms.
     Glossary(usize),
@@ -432,6 +438,8 @@ impl WorkspaceView {
             board_input: String::new(),
             board_note: None,
             challenges: Default::default(),
+            reference: crate::reference::ReferencePane::new(cx),
+            pair_error: None,
             sizzle: None,
         }
     }
@@ -472,6 +480,9 @@ impl WorkspaceView {
     fn on_course_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.modal, Some((Modal::Capstone, _))) {
             return self.on_board_key(ev, cx);
+        }
+        if self.modal_is(Modal::Reference) {
+            return self.on_reference_key(ev, window, cx);
         }
         let Some((edit, mut buf)) = self.course_edit.take() else { return };
         let key = line_key(&mut buf, &ev.keystroke, cx);
@@ -690,7 +701,8 @@ impl WorkspaceView {
             .px_3()
             .when(short, |d| d.py_1())
             .when(!short, |d| d.py_2())
-            .child(div().flex().items_center().gap_2().child(div().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)).children(self.board_link(cx)).children(self.challenges_link(cx)))
+            // Five links in 520 px: the track name and the capstone count give way first.
+            .child(div().flex().flex_1().min_w_0().items_center().gap_2().child(div().flex_none().text_color(rgb(TEXT)).font_weight(FontWeight::BOLD).child("Symbiote")).children(self.track_link(cx)).children(self.board_link(cx)).children(self.challenges_link(cx)).child(self.reference_link(cx)))
             .child(gear)
     }
 
@@ -760,9 +772,7 @@ impl WorkspaceView {
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(RULE)))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let res = symbiote_core::config::set_flag(&symbiote_core::config::path(), key, !on);
-                                symbiote_core::util::log(if res.is_ok() { "info" } else { "warn" }, "config_flag_set", serde_json::json!({"flag": key, "on": !on, "ok": res.is_ok()}));
-                                this.settings_error = res.err().map(|e| format!("Could not change {key}: {e}"));
+                                this.settings_error = this.write_flag(key, !on).err();
                                 cx.notify();
                             }))
                             .child(switch(on))
@@ -849,6 +859,17 @@ impl WorkspaceView {
         }
     }
 
+    pub(crate) fn modal_is(&self, m: Modal) -> bool {
+        self.modal.is_some_and(|(open, _)| open == m)
+    }
+
+    /// The operator's own click, written to their config file; the daemon picks it up.
+    pub(crate) fn write_flag(&self, key: &str, on: bool) -> Result<(), String> {
+        let res = symbiote_core::config::set_flag(&symbiote_core::config::path(), key, on);
+        symbiote_core::util::log(if res.is_ok() { "info" } else { "warn" }, "config_flag_set", serde_json::json!({"flag": key, "on": on, "ok": res.is_ok()}));
+        res.map_err(|e| format!("Could not change {key}: {e}"))
+    }
+
     pub fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
         let active = self.s.drawer.active;
         self.s.drawer.toggle(active);
@@ -869,6 +890,7 @@ impl WorkspaceView {
             Modal::Courses => ("Courses", self.courses_body(cx).into_any_element()),
             Modal::Capstone => ("Capstone", self.board_body(cx).into_any_element()),
             Modal::Challenges => ("Challenges", self.challenges_body(cx).into_any_element()),
+            Modal::Reference => ("Reference", self.reference_body(true, window, cx).into_any_element()),
             Modal::Glossary(page) => ("Glossary", self.glossary_body(page, cx).into_any_element()),
             Modal::Quiz => (self.s.view_quiz().map_or("Quiz", |q| q.title), self.quiz_body(cx).into_any_element()),
             Modal::About => (
@@ -876,7 +898,8 @@ impl WorkspaceView {
                 div().flex().flex_col().gap_2().child(div().child(concat!("Version ", env!("CARGO_PKG_VERSION")))).child(div().text_color(rgb(DIM)).child("A terminal-first coding tutor: one real project per track, each slice a failing probe you turn green.")).into_any_element(),
             ),
         };
-        let wide = matches!(m, Modal::Capstone | Modal::Challenges);
+        let wide = matches!(m, Modal::Capstone | Modal::Challenges | Modal::Reference);
+        let controls = (m == Modal::Reference).then(|| self.reference_controls(cx));
         let done = button("modal-done", if wide { "Close" } else { "Done" }, TEXT).on_click(cx.listener(|this, _, window, cx| this.close_modal(window, cx)));
         let (w, h) = if wide {
             let v = window.viewport_size();
@@ -903,7 +926,7 @@ impl WorkspaceView {
                     .opacity(fade)
                     .text_color(rgb(TEXT))
                     .text_size(px(SM))
-                    .child(div().flex().items_center().justify_between().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(title)).child(done))
+                    .child(div().flex().items_center().justify_between().child(div().text_size(px(LG)).font_weight(FontWeight::BOLD).child(title)).child(div().flex().items_center().gap_2().children(controls).child(done)))
                     .child(body),
             );
         Some(
@@ -1012,7 +1035,7 @@ impl WorkspaceView {
         let cafe = effects::is_cafe(cx);
         let shell = div().flex().flex_col().gap_2().px_3().py_2().when(!cafe, |d| d.border_t_1().border_color(rgb(RULE)));
         let (markdown, page, busy, input) = match self.s.view_focus(&self.input, self.input_focus.is_focused(window)) {
-            FocusView::Offline { label } => return shell.child(div().p_2().rounded_md().border_1().border_color(rgb(RULE)).text_color(rgb(DIM)).child(label)),
+            FocusView::Offline { label } => return shell.child(div().p_2().rounded_md().border_1().border_color(rgb(RULE)).text_color(rgb(DIM)).child(label)).child(self.pair_switch(cx)),
             FocusView::Online { markdown, page, busy, input } => (markdown, page, busy, input),
         };
         let mut shell = shell;
@@ -1056,7 +1079,7 @@ impl WorkspaceView {
         let focused = input.focused;
         // The assistant tier sits under the input it answers (offline, the box above says so).
         let v = self.s.view_header();
-        let tier = div().flex().child(pill(v.pill, hex(v.pill_tone)));
+        let tier = div().flex().items_center().justify_between().child(pill(v.pill, hex(v.pill_tone))).child(self.pair_switch(cx));
         shell
             .child(
             div()
@@ -1081,7 +1104,7 @@ impl WorkspaceView {
     fn track_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         // The challenges folder has no track of its own: the link is the way back to one.
         let label = if self.s.ch.is_some() { "Tracks".into() } else { self.track_label.clone().filter(|_| self.s.tasks.is_some())? };
-        let link = div().id("switch-track").text_color(rgb(DIM)).cursor_pointer().hover(|s| s.text_color(rgb(TEXT))).child(format!("{label} ▾"));
+        let link = div().id("switch-track").min_w_0().truncate().text_color(rgb(DIM)).cursor_pointer().hover(|s| s.text_color(rgb(TEXT))).child(format!("{label} ▾"));
         Some(link.on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Tracks, window, cx))))
     }
 
@@ -1285,6 +1308,10 @@ impl WorkspaceView {
         if let Some(p) = &band.stderr_pointer {
             b = b.child(div().flex().flex_col().p_2().rounded_md().bg(rgba(0x0000_0040)).font_family(MONO).text_xs().children(p.lines().map(|l| div().child(if l.is_empty() { " ".to_string() } else { l.to_string() }))));
         }
+        if let Some(e) = &band.explain {
+            let note = e.note.clone().unwrap_or_default();
+            b = b.child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().child(crate::markdown::styled(&note, fg, cx))).child(on_band(self.page_link("explain", &RefLink { title: "Explain".into(), ..e.clone() }, cx))));
+        }
         Some(b)
     }
 
@@ -1330,6 +1357,10 @@ impl WorkspaceView {
             if let Some(f) = s.files.as_ref().filter(|_| !short) {
                 c = c.child(div().text_color(rgb(DIM)).font_family(MONO).text_xs().child(f.clone()));
             }
+        }
+        if !t.needs.is_empty() {
+            let links = t.needs.iter().enumerate().map(|(i, l)| self.page_link(("lesson-page", i), l, cx)).collect::<Vec<_>>();
+            c = c.child(div().flex().flex_wrap().items_center().gap_1().child(div().text_color(rgb(DIM)).mr_1().child("You'll need")).children(links));
         }
         for e in t.lsp_errors {
             c = c.child(div().text_xs().font_family(MONO).text_color(rgb(AMBER)).child(e));
@@ -1467,7 +1498,7 @@ impl WorkspaceView {
     /// and unread dot; when expanded, ‹ n of m › paging and the tab's trigger button on the right.
     /// Body (expanded only, fixed height, scrolls): one card at full width. Map has no body here:
     /// it floats over the terminal (`map_card`). A tab click toggles; the open tab's click collapses.
-    pub fn drawer(&mut self, cx: &mut Context<Self>) -> Div {
+    pub fn drawer(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let d = self.s.view_drawer(Instant::now());
         let active = self.s.drawer.active;
         let mut tabs = div().flex().items_center().gap_4().px_3().h(px(DRAWER_BAR_H)).flex_shrink_0();
@@ -1508,6 +1539,10 @@ impl WorkspaceView {
         // Map floats over the terminal instead (map_card): the drawer keeps just its tab bar.
         if active == DrawerTab::Map {
             return shell.child(tabs);
+        }
+        if active == DrawerTab::Reference {
+            tabs = tabs.child(div().flex_1()).child(self.reference_controls(cx));
+            return shell.child(tabs).child(div().flex().h(px(DRAWER_BODY_H)).p_3().child(self.reference_body(false, window, cx)));
         }
         let topics = (!b.topics.is_empty()).then(|| self.topic_row(&b.topics, b.action.as_ref().is_some_and(|a| a.enabled), cx));
         tabs = tabs.child(div().flex_1()).child(self.tab_controls(active, b.page, b.action, cx));
@@ -1702,6 +1737,7 @@ impl Render for WorkspaceView {
             .child(overflow_probe("middle", self.middle_scroll.clone(), self.overflowing[0].clone()))
             .children(self.picker_cta(cx))
             .children(self.task_section(short, cx))
+            .children(self.pair_card(cx))
             .children(self.challenge_pane(cx));
         let (glossary, focus) = (self.glossary_strip(cx), self.focus_region(window, cx));
         let root = div().id("workspace").flex().flex_col().size_full().text_color(rgb(TEXT)).text_size(px(SM));
@@ -1734,7 +1770,7 @@ mod tests {
 
     #[test]
     fn task_buttons_follow_flags() {
-        let none = Flags { generative_aids: false, architecture_map: false, education: false, probe_on_save: false };
+        let none = Flags { generative_aids: false, architecture_map: false, education: false, probe_on_save: false, pair_mode: false };
         assert!(task_buttons(&none, true).is_empty());
         assert_eq!(task_buttons(&Flags::default(), true), vec![("Show map", ClientMsg::ShowMap), ("Practice", ClientMsg::Practice { topic: None })], "default: map + practice");
         let only_aids = Flags { generative_aids: true, ..none.clone() };

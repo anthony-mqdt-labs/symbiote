@@ -18,7 +18,7 @@ impl WorkspaceView {
     /// The header's link to the board, beside the track's name.
     pub(crate) fn board_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (label, tone) = self.s.view_board_link()?;
-        let link = div().id("open-capstone").text_color(rgb(hex(tone))).cursor_pointer().hover(|s| s.text_color(rgb(TEXT))).child(label);
+        let link = div().id("open-capstone").min_w_0().truncate().text_color(rgb(hex(tone))).cursor_pointer().hover(|s| s.text_color(rgb(TEXT))).child(label);
         Some(link.on_click(cx.listener(|this, _, window, cx| this.open_modal(Modal::Capstone, window, cx))))
     }
 

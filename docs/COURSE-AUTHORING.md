@@ -60,7 +60,34 @@ A challenge is a stdin/stdout problem in `challenges/<topic>/<id>/`: `problem.to
 
 `topic.toml` lists the lesson concepts a topic goes with; that is what links a finished lesson to it.
 
+## Writing a reference page
+
+`reference/<shelf>.md` holds a shelf: `# Title`, a `> ` line about it, `# Section` headings and pages.
+
+```text
+## Waiting on several channels {#select}
+keys: select, default case, timeout
+see: go/channels, go/context
+docs: Go spec: Select statements https://go.dev/ref/spec#Select_statements
+
+What it is for in a sentence or two, then the smallest example that shows it.
+```
+
+- `keys` are the words people type before they know the right one, error text included.
+- Write what a colleague would say: when to use it, what bites, what people really do. The official
+  documentation has the rest; link it.
+- Code blocks are `go`, `rust`, `ts`, `sh` or `text`, at most 92 characters wide. A line that starts
+  with `//# ` is compiled but not shown, for the setup an example needs.
+- `lessons.toml` lists up to three pages for each lesson ("You'll need"). A new lesson needs a line.
+- `errors.toml` turns an error message into a sentence and a page. Each rule carries a real example.
+
+`python3 scripts/check-reference.py` checks ids and links between pages and compiles every example;
+`--links` also asks every documentation address. Run it after any change (about 20 seconds).
+
 ## Checked by tests
+
+`every_error_rule_recognises_its_own_example` and its neighbours in `reference.rs` (pages, lessons and
+error rules agree; common searches find the page people mean),
 
 `the_library_is_well_formed` (every challenge parses, with its programs; run `verify-challenges` for
 the answers),

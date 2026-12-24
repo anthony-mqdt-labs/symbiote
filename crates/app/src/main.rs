@@ -13,6 +13,8 @@ mod client;
 mod diagram;
 mod map_card;
 mod markdown;
+mod reference;
+mod reference_view;
 mod settings;
 #[cfg(test)]
 mod surface;
@@ -274,10 +276,10 @@ impl Render for Root {
             self.log_gpu();
         }
         cx.set_global(ambient::CurrentLook(look));
-        let drawer = workspace.update(cx, |w, cx| w.drawer(cx));
+        let drawer = workspace.update(cx, |w, cx| w.drawer(window, cx));
         let modal = workspace.update(cx, |w, cx| w.modal(window, cx));
         let map = workspace.update(cx, |w, cx| w.map_card(window, cx));
-        let (w1, w2, w3, w4, w5, w6, w7) = (workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone());
+        let (w1, w2, w3, w4, w5, w6, w7, w8) = (workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone(), workspace.clone());
         let cafe = look.has_scene();
         if !cafe && self.ticker.is_some() {
             // No scene, no clock: stop the ticker (it restarts when café comes back).
@@ -303,6 +305,7 @@ impl Render for Root {
             .on_action(move |_: &OpenCourses, window, cx| w5.update(cx, |w, cx| w.open_modal(Modal::Courses, window, cx)))
             .on_action(move |_: &OpenCapstone, window, cx| w6.update(cx, |w, cx| w.open_modal(Modal::Capstone, window, cx)))
             .on_action(move |_: &OpenChallenges, window, cx| w7.update(cx, |w, cx| w.open_modal(Modal::Challenges, window, cx)))
+            .on_action(move |_: &SearchReference, window, cx| w8.update(cx, |w, cx| w.search_reference(window, cx)))
             .on_action(move |_: &ToggleDrawer, _, cx| w4.update(cx, |w, cx| w.toggle_drawer(cx)))
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(|_: &Minimize, window, _| window.minimize_window())

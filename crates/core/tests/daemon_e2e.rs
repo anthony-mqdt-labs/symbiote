@@ -1079,3 +1079,47 @@ fn a_challenge_is_solved_offline_over_the_socket() {
     drop(d);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// Pair mode, the same steps with the flag off and on. Off: the assistant is never asked. On: once
+/// the saves settle it gets the change without the secret in it, the `.env` file or a command's
+/// arguments, and its note arrives beside the work, not in Focus.
+#[test]
+fn pair_mode_looks_at_changes_only_when_on() {
+    if !toolchain("go") {
+        return;
+    }
+    let start = |tag: &str, on: bool| {
+        let root = workspace(tag);
+        std::fs::write(root.join("config.toml"), format!("[flags]\npair_mode = {on}\n")).unwrap();
+        let d = spawn(&root, &fake_llm(Arc::new(AtomicBool::new(true))));
+        let mut ui = Ui::connect(&root);
+        ui.until(5, "tier1", |v| v["type"] == "mode" && v["offline"] == false);
+        ui.send(r#"{"type":"start_track","track":"go"}"#);
+        ui.until(TOOLCHAIN_WAIT_S, "slice", |v| tasks(v) && v["slice_id"] == "00-anchor");
+        (d, ui, root)
+    };
+    let (_off, mut off_ui, off) = start("pairoff", false);
+    let (_on, mut ui, on) = start("pairon", true);
+    std::thread::sleep(Duration::from_millis(2_500)); // past the daemon's own-write quiet time
+    for root in [&off, &on] {
+        std::fs::write(root.join(".env"), "TOKEN=env-file-value\n").unwrap();
+        std::fs::write(root.join("halve.go"), "package jobs\n\nconst password string = \"hunter22\"\n\nfunc Halve(n int) int {\n\treturn n / 2\n}\n").unwrap();
+        emit(root, "curl --user me:sekrit-arg localhost", 1);
+        emit(root, "git push --force", 0);
+    }
+    let last = |v: &Value| v["view"]["notes"].as_array().and_then(|n| n.last()).cloned().unwrap_or_default();
+    let v = ui.until(10, "the tip", |v| v["type"] == "pair" && last(v)["by"] == "tip");
+    assert_eq!(v["view"]["looks"], 0, "tips ask nobody");
+    let v = ui.until(45, "the assistant's note", |v| {
+        assert!(v["type"] != "set_focus" || v["busy"] == false, "never in Focus: {v}");
+        v["type"] == "pair" && last(v)["by"] == "assistant"
+    });
+    assert_eq!(last(&v)["text"], "Saw the change: true. Saw private text: false.");
+    assert_eq!((last(&v)["page"]["id"].as_str(), v["view"]["looks"].as_u64()), (Some("go/select"), Some(1)));
+
+    let logs = daemon_logs(&off);
+    assert!(logs.contains(r#""event":"slice_materialized""#) && !logs.contains(r#""event":"pair_"#), "off: no look, no tip");
+    off_ui.send(r#"{"type":"hello","role":"ui"}"#);
+    let v = off_ui.until(5, "pair state", |v| v["type"] == "pair");
+    assert_eq!((v["view"]["state"].as_str(), v["view"]["notes"].as_array().map(Vec::len)), (Some("off"), Some(0)));
+}

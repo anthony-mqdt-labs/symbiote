@@ -230,7 +230,7 @@ impl UiState {
             }
         }
         Some(ChallengeCard {
-            band: BandView { status, tone, probe_cmd: open.then(|| c.file.clone()), run: button("run-samples", "Run samples", ChallengeOp::Run), stderr_pointer: c.result.as_ref().and_then(|r| result_text(r, c.tries)) },
+            band: BandView { status, tone, probe_cmd: open.then(|| c.file.clone()), run: button("run-samples", "Run samples", ChallengeOp::Run), stderr_pointer: c.result.as_ref().and_then(|r| result_text(r, c.tries)), explain: None },
             submit: button("submit", "Submit", ChallengeOp::Submit),
             test,
             summary: c.summary.clone(),

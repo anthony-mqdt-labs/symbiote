@@ -5,7 +5,7 @@
 //! Every view field is read by a painter: an unread one is a dead-code warning.
 //!
 //! Layout (UX direction C, "split instrument"): the left column is the terminal with a drawer
-//! under it (tab bar Map · Help · Practice · Probe, always visible; body collapsible). The right pane is
+//! under it (tab bar Map · Help · Practice · Probe · Reference, always visible; body collapsible). The right pane is
 //! the header, a full-width status band filled by the probe result, the task, the graded quiz, a glossary
 //! chip strip, and the Focus reply and input at the bottom.
 
@@ -74,6 +74,13 @@ pub struct UiState {
     pub board_check: Option<(String, Instant)>,
     /// The challenges folder's problem; `Some` only in that window's session.
     pub ch: Option<ChallengeView>,
+    /// Where the learner is in the reference.
+    pub reference: crate::reference_view::Reference,
+    pub pair: PairView,
+    /// The pair note being read; `None` = the newest.
+    pub pair_at: Option<u64>,
+    /// Notes up to this one were dismissed.
+    pub pair_read: u64,
 }
 
 /// How long Run probe stays busy if the daemon never picks the run up (no zsh hook report): as
@@ -140,6 +147,10 @@ impl Default for UiState {
             board_seen: String::new(),
             board_check: None,
             ch: None,
+            reference: Default::default(),
+            pair: PairView::default(),
+            pair_at: None,
+            pair_read: 0,
         }
     }
 }
@@ -368,6 +379,8 @@ pub struct TaskView {
     pub notice: Option<String>,
     pub quiz_pointer: Option<&'static str>,
     pub reviews: Option<String>,
+    /// Reference pages for this lesson, while it is open.
+    pub needs: Vec<RefLink>,
 }
 
 /// The status band across the top of the pane: the probe result is its fill. "Run probe" sits on
@@ -381,6 +394,23 @@ pub struct BandView {
     pub probe_cmd: Option<String>,
     pub run: Button,
     pub stderr_pointer: Option<String>,
+    /// What the red means in one sentence, and the page about it.
+    pub explain: Option<RefLink>,
+}
+
+/// One of pair mode's notes, with the way to its neighbours.
+#[derive(Debug)]
+pub struct PairNoteView {
+    pub by: &'static str,
+    pub tone: Tone,
+    pub text: String,
+    pub page: Option<RefLink>,
+    /// "2 of 3", when there are several.
+    pub at: Option<String>,
+    pub prev: Option<u64>,
+    pub next: Option<u64>,
+    /// What dismissing marks as read.
+    pub last: u64,
 }
 
 #[derive(Debug)]
@@ -687,6 +717,14 @@ impl UiState {
                 }
             }
             UiMsg::Challenge { view } => self.ch = Some(view),
+            UiMsg::Pair { view } => {
+                // A restarted daemon counts from one again.
+                let newest = |v: &PairView| v.notes.last().map_or(0, |n| n.id);
+                if newest(&view) < newest(&self.pair) {
+                    (self.pair_at, self.pair_read) = (None, 0);
+                }
+                self.pair = view;
+            }
             UiMsg::ControlResult { .. } => {}
         }
     }
@@ -809,6 +847,39 @@ impl UiState {
         })
     }
 
+    /// The pair note to show: the one being read, else the newest that wasn't dismissed.
+    pub fn view_pair_note(&self) -> Option<PairNoteView> {
+        let notes: Vec<&PairNote> = self.pair.notes.iter().filter(|n| n.id > self.pair_read).collect();
+        let last = notes.last().filter(|_| self.pair.state != "off")?.id;
+        let i = self.pair_at.and_then(|id| notes.iter().position(|n| n.id == id)).unwrap_or(notes.len() - 1);
+        let n = notes[i];
+        let (by, tone) = if n.by == "assistant" { ("Assistant", Tone::Assistant) } else { ("Tip", Tone::Text) };
+        Some(PairNoteView {
+            by,
+            tone,
+            text: n.text.clone(),
+            page: n.page.clone(),
+            at: (notes.len() > 1).then(|| format!("{} of {}", i + 1, notes.len())),
+            prev: i.checked_sub(1).map(|i| notes[i].id),
+            next: notes.get(i + 1).map(|n| n.id),
+            last,
+        })
+    }
+
+    /// Pair mode's line under the input: whether it is on, and what the assistant has cost so far.
+    pub fn view_pair_switch(&self) -> String {
+        if !self.flags.pair_mode {
+            return "Pair: off".into();
+        }
+        match self.pair.state.as_str() {
+            "tips" => "Pair: on · built-in tips only, no assistant".into(),
+            "paused" => "Pair: on · quiet in this folder".into(),
+            "watching" if self.pair.looks > 0 => format!("Pair: on · {} look{}, about {} tokens", self.pair.looks, if self.pair.looks == 1 { "" } else { "s" }, self.pair.tokens),
+            "watching" => "Pair: on · watching".into(),
+            _ => "Pair: on…".into(),
+        }
+    }
+
     pub fn view_header(&self) -> HeaderView {
         // Offline, the Focus region shows the daemon's own label; the pill stays short.
         if self.offline {
@@ -883,6 +954,7 @@ impl UiState {
                 Button { id: "run-probe", label: if busy { "Running…" } else { "Run probe" }, msg: ClientMsg::RunProbe, enabled: has_slice && !busy }
             },
             stderr_pointer: t.stderr_pointer.clone(),
+            explain: t.explain.clone(),
         };
         let slice = has_slice.then(|| {
             let next = t.steps.iter().position(|s| !s.done);
@@ -927,6 +999,7 @@ impl UiState {
             notice: t.notice.clone(),
             quiz_pointer: quiz_pointer(&t.probe_status, self.quiz.as_ref().map(|q| q.result.is_some())),
             reviews: review_line(t.due_items, t.open_misconceptions),
+            needs: t.refs.clone(),
         })
     }
 
@@ -1021,11 +1094,12 @@ impl UiState {
         // The Probe tab has no cards: once its session is started, the body is that shell.
         let probe_terminal = active == DrawerTab::Probe && self.probe.started;
         DrawerBody {
-            empty: (card.is_none() && !probe_terminal).then_some(match active {
+            empty: (card.is_none() && !probe_terminal && active != DrawerTab::Reference).then_some(match active {
                 DrawerTab::Help => "Hints, the shape of the fix and assistant notes appear here.",
                 DrawerTab::Map => "Show map draws the files this slice touches.",
                 DrawerTab::Practice => "Practice drills appear here. They don't count toward the slice.",
                 DrawerTab::Probe => "Run probe runs the probe here, in a shell of its own; your terminal is left alone.",
+                DrawerTab::Reference => "",
             }),
             probe_terminal,
             card,
@@ -1505,6 +1579,24 @@ mod tests {
         let mut lesson = all;
         lesson.drawer.show(DrawerTab::Help, LESSON_KEY);
         case("drawer_help_paged_to_lesson", dbg(lesson.view_drawer(now)));
+        // What the red means, the lesson's pages, and pair mode's notes.
+        let link = |id: &str, note: Option<&str>| RefLink { id: id.into(), title: format!("Title of {id}"), note: note.map(Into::into) };
+        let mut help = state(vec![online(), UiMsg::SetTasks(TasksView { stderr_pointer: Some("./queue.go:9:3: undefined: ch".into()), explain: Some(link("go/undefined", Some("Go does not know the name `ch`."))), refs: vec![link("go/select", None)], ..tasks("red") })]);
+        let t = help.view_task(now).unwrap();
+        case("task_reference_links", dbg((t.band, t.needs)));
+        let note = |id: u64, by: &str| PairNote { id, by: by.into(), text: format!("Note {id}."), page: (id == 2).then(|| link("tools/git-undo", None)) };
+        help.flags.pair_mode = true;
+        help.apply(UiMsg::Pair { view: PairView { state: "watching".into(), notes: vec![note(1, "tip"), note(2, "tip"), note(3, "assistant")], looks: 2, tokens: 1400 } });
+        let newest = help.view_pair_note();
+        help.pair_at = Some(2);
+        case("pair_notes", dbg((newest, help.view_pair_note(), help.view_pair_switch())));
+        // Dismissed: nothing until a new note; a restarted daemon counts from one again.
+        help.pair_read = 3;
+        assert!(help.view_pair_note().is_none());
+        help.apply(UiMsg::Pair { view: PairView { state: "tips".into(), notes: vec![note(1, "tip")], ..Default::default() } });
+        assert_eq!(help.view_pair_note().unwrap().text, "Note 1.");
+        help.apply(UiMsg::Pair { view: PairView { state: "off".into(), notes: vec![note(1, "tip")], ..Default::default() } });
+        assert!(help.view_pair_note().is_none(), "off shows nothing");
         case("task_all_absent", dbg(state(vec![config(Flags::default()), UiMsg::SetTasks(TasksView { probe_status: "unknown".into(), ..TasksView::default() })]).view_task(now)));
         for st in ["green", "red", "running", "verifying", "unknown"] {
             let b = state(vec![UiMsg::SetTasks(tasks(st))]).view_task(now).unwrap().band;
@@ -1522,7 +1614,7 @@ mod tests {
         let mut map = state(vec![config(Flags::default()), UiMsg::SetTasks(tasks("red"))]);
         map.clicked(&ClientMsg::ShowMap, now);
         case("drawer_map_empty", dbg(map.view_drawer(now)));
-        let off_flags = Flags { generative_aids: false, architecture_map: false, education: false, probe_on_save: false };
+        let off_flags = Flags { generative_aids: false, architecture_map: false, education: false, probe_on_save: false, pair_mode: false };
         let mut off = state(vec![config(off_flags), UiMsg::SetTasks(tasks("red"))]);
         let off_actions: Vec<Option<Button>> = TABS.iter().map(|&t| {
             off.drawer.open(t);

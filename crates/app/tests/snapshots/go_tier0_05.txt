@@ -21,6 +21,7 @@ Screen {
                     enabled: true,
                 },
                 stderr_pointer: None,
+                explain: None,
             },
             anchor: None,
             slice: Some(
@@ -86,6 +87,7 @@ Screen {
                 "Quiz ready",
             ),
             reviews: None,
+            needs: [],
         },
     ),
     quiz: Some(
@@ -178,6 +180,13 @@ Screen {
             TabView {
                 tab: Probe,
                 label: "Probe",
+                open: false,
+                unread: false,
+                count: 0,
+            },
+            TabView {
+                tab: Reference,
+                label: "Reference",
                 open: false,
                 unread: false,
                 count: 0,

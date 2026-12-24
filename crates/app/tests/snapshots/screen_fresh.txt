@@ -39,6 +39,13 @@ Screen {
                 unread: false,
                 count: 0,
             },
+            TabView {
+                tab: Reference,
+                label: "Reference",
+                open: false,
+                unread: false,
+                count: 0,
+            },
         ],
         body: None,
     },

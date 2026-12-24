@@ -17,6 +17,7 @@
                     enabled: false,
                 },
                 stderr_pointer: None,
+                explain: None,
             },
             submit: Button {
                 id: "submit",

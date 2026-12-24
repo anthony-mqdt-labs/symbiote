@@ -324,11 +324,14 @@ pub struct Flags {
     /// Run the probe when a lesson file is saved. Off by default: the learner may want to think
     /// before seeing the result.
     pub probe_on_save: bool,
+    /// Comment on the learner's steps when it is worth it (`daemon/pair.rs`). Off by default: it
+    /// sends code changes to the connected assistant without being asked each time.
+    pub pair_mode: bool,
 }
 
 impl Default for Flags {
     fn default() -> Self {
-        Self { generative_aids: true, architecture_map: true, education: true, probe_on_save: false }
+        Self { generative_aids: true, architecture_map: true, education: true, probe_on_save: false, pair_mode: false }
     }
 }
 
@@ -471,8 +474,30 @@ pub enum UiMsg {
     PushAid { aid: Aid },
     /// The capstone board after any change to it; `None` without a track.
     Capstone { board: Option<CapstoneView> },
+    /// Pair mode's state and notes, after any change to them.
+    Pair { view: PairView },
     /// The problem being worked on. Sent instead of `TrackPicker` in the challenges folder.
     Challenge { view: ChallengeView },
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct PairView {
+    /// `off | paused` (not in this folder) `| tips` (no assistant) `| watching`
+    pub state: String,
+    /// Oldest first.
+    pub notes: Vec<PairNote>,
+    /// Times the assistant was asked since the app opened this folder, and roughly what that cost.
+    pub looks: u32,
+    pub tokens: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PairNote {
+    pub id: u64,
+    /// `tip` (built in) or `assistant`
+    pub by: String,
+    pub text: String,
+    pub page: Option<RefLink>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -625,6 +650,23 @@ pub struct TasksView {
     /// The challenge topic that goes with this finished lesson.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub related: Option<ChallengeRef>,
+    /// The reference pages this lesson needs, while it is open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<RefLink>,
+    /// The page that explains the current red, with one plain sentence about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explain: Option<RefLink>,
+}
+
+/// A page of the reference library (`crate::reference`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RefLink {
+    /// `go/select`
+    pub id: String,
+    pub title: String,
+    /// Why it is offered: what an error means in plain words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

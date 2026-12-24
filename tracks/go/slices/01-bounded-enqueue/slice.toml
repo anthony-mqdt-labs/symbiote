@@ -13,11 +13,12 @@ static_checks = [
 hint = "A select with a default case turns a channel send into a non-blocking attempt: send succeeds, or default returns ErrFull."
 lesson = """
 select {
-case ch <- v:      // room in the buffer: sent
+case ch <- v:      // room in the buffer: sent (note the colon)
     return nil
 default:           // buffer full: don't wait
     return ErrFull
 }
+ch and v are stand-ins: use your queue's channel field and the parameter.
 len(ch) is the number of buffered elements right now.
 """
 trigger_words = [
