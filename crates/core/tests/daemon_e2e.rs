@@ -1081,7 +1081,7 @@ fn a_challenge_is_solved_offline_over_the_socket() {
 }
 
 /// Pair mode, the same steps with the flag off and on. Off: the assistant is never asked. On: once
-/// the saves settle it gets the change without the secret in it, the `.env` file or a command's
+/// the saves settle it gets the change, but not the file with a password, the `.env` file or a command's
 /// arguments, and its note arrives beside the work, not in Focus.
 #[test]
 fn pair_mode_looks_at_changes_only_when_on() {
@@ -1103,7 +1103,8 @@ fn pair_mode_looks_at_changes_only_when_on() {
     std::thread::sleep(Duration::from_millis(2_500)); // past the daemon's own-write quiet time
     for root in [&off, &on] {
         std::fs::write(root.join(".env"), "TOKEN=env-file-value\n").unwrap();
-        std::fs::write(root.join("halve.go"), "package jobs\n\nconst password string = \"hunter22\"\n\nfunc Halve(n int) int {\n\treturn n / 2\n}\n").unwrap();
+        std::fs::write(root.join("halve.go"), "package jobs\n\nfunc Halve(n int) int {\n\treturn n / 2\n}\n").unwrap();
+        std::fs::write(root.join("login.go"), "package jobs\n\nconst password = \"hunter22\"\n\nvar a, b, c = 1, 2, 3\n").unwrap();
         emit(root, "curl --user me:sekrit-arg localhost", 1);
         emit(root, "mistypedpass", 127);
         emit(root, "git push --force", 0);

@@ -5,8 +5,8 @@
 //! - The assistant (`look`): asked only once edits have settled, about what changed since its last
 //!   look, at most once in `GAP` and `PER_HOUR` times an hour, and it may answer `PASS`.
 //!
-//! What the assistant gets is built from an allow-list: the goal, a diff of source files with
-//! secret-looking values removed, the last probe error, and the known programs among recent commands
+//! What the assistant gets is built from an allow-list: the goal, a diff of source files (those
+//! that mention a secret are left out), the last probe error, and the known programs among recent commands
 //! with their exit codes. Never whole commands, and nothing else the terminal printed.
 
 use super::{beside_target, ignored, Daemon, LlmKind, Msg, NO_SOLUTION_RULE};
@@ -14,7 +14,7 @@ use crate::llm::{self, LlmError};
 use crate::model::{PairNote, PairView, RefLink, UiMsg};
 use crate::reference;
 use crate::util::{log, now_ms};
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -118,68 +118,20 @@ fn head(cmd: &str) -> String {
     }
 }
 
-/// Values that look like keys become `<hidden>`. Errs towards hiding: on a line that names a secret
-/// (or continues one) every string goes, whatever stands between the name and the value.
-/// ponytail: patterns, so a safety net and not a proof; the guide says so.
-fn redact(text: &str) -> String {
-    static BLOCK: OnceLock<Regex> = OnceLock::new();
-    static NAME: OnceLock<Regex> = OnceLock::new();
-    static BARE: OnceLock<Regex> = OnceLock::new();
-    static ASSIGNS: OnceLock<Regex> = OnceLock::new();
-    static VALUE: OnceLock<Regex> = OnceLock::new();
-    static SHAPED: OnceLock<Regex> = OnceLock::new();
+/// Mentions a secret, or holds something shaped like a key. Such a text is not sent at all: cutting
+/// the value out needs a parser for every language, and each gap in one is a leak.
+/// ponytail: also keeps back a harmless `parseToken`; a missed comment is the cheaper mistake.
+fn private(text: &str) -> bool {
+    static NAMED: OnceLock<Regex> = OnceLock::new();
     static LONG: OnceLock<Regex> = OnceLock::new();
-    let block = re(&BLOCK, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)");
-    let name = re(&NAME, r"(?i)api[_-]?key|private[_-]?key|access[_-]?key|secret|token|passw|pwd|credential|authorization");
-    let value = re(&VALUE, r#""(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|`[^`]*(?:`|$)|[\w.+/=-]{12,}"#);
-    let shaped = re(&SHAPED, r#"\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[a-z]|AKIA|glpat)[-_]?[A-Za-z0-9_-]{12,}|\beyJ[\w-]{10,}\.[\w-]+\.[\w-]*|(?i:\b(?:bearer|basic)\s+[\w.~+/=-]{8,})|://[^\s"'`/@]*:[^\s"'`]*@"#);
-    let long = re(&LONG, r"[A-Za-z0-9+/_-]{32,}=*");
-    // `NAME=value` as shells write it, whatever the value looks like; `$OTHER` is only a name.
-    let bare = re(&BARE, r#"([\w-]=)[^\s=>$"'`][^\s"'`;)]*"#);
-    let assigns = re(&ASSIGNS, r"[^=!<>]=(?:[^=>]|$)|:\s*[\[{(]");
-    let mut continues = false;
-    // Brackets a secret's value left open, and the quote of a string that runs over the line's end.
-    let (mut depth, mut quote) = (0i32, None::<&str>);
-    let text = block.replace_all(text, "<hidden>");
-    let lines: Vec<String> = text
-        .split('\n')
-        .map(|l| {
-            if let Some(q) = quote {
-                let Some(end) = l.find(q) else { return "<hidden>".to_string() };
-                quote = None;
-                return format!("<hidden>{}", redact(&l[end + q.len()..]));
-            }
-            let named = name.is_match(l);
-            let secret = continues || depth > 0 || named;
-            if secret {
-                quote = ["\"\"\"", "'''", "`", "\"", "'"].into_iter().find(|q| l.replace("\\\"", "").matches(q).count() % 2 == 1);
-            }
-            continues = secret && l.trim_end().ends_with(['=', ':', '(', ',']);
-            let l = if secret {
-                let l = bare.replace_all(l, "$1<hidden>");
-                value.replace_all(&l, |c: &Captures| {
-                    let v = &c[0];
-                    // Unquoted is code (`parseAccessToken`) unless it has digits; `""` hides nothing.
-                    let keep = if v.starts_with(['"', '\'', '`']) { v.len() <= 2 } else { !v.chars().any(|x| x.is_ascii_digit()) };
-                    if keep { v.to_string() } else { "<hidden>".to_string() }
-                })
-                .into_owned()
-            } else {
-                l.into()
-            };
-            if depth > 0 || named && assigns.is_match(&l) {
-                let count = |set: &[char]| l.matches(set).count() as i32;
-                depth = (depth + count(&['(', '[', '{']) - count(&[')', ']', '}'])).max(0);
-            }
-            let l = shaped.replace_all(&l, "<hidden>");
-            long.replace_all(&l, |c: &Captures| {
-                // Long names and paths are words; keys mix in digits.
-                if c[0].chars().any(|x| x.is_ascii_digit()) { "<hidden>".to_string() } else { c[0].to_string() }
-            })
-            .into_owned()
-        })
-        .collect();
-    lines.join("\n")
+    let named = re(&NAMED, r#"(?i)api[_-]?key|(?:private|access|signing|encryption)[_ -]?key|secret|token|passw|passphrase|\bpwd|_pwd|credential|authorization|\bbearer\s|://[^\s"'`/@]*:[^\s"'`]*@|\b(?:sk|pk|ghp|gho|ghs|github_pat|xox[a-z]|akia|glpat)[-_]?[a-z0-9_-]{12,}|\beyj[\w-]{10,}\."#);
+    let long = re(&LONG, r"[A-Za-z0-9+/_-]{32,}");
+    // Long names and import paths are words; keys mix cases and digits, or are plain hex.
+    let key = |w: &str| {
+        let has = |f: fn(&char) -> bool| w.chars().any(|c| f(&c));
+        has(char::is_ascii_digit) && (has(char::is_ascii_uppercase) && has(char::is_ascii_lowercase) || w.chars().all(|c| c.is_ascii_hexdigit()))
+    };
+    named.is_match(text) || long.find_iter(text).any(|m| key(m.as_str()))
 }
 
 fn is_source(rel: &str) -> bool {
@@ -187,11 +139,11 @@ fn is_source(rel: &str) -> bool {
     !ignored(rel) && !rel.split('/').any(|c| c.starts_with('.') || c == "vendor") && p.extension().and_then(|e| e.to_str()).is_some_and(|e| SOURCE.contains(&e))
 }
 
-/// Redacted as a whole file: in a diff, half a key block would no longer look like one.
+/// `None` also for a file that mentions a secret: it is never compared or sent.
 fn read_source(root: &Path, rel: &str) -> Option<String> {
     let p = root.join(rel);
     let m = std::fs::symlink_metadata(&p).ok()?;
-    (m.is_file() && m.len() <= MAX_FILE).then(|| std::fs::read_to_string(&p).ok()).flatten().map(|t| redact(&t))
+    (m.is_file() && m.len() <= MAX_FILE).then(|| std::fs::read_to_string(&p).ok()).flatten().filter(|t| !private(t))
 }
 
 /// The project's source files, so that a first look compares with something.
@@ -425,7 +377,7 @@ impl Daemon {
         self.pair.last_save = None;
         let (mut diff, mut lines, mut now) = (String::new(), 0, vec![]);
         for path in &self.pair.changed {
-            let new = read_source(&self.root, path).unwrap_or_default();
+            let Some(new) = read_source(&self.root, path) else { continue };
             let (d, n) = line_diff(self.pair.seen.get(path).map_or("", String::as_str), &new);
             if n > 0 {
                 diff.push_str(&format!("--- {path}\n{d}\n"));
@@ -439,8 +391,7 @@ impl Daemon {
         self.pair.seen.extend(now);
         self.pair.changed.clear();
         let s = self.slice().filter(|_| !self.st.slice_complete);
-        let error = self.excerpt.as_deref().map(redact);
-        let error = error.as_deref().map(|e| cut(e, 600));
+        let error = self.excerpt.as_deref().filter(|e| !private(e)).map(|e| cut(e, 600));
         let goal = s.map(|s| s.goal.as_str()).or(self.track.as_ref().map(|t| t.def.capstone_goal.as_str()));
         let near = self.st.track.as_deref().and_then(reference::shelf_of_track);
         let lib = reference::library();
@@ -535,33 +486,21 @@ mod tests {
             assert_eq!(head(cmd), want, "{cmd}");
         }
         // Fake values, split so that no scanner takes them for real ones.
-        for (text, gone) in [
-            (r#"apiKey := "abcd1234""#.to_string(), "abcd1234"),
-            (r#"const password = 'hunter22';"#.to_string(), "hunter22"),
-            ("TOKEN=abc123def456ghi".to_string(), "abc123def456ghi"),
-            (r#"let password: &str = "hunter22";"#.to_string(), "hunter22"),
-            (r#"const apiKey: string = "hunter22";"#.to_string(), "hunter22"),
-            (r#"var dbPassword string = "hun\"ter22""#.to_string(), "ter22"),
-            (r#"if password == "hunter22" {"#.to_string(), "hunter22"),
-            (r#"req.Header.Set("Authorization", "hunter22")"#.to_string(), "hunter22"),
-            ("export DB_PASSWORD=hunter".to_string(), "hunter"),
-            ("mysql --password=hunter db".to_string(), "hunter"),
-            ("passwords := []string{\n    \"one\", // first\n    \"hunter\",\n}".to_string(), "hunter"),
-            ("const secret = `first\nhunter\nlast`".to_string(), "hunter"),
-            ("TOKEN = \"\"\"\nhunter\n\"\"\"".to_string(), "hunter"),
-            ("const token =\n    \"hunter22\"".to_string(), "hunter22"),
-            (r#"connect("postgres://me:hunter22@db/jobs")"#.to_string(), "hunter22"),
-            ("curl -H 'X: Bearer hunter22hunter'".to_string(), "hunter22"),
-            (format!("-----BEGIN RSA {} KEY-----\nhunter22\nabc\n-----END RSA {} KEY-----\nx", "PRIVATE", "PRIVATE"), "hunter22"),
-            (format!("-----BEGIN {} KEY-----\nhunter22\ncut off", "PRIVATE"), "hunter22"),
-            (format!("k := \"{}\"", "aB3dE6gH9jK2".repeat(3)), "aB3dE6gH9jK2"),
-            (format!("x(\"{}{}\")", "gh", "p_ABCDEFGHIJKLMNOP1234"), "ABCDEFGHIJKLMNOP"),
+        for text in [
+            r#"apiKey := "abcd""#,
+            "export DB_PASSWORD=hunter",
+            "// don't commit the token\nconst x = 'hunter'",
+            "passwords := []string{\n    \"one\", // :)\n    \"hunter\",\n}",
+            r#"connect("postgres://me:hunter@db/jobs")"#,
+            &format!("x(\"{}{}\")", "gh", "p_ABCDEFGHIJKLMNOP1234"),
+            &format!("-----BEGIN RSA {} KEY-----\nabc", "PRIVATE"),
+            &format!("k := \"{}\"", "aB3dE6gH9jK2".repeat(3)),
+            &format!("k := \"{}\"", "0a1b2c3d".repeat(4)),
         ] {
-            let r = redact(&text);
-            assert!(!r.contains(gone) && r.contains("<hidden>"), "{r}");
+            assert!(private(text), "{text}");
         }
-        for code in ["token := parseAccessToken(r)", "if tokens > max {", "token := next(r)\nfmt.Println(\"hello\")", "PASS=$DB_PASS", "case q.jobs <- j:", "import \"github.com/modelcontextprotocol/go-sdk/mcp\"", "func TestEnqueueReturnsErrFullWhenTheQueueIsFull(t *testing.T) {"] {
-            assert_eq!(redact(code), code);
+        for code in ["case q.jobs <- j:", "import \"github.com/someone99/a-rather-long-project-name/queue\"", "func TestEnqueueReturnsErrFullWhenTheQueueIsFull(t *testing.T) {", "see https://go.dev/ref/spec#Select_statements"] {
+            assert!(!private(code), "{code}");
         }
         for (p, want) in [("queue/queue.go", true), (".env", false), ("a/.secrets/x.go", false), ("config.json", false), ("id.pem", false), ("node_modules/x/a.js", false), ("vendor/a.go", false)] {
             assert_eq!(is_source(p), want, "{p}");
